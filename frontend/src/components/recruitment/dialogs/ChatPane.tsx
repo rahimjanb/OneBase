@@ -279,6 +279,15 @@ export function Composer({ dialog, actions, mobile = false }: { dialog: Dialog; 
     return <p className="border-t border-line px-4 py-3 text-xs text-ink-3">{t("Писать кандидатам может HR с правом «Подбор персонала: управление».")}</p>;
   }
 
+  // Запрет связи: кандидат просил больше не писать — сервер не отправит ни одного сообщения; снять запрет — в карточке кандидата, с основанием.
+  if (dialog.candidate?.doNotContact) {
+    return (
+      <p className="border-t border-line bg-bad-soft px-4 py-3 text-sm text-bad">
+        {t("Кандидат просил больше не писать — отправка закрыта. Снять запрет можно в карточке кандидата, только по его явной просьбе.")}
+      </p>
+    );
+  }
+
   const run = async (what: "send" | "draft", action: () => Promise<void>) => {
     setBusy(what);
     setError(null);

@@ -154,7 +154,7 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
         var reminders = await interviews.RemindAsync(ct);
         var settings = await SettingsAsync(ct);
         await waiting.RunAsync(ct);
-        var followUps = await FollowUpsAsync(ct);
+        var followUps = await FollowUpsAsync(ct) + await RecontactAsync(ct);
         await MonitorAsync(ct);
         var scored = settings.AutoScore ? await AutoScoreAsync(ct) : 0;
         return (reminders, followUps, scored);
@@ -198,9 +198,9 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
             var candidate = await db.Candidates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == c.RelatedId, ct);
             var application = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy)
                 .Where(a => a.CandidateId == c.RelatedId && a.ClosedAt == null).OrderByDescending(a => a.StageChangedAt).FirstOrDefaultAsync(ct);
-            if (candidate is null || application?.Vacancy is not { } vacancy)
+            if (candidate is null || application?.Vacancy is not { } vacancy || candidate.DoNotContact || candidate.ContactPausedUntil > now)
             {
-                continue;
+                continue; // запрет связи или пауза по просьбе кандидата — не напоминаем (очередь всё равно не пропустит)
             }
 
             // Агент диалога — по вакансии и номеру, как при ответе (DialogAgentPick).
@@ -214,6 +214,51 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
                 CandidateNames.FirstName(candidate.FullName), vacancy.Title);
             await outbox.EnqueueAsync(new OutboxRequest(c.AccountId, c.PeerId, c.Id, TelegramDepartments.Hr, "followup", text, $"followup:{c.Id:N}:{last.Id}", "ai"), ct);
             queued++;
+        }
+
+        return queued;
+    }
+
+    /// <summary>
+    /// Пауза по просьбе кандидата закончилась — одно разрешённое повторное обращение (шаблон на его языке, в рабочее время агента-рекрутера):
+    /// есть открытый отклик и диалог HR, запрета связи нет. Пауза снимается; нет отклика или диалога — снимается без сообщения.
+    /// </summary>
+    private async Task<int> RecontactAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var due = await db.Candidates.AsNoTracking().Where(c => c.ContactPausedUntil != null && c.ContactPausedUntil <= now && !c.DoNotContact).Take(50).ToListAsync(ct);
+        var all = await db.DialogAgents.AsNoTracking().Where(a => a.Department == TelegramDepartments.Hr && a.Kind == Domain.AI.DialogAgentKinds.Recruiter).ToListAsync(ct);
+        var queued = 0;
+        foreach (var candidate in due)
+        {
+            var application = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy)
+                .Where(a => a.CandidateId == candidate.Id && a.ClosedAt == null).OrderByDescending(a => a.StageChangedAt).FirstOrDefaultAsync(ct);
+            var conversation = await db.TelegramConversations.AsNoTracking()
+                .Where(c => c.Department == TelegramDepartments.Hr && c.RelatedType == RecruitmentService.CandidateRelation && c.RelatedId == candidate.Id)
+                .OrderByDescending(c => c.LastMessageAt).FirstOrDefaultAsync(ct);
+            var agent = application?.Vacancy is { } v && conversation is not null ? Agents.DialogAgentPick.Recruiter(all, v.AgentId, conversation.AccountId) : null;
+            if (agent is { Enabled: true } && !Agents.DialogAgentRules.InWork(agent, now))
+            {
+                continue; // нерабочее время рекрутера — напишем в начале рабочего дня
+            }
+
+            var sent = false;
+            if (application?.Vacancy is { } vacancy && conversation is not null && agent is { Enabled: true })
+            {
+                var text = RecruiterTexts.Recontact(CandidateLanguages.Of(candidate.Language, candidate.PreferredScript) ?? CandidateLang.Ru,
+                    CandidateNames.FirstName(candidate.FullName), vacancy.Title);
+                var row = await outbox.EnqueueAsync(new OutboxRequest(conversation.AccountId, conversation.PeerId, conversation.Id, TelegramDepartments.Hr, "recontact", text,
+                    $"recontact:{candidate.Id:N}:{candidate.ContactPausedUntil:yyyyMMddHHmm}", "ai"), ct);
+                sent = row.Status != TelegramOutboxStatus.Cancelled;
+                queued += sent ? 1 : 0;
+            }
+
+            await db.Candidates.Where(c => c.Id == candidate.Id && c.ContactPausedUntil == candidate.ContactPausedUntil)
+                .ExecuteUpdateAsync(u => u.SetProperty(c => c.ContactPausedUntil, (DateTimeOffset?)null).SetProperty(c => c.ContactPauseReason, (string?)null), ct);
+            IntentJournal.Add(db, candidate.Id, CandidateIntents.Code(CandidateIntent.PausedByCandidate), "system", "recontact", sent ? "done" : "skipped", now,
+                applicationId: application?.Id, conversationId: conversation?.Id, statusBefore: "paused", statusAfter: "active",
+                reason: sent ? "Пауза закончилась — одно повторное обращение." : "Пауза закончилась; повторного обращения нет (нет открытого отклика, диалога или рекрутер выключен).");
+            await db.SaveChangesAsync(ct);
         }
 
         return queued;

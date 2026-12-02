@@ -296,6 +296,14 @@ public static class DependencyInjection
         services.AddSingleton<OneBase.Application.Telegram.Outbox.TelegramOutboxSignal>();
         services.AddScoped<OneBase.Application.Telegram.Outbox.TelegramOutbox>();
         services.AddScoped<OneBase.Application.Telegram.Outbox.TelegramOutboxRunner>();
+        // Запрет связи и пауза кандидата — проверка очереди HR при постановке и перед каждой отправкой (под блокировкой собеседника).
+        services.AddScoped<OneBase.Application.Telegram.Outbox.ITelegramOutboxGate, OneBase.Application.Recruitment.HrContactGate>();
+        services.AddScoped<OneBase.Application.Recruitment.ContactBlocks>();
+        // AI-вопросы вакансии и AI-интервью: версии наборов, генерация и отчёт — в очереди заданий подбора.
+        services.AddScoped<OneBase.Application.Recruitment.AiQuestionsService>();
+        services.AddScoped<OneBase.Application.Recruitment.AiInterviewService>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.AiQuestionsJob>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.AiInterviewReportJob>();
         services.AddScoped<OneBase.Application.Telegram.Outbox.ITelegramOutboxObserver, OneBase.Application.Recruitment.Telegram.RecruitmentOutboxObserver>();
         services.AddScoped<OneBase.Application.Telegram.Routing.ITelegramDepartmentHandler, OneBase.Application.Recruitment.Telegram.RecruitmentTelegramHandler>();
         services.AddScoped<OneBase.Application.Telegram.Routing.ITelegramRouteClaim, OneBase.Application.Recruitment.Telegram.RecruitmentRouteClaim>();
@@ -332,9 +340,20 @@ public static class DependencyInjection
         services.AddHttpClient<OneBase.Application.Recruitment.Hh.IHhApi, Recruitment.HhClient>(c => c.Timeout = TimeSpan.FromSeconds(60));
         services.AddScoped<Recruitment.HhQuotaGuard>();
         services.AddScoped<Recruitment.HhService>();
+        services.AddScoped<Recruitment.HhSearchStore>();
+        services.AddScoped<Recruitment.HhSearchRunner>();
+        services.AddScoped<Recruitment.HhMatchAnalysis>();
+        services.AddScoped<Recruitment.HhProspects>();
+        services.AddScoped<Recruitment.HhContacts>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, Recruitment.HhMatchAnalysisJob>();
         if (isolation.AllowOutbound<Recruitment.HhSyncWorker>("HH.uz: отклики и резюме"))
         {
             services.AddHostedService<Recruitment.HhSyncWorker>();
+        }
+
+        if (isolation.AllowOutbound<Recruitment.HhSearchWorker>("HH.uz: поиск по базе резюме"))
+        {
+            services.AddHostedService<Recruitment.HhSearchWorker>();
         }
 
         // Раздел «Заявки» (снабжение): заявки на закупку, номера документов без повторов.

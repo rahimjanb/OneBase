@@ -157,24 +157,52 @@ public class ScreeningRulesTests
     }
 
     [Fact]
-    public void Quota_guard_allows_only_confirmed_free_operations()
+    public void Quota_guard_allows_free_operations_and_spending_only_by_permit()
     {
         Assert.True(HhOperations.Check(HhOperations.Negotiations, manual: false).Allowed);
         Assert.True(HhOperations.Check(HhOperations.Vacancies, manual: true).Allowed);
         Assert.True(HhOperations.Check(HhOperations.Action, manual: true).Allowed);
         Assert.False(HhOperations.Check(HhOperations.Action, manual: false).Allowed); // действие по отклику — только кнопкой HR
-        foreach (var blocked in new[] { HhOperations.ResumeView, HhOperations.ResumeSearch, HhOperations.Contacts, HhOperations.Messages, HhOperations.ActionMessage,
-                     HhOperations.InviteWithoutResponse, HhOperations.ResumeHistory, HhOperations.Limits, "something.new" })
+        foreach (var info in new[] { HhOperations.MethodAccess, HhOperations.PayableServices, HhOperations.ManagerLimits })
         {
-            var (allowed, reason) = HhOperations.Check(blocked, manual: true);
-            Assert.False(allowed);
-            Assert.StartsWith("Заблокировано", reason);
+            Assert.True(HhOperations.Check(info, manual: false).Allowed); // справочные методы «Услуги работодателя» — бесплатно
         }
 
-        Assert.All(HhOperations.All.Where(o => o.Cost != HhOperations.Free), o => Assert.False(o.Auto || o.Manual));
+        // Запрещено всегда — с разрешением или без.
+        foreach (var blocked in new[] { HhOperations.ResumeView, HhOperations.Messages, HhOperations.ActionMessage, HhOperations.InviteWithoutResponse,
+                     HhOperations.ResumeHistory, "something.new" })
+        {
+            foreach (var manual in new[] { false, true })
+            {
+                var (allowed, reason) = HhOperations.Check(blocked, manual, new HhSpendPermit(blocked, 100, Guid.NewGuid()));
+                Assert.False(allowed);
+                Assert.StartsWith("Заблокировано", reason);
+            }
+        }
+
+        // Не бесплатное — никогда без разрешения OneBase на эту операцию.
+        foreach (var op in HhOperations.All.Where(o => o.Cost != HhOperations.Free))
+        {
+            Assert.False(HhOperations.Check(op.Code, manual: false).Allowed);
+            Assert.False(HhOperations.Check(op.Code, manual: true).Allowed);
+            Assert.False(HhOperations.Check(op.Code, manual: true, new HhSpendPermit(HhOperations.Token, 100, Guid.NewGuid())).Allowed); // чужое разрешение
+        }
+
+        // Поиск и полное резюме найденного — по разрешению; суточное число 0 — нельзя.
+        Assert.True(HhOperations.Check(HhOperations.ResumeSearch, manual: false, new HhSpendPermit(HhOperations.ResumeSearch, 50)).Allowed);
+        Assert.True(HhOperations.Check(HhOperations.ResumeViewFound, manual: false, new HhSpendPermit(HhOperations.ResumeViewFound, 5)).Allowed);
+        Assert.False(HhOperations.Check(HhOperations.ResumeViewFound, manual: false, new HhSpendPermit(HhOperations.ResumeViewFound, 0)).Allowed);
+
+        // Контакты — только кнопкой HR и только с записью подтверждения.
+        Assert.False(HhOperations.Check(HhOperations.Contacts, manual: false, new HhSpendPermit(HhOperations.Contacts, 10, Guid.NewGuid())).Allowed);
+        Assert.False(HhOperations.Check(HhOperations.Contacts, manual: true, new HhSpendPermit(HhOperations.Contacts, 10)).Allowed);
+        Assert.True(HhOperations.Check(HhOperations.Contacts, manual: true, new HhSpendPermit(HhOperations.Contacts, 10, Guid.NewGuid())).Allowed);
+
         Assert.True(HhOperations.IsBillingError("api_access_payment", null));
         Assert.True(HhOperations.IsBillingError("resumes", "view_limit_exceeded"));
+        Assert.True(HhOperations.IsBillingError("resumes:daily_resume_search_limit_exceeded"));
         Assert.False(HhOperations.IsBillingError("oauth", "token_expired"));
+        Assert.False(HhOperations.IsBillingError("too_many_requests"));
     }
 
     [Theory]

@@ -18,7 +18,7 @@ namespace OneBase.Api.Controllers;
 [Authorize]
 [FieldErrors]
 [Route("api/hr/recruitment")]
-public sealed class RecruitmentController(RecruitmentService recruitment, IFileStorage storage) : ControllerBase
+public sealed class RecruitmentController(RecruitmentService recruitment, ContactBlocks blocks, IFileStorage storage) : ControllerBase
 {
     private Task<RecruitmentContext> ContextAsync(CancellationToken ct) =>
         recruitment.ContextAsync(User.GetUserId(), User.FindAll(OneBaseClaims.Permission).Select(c => c.Value).ToHashSet(), ct);
@@ -184,6 +184,36 @@ public sealed class RecruitmentController(RecruitmentService recruitment, IFileS
 
     [HttpPost("applications/{id:guid}/stage")]
     public async Task<CandidateCard> Stage(Guid id, StageInput input, CancellationToken ct) => await recruitment.ChangeStageAsync(await ContextAsync(ct), id, input, ct);
+
+    /// <summary>Запрет связи по решению HR (кандидат попросил не писать по телефону, лично): сообщения останавливаются сразу.</summary>
+    [HttpPost("candidates/{id:guid}/do-not-contact")]
+    public async Task<CandidateCard> SetDoNotContact(Guid id, DoNotContactInput input, CancellationToken ct)
+    {
+        var ctx = await ContextAsync(ct);
+        if (!ctx.CanManage)
+        {
+            throw new FieldForbiddenException("Запрет связи ставит HR.");
+        }
+
+        var reason = input.Reason?.Trim() ?? string.Empty;
+        if (reason.Length < 5)
+        {
+            throw new FieldValidationException("Укажите, почему: например, «попросил по телефону больше не звонить и не писать».");
+        }
+
+        _ = await recruitment.CandidateAsync(ctx, id, ct); // нет кандидата или доступа — 404 / 403
+        await blocks.BlockAsync(id, "hr", $"HR: {reason}", null, ctx.UserId, ct);
+        return await recruitment.CandidateAsync(ctx, id, ct);
+    }
+
+    /// <summary>Снять запрет связи — только HR и только с основанием (явная просьба кандидата возобновить общение).</summary>
+    [HttpPost("candidates/{id:guid}/do-not-contact/lift")]
+    public async Task<CandidateCard> LiftDoNotContact(Guid id, LiftDoNotContactInput input, CancellationToken ct)
+    {
+        var ctx = await ContextAsync(ct);
+        await blocks.LiftAsync(ctx, id, input.Basis, ct);
+        return await recruitment.CandidateAsync(ctx, id, ct);
+    }
 
     [HttpPost("candidates/{id:guid}/consents")]
     public async Task<CandidateCard> RecordConsent(Guid id, ConsentInput input, CancellationToken ct) =>

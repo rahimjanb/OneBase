@@ -36,6 +36,24 @@ public interface ITelegramOutboxObserver
 }
 
 /// <summary>
+/// Проверка перед отправкой, которую подразделение ставит на свои сообщения (HR — запрет связи DO_NOT_CONTACT и пауза кандидата). Причина —
+/// сообщение не уходит. Очередь проверяет дважды: при постановке (сообщение HR из OneBase — сразу понятная ошибка, автоматическое — строка
+/// «отменено» с причиной) и непосредственно перед отправкой — в транзакции с блокировкой LockKey собеседника, в которой сообщение и
+/// захватывается: подразделение ставит запрет под той же блокировкой, поэтому параллельные задачи его не обходят.
+/// </summary>
+public interface ITelegramOutboxGate
+{
+    /// <summary>Подразделение, сообщения которого проверяются (hr).</summary>
+    bool Guards(string department);
+
+    /// <summary>Ключ блокировки PostgreSQL (pg_advisory_xact_lock) для собеседника.</summary>
+    long LockKey(long peerId);
+
+    /// <summary>Почему нельзя отправлять (null — можно).</summary>
+    Task<string?> BlockReasonAsync(string department, long peerId, string kind, string author, CancellationToken ct);
+}
+
+/// <summary>
 /// Сигнал очереди исходящих: новое сообщение — круг отправки сразу, не дожидаясь очередных 3 секунд (ответ ИИ-агента уходит в тот же миг).
 /// </summary>
 public sealed class TelegramOutboxSignal
@@ -59,14 +77,29 @@ public sealed class TelegramOutboxSignal
 }
 
 /// <summary>Поставить сообщение в очередь исходящих подразделения. Тот же ключ — та же строка (повтор действия дубля не даёт).</summary>
-public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, TelegramOutboxSignal? signal = null)
+public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, TelegramOutboxSignal? signal = null, IEnumerable<ITelegramOutboxGate>? gates = null)
 {
+    private readonly IReadOnlyList<ITelegramOutboxGate> _gates = gates?.ToList() ?? [];
+
     public async Task<TelegramOutgoingMessage> EnqueueAsync(OutboxRequest r, CancellationToken ct)
     {
         var existing = await db.TelegramOutgoingMessages.FirstOrDefaultAsync(m => m.IdempotencyKey == r.IdempotencyKey, ct);
         if (existing is not null)
         {
             return existing;
+        }
+
+        // Запрет подразделения (HR: кандидат просил не писать). Сотрудник видит причину сразу; автоматическое сообщение остаётся в очереди
+        // строкой «отменено» с причиной — для истории и чтобы повтор с тем же ключом не поставил его снова.
+        string? blocked = null;
+        foreach (var gate in _gates.Where(g => g.Guards(r.Department)))
+        {
+            blocked ??= await gate.BlockReasonAsync(r.Department, r.PeerId, r.Kind, r.Author, ct);
+        }
+
+        if (blocked is not null && r.Author == "user")
+        {
+            throw new FieldValidationException(blocked);
         }
 
         var text = r.Text.Trim();
@@ -95,6 +128,8 @@ public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, Telegra
             RelatedType = r.RelatedType,
             RelatedId = r.RelatedId,
             NextAttemptAt = r.NotBefore ?? clock.GetUtcNow(),
+            Status = blocked is null ? TelegramOutboxStatus.Pending : TelegramOutboxStatus.Cancelled,
+            Error = blocked,
             FileKey = r.File?.Key,
             FileName = r.File?.FileName,
             FileContentType = r.File?.ContentType,
@@ -104,7 +139,11 @@ public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, Telegra
         try
         {
             await db.SaveChangesAsync(ct);
-            signal?.Notify();
+            if (blocked is null)
+            {
+                signal?.Notify();
+            }
+
             return row;
         }
         catch (DbUpdateException)
@@ -127,8 +166,11 @@ public sealed class TelegramOutboxRunner(
     IFileStorage storage,
     IEnumerable<ITelegramOutboxObserver> observers,
     TimeProvider clock,
-    ILogger<TelegramOutboxRunner> logger)
+    ILogger<TelegramOutboxRunner> logger,
+    IEnumerable<ITelegramOutboxGate>? gates = null)
 {
+    private readonly IReadOnlyList<ITelegramOutboxGate> _gates = gates?.ToList() ?? [];
+
     public static readonly TimeSpan PeerFloodPause = TimeSpan.FromHours(24);
 
     private static readonly TimeSpan Tashkent = TimeSpan.FromHours(5);
@@ -209,12 +251,49 @@ public sealed class TelegramOutboxRunner(
         return sent;
     }
 
-    private async Task<bool> SendAsync(Guid id, DateTimeOffset now, CancellationToken ct)
-    {
-        var claimed = await db.TelegramOutgoingMessages.Where(m => m.Id == id && m.Status == TelegramOutboxStatus.Pending)
+    private Task<int> ClaimAsync(Guid id, DateTimeOffset now, CancellationToken ct) =>
+        db.TelegramOutgoingMessages.Where(m => m.Id == id && m.Status == TelegramOutboxStatus.Pending)
             .ExecuteUpdateAsync(u => u.SetProperty(m => m.Status, TelegramOutboxStatus.Sending).SetProperty(m => m.Attempts, m => m.Attempts + 1)
                 .SetProperty(m => m.UpdatedAt, now), ct);
-        if (claimed == 0)
+
+    /// <summary>
+    /// Захват сообщения. Есть проверка подразделения (HR) — проверка и захват в одной транзакции под блокировкой собеседника. Запрет ставится под
+    /// той же блокировкой (ContactBlocks), поэтому порядок строгий: либо запрет зафиксирован раньше — здесь он виден и сообщение отменяется, либо
+    /// захват был раньше — сообщение уже уходило в Telegram в момент запрета. Параллельная задача не может проверить «до» запрета и отправить
+    /// «после». Без проверок — прежний условный UPDATE.
+    /// </summary>
+    private async Task<bool> GuardedClaimAsync(Guid id, DateTimeOffset now, CancellationToken ct)
+    {
+        var head = await db.TelegramOutgoingMessages.AsNoTracking().Where(m => m.Id == id)
+            .Select(m => new { m.Department, m.PeerId, m.Kind, m.Author }).FirstOrDefaultAsync(ct);
+        var gates = head is null ? [] : _gates.Where(g => g.Guards(head.Department)).ToList();
+        if (head is null || gates.Count == 0)
+        {
+            return await ClaimAsync(id, now, ct) > 0;
+        }
+
+        await using var tx = await db.LockedTransactionAsync(gates.Select(g => g.LockKey(head.PeerId)).ToList(), ct);
+        foreach (var gate in gates)
+        {
+            if (await gate.BlockReasonAsync(head.Department, head.PeerId, head.Kind, head.Author, ct) is { } reason)
+            {
+                await db.TelegramOutgoingMessages.Where(m => m.Id == id && m.Status == TelegramOutboxStatus.Pending)
+                    .ExecuteUpdateAsync(u => u.SetProperty(m => m.Status, TelegramOutboxStatus.Cancelled).SetProperty(m => m.Error, reason)
+                        .SetProperty(m => m.UpdatedAt, now), ct);
+                await tx.CommitAsync(ct);
+                logger.LogInformation("Очередь исходящих: сообщение {Message} не отправлено — {Reason}", id, reason);
+                return false;
+            }
+        }
+
+        var claimed = await ClaimAsync(id, now, ct);
+        await tx.CommitAsync(ct);
+        return claimed > 0;
+    }
+
+    private async Task<bool> SendAsync(Guid id, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!await GuardedClaimAsync(id, now, ct))
         {
             return false;
         }

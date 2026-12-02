@@ -103,6 +103,14 @@ export function CandidatePanel({ c, canManage, onChanged }: { c: DialogCandidate
             </button>
           )}
         </div>
+        {c.doNotContact && (
+          <p className="mt-2.5 rounded-lg bg-bad-soft px-2.5 py-1 text-[11px] font-semibold text-bad">{t("Не писать: просил больше не связываться")}</p>
+        )}
+        {!c.doNotContact && c.pausedUntil && (
+          <p className="mt-2.5 rounded-lg bg-warn-soft px-2.5 py-1 text-[11px] font-medium text-warn">
+            {t("Пауза до {date} по просьбе кандидата", { date: new Date(c.pausedUntil).toLocaleDateString("ru-RU") })}
+          </p>
+        )}
       </div>
 
       {c.vacancyTitle && (

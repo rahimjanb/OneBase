@@ -1,7 +1,17 @@
 "use client";
 
 import {
+  Ban,
   CalendarDays,
+  CirclePause,
+  Clock,
+  Gauge,
+  IdCard,
+  ListChecks,
+  MessagesSquare,
+  SearchCheck,
+  SlidersHorizontal,
+  UserPlus,
   ChartLine,
   CircleCheck,
   CircleDot,
@@ -38,7 +48,25 @@ export const STEP_ICON: Record<WhatsNewIcon, LucideIcon> = {
   forecast: ChartLine,
   screening: ScanSearch,
   recipients: Send,
+  hhSearch: SearchCheck,
+  matchScore: Gauge,
+  hhCard: IdCard,
+  contacts: Lock,
+  questions: ListChecks,
+  interview: MessagesSquare,
+  intents: Ban,
 };
+
+/** Кольцо процента без числа — форма, а не данные. */
+function Ring({ share, color }: { share: number; color: string }) {
+  const c = 2 * Math.PI * 15;
+  return (
+    <svg aria-hidden viewBox="0 0 36 36" className="size-9 shrink-0 -rotate-90">
+      <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-line-strong)" strokeWidth="4" />
+      <circle cx="18" cy="18" r="15" fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={`${c * share} ${c}`} />
+    </svg>
+  );
+}
 
 /** Цвет шага: текст и мягкий фон метки, переменная для свечения превью. */
 export const COLOR: Record<WhatsNewColor, { text: string; soft: string; dot: string; border: string; glow: string }> = {
@@ -259,6 +287,137 @@ export function WhatsNewPreview({ icon, color }: { icon: WhatsNewIcon; color: Wh
           <span className="flex items-center gap-1.5 text-[12px] text-ink-3 max-md:text-[11px]">
             <Shapes aria-hidden className="size-3.5" />
             {t("Итоги дня по категориям")}
+          </span>
+        </Card>
+      );
+    case "hhSearch":
+      return (
+        <Card icon={SearchCheck} color={color} title={t("HeadHunter AI Search")} badge={t("Каждый час")}>
+          {[0.92, 0.76, 0.61].map((share, i) => (
+            <div key={i} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <Ring share={share} color={c.glow} />
+              <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Line w={`${70 - i * 12}%`} />
+                <Line w={`${48 - i * 6}%`} className="opacity-60" />
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Clock} tone={c.text}>{t("Каждый час")}</Chip>
+            <Chip icon={SlidersHorizontal} tone={c.text}>{t("Фильтры")}</Chip>
+          </div>
+        </Card>
+      );
+    case "matchScore":
+      return (
+        <Card icon={Gauge} color={color} title={t("AI Match Score")}>
+          {[
+            { name: t("Навыки"), w: "92%", met: true },
+            { name: t("Опыт"), w: "88%", met: true },
+            { name: t("Обязанности"), w: "50%", met: false },
+            { name: t("Практика"), w: "70%", met: true },
+          ].map((row) => (
+            <div key={row.name} className="flex items-center gap-3">
+              <span className="w-[96px] shrink-0 truncate text-[12px] text-ink-2 max-md:w-[80px] max-md:text-[11px]">{row.name}</span>
+              <span className="relative h-1.5 flex-1 rounded-full bg-line-strong">
+                <span aria-hidden className={`absolute inset-y-0 left-0 rounded-full ${row.met ? c.dot : "bg-ink-4"}`} style={{ width: row.w }} />
+              </span>
+              {row.met ? <CircleCheck aria-hidden className="size-4 shrink-0 text-ok" /> : <CircleDot aria-hidden className="size-4 shrink-0 text-ink-4" />}
+            </div>
+          ))}
+          <span className="flex items-center gap-1.5 text-[12px] text-ink-3 max-md:text-[11px]">
+            <ShieldCheck aria-hidden className="size-3.5" />
+            {t("Полнота анализа")}
+          </span>
+        </Card>
+      );
+    case "hhCard":
+      return (
+        <Card icon={IdCard} color={color} title={t("Карточка кандидата")}>
+          <div className="flex items-center gap-3">
+            <Ring share={0.87} color={c.glow} />
+            <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <Line w="64%" />
+              <Line w="40%" className="opacity-60" />
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[t("Обзор"), t("Опыт работы"), t("Навыки"), t("AI-анализ")].map((x, i) => (
+              <span key={x} className={`rounded-lg px-2 py-1 text-[11px] font-medium ${i === 3 ? `${c.soft} ${c.text}` : "bg-muted text-ink-2"}`}>{x}</span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={UserPlus} tone={c.text}>{t("В базу OneBase")}</Chip>
+          </div>
+        </Card>
+      );
+    case "contacts":
+      return (
+        <Card icon={Lock} color={color} title={t("Открыть контакты HeadHunter?")} badge={t("Платно")}>
+          <span className="flex flex-col gap-1.5">
+            <Line w="72%" />
+            <Line w="54%" className="opacity-60" />
+            <Line w="66%" className="opacity-60" />
+          </span>
+          <div className="flex items-center justify-end gap-1.5">
+            <Chip>{t("Отмена")}</Chip>
+            <span className={`inline-flex items-center rounded-lg px-2.5 py-1.5 text-[12px] font-semibold ${c.soft} ${c.text}`}>{t("Подтвердить")}</span>
+          </div>
+          <span className="flex items-center gap-1.5 text-[12px] text-ink-3 max-md:text-[11px]">
+            <ShieldCheck aria-hidden className="size-3.5" />
+            {t("Один раз на резюме")}
+          </span>
+        </Card>
+      );
+    case "questions":
+      return (
+        <Card icon={ListChecks} color={color} title={t("AI-вопросы")} badge={t("Версия")}>
+          {[t("Общие"), t("Профессиональные"), t("Практические ситуации")].map((cat, i) => (
+            <div key={cat} className="flex items-center gap-3">
+              <span className={`w-[132px] shrink-0 truncate rounded-md px-2 py-0.5 text-[11px] font-medium max-md:w-[110px] ${c.soft} ${c.text}`}>{cat}</span>
+              <Line w={`${62 - i * 10}%`} className="flex-1" />
+              {i < 2 ? <CircleCheck aria-hidden className="size-4 shrink-0 text-ok" /> : <CircleDot aria-hidden className="size-4 shrink-0 text-ink-4" />}
+            </div>
+          ))}
+        </Card>
+      );
+    case "interview":
+      return (
+        <Card icon={MessagesSquare} color={color} title={t("AI-интервью")}>
+          {[0.9, 0.4].map((share, i) => (
+            <div key={i} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <MessagesSquare aria-hidden className={`size-4 shrink-0 ${c.text}`} />
+              <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Line w="78%" />
+                <Line w="52%" className="opacity-60" />
+              </span>
+              <span className="relative h-1.5 w-12 shrink-0 rounded-full bg-line-strong">
+                <span aria-hidden className={`absolute inset-y-0 left-0 rounded-full ${share > 0.6 ? "bg-ok" : "bg-warn"}`} style={{ width: `${share * 100}%` }} />
+              </span>
+            </div>
+          ))}
+          <span className="flex items-center gap-1.5 text-[12px] text-ink-3 max-md:text-[11px]">
+            <ListChecks aria-hidden className="size-3.5" />
+            {t("Итоговый отчёт")}
+          </span>
+        </Card>
+      );
+    case "intents":
+      return (
+        <Card icon={Ban} color={color} title={t("Связь с кандидатом")} badge={t("Не писать")}>
+          {[
+            { icon: Ban, label: t("Запрет связи") },
+            { icon: CirclePause, label: t("Пауза") },
+          ].map((row) => (
+            <div key={row.label} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <row.icon aria-hidden className={`size-4 shrink-0 ${c.text}`} />
+              <span className="w-[96px] shrink-0 text-[12px] font-medium text-ink-2 max-md:text-[11px]">{row.label}</span>
+              <Line w="46%" className="flex-1" />
+            </div>
+          ))}
+          <span className="flex items-center gap-1.5 text-[12px] text-ink-3 max-md:text-[11px]">
+            <ShieldCheck aria-hidden className="size-3.5" />
+            {t("Журнал намерений")}
           </span>
         </Card>
       );

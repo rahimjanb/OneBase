@@ -6,7 +6,13 @@ cd "$(dirname "$0")/.."
 
 before=$(git rev-parse HEAD)
 git pull --ff-only
-docker compose build api web
+# Служба 1С (профиль «onec») собирается вместе с API, если профиль включён в .env (COMPOSE_PROFILES=…,onec):
+# иначе после обновления она осталась бы на старой версии внутреннего API.
+services="api web"
+if docker compose config --services 2>/dev/null | grep -qx onec-worker; then
+  services="$services onec-worker"
+fi
+docker compose build $services
 docker compose up -d
 # nginx читает шаблон только при старте: если конфигурация изменилась (например, добавился сайт Sales Base на :81),
 # пересоздаём контейнер, иначе новые настройки не применятся.
@@ -27,6 +33,11 @@ for _ in $(seq 1 60); do
       echo "Внимание: Sales Base (nginx :81) не ответил. Журнал: docker compose logs --tail 50 nginx" >&2
     fi
     docker compose ps --format 'table {{.Service}}\t{{.Status}}'
+    # Тестовая система для клиентов (deploy/preview, если настроена): те же образы — перезапуск на новой версии.
+    if [[ -f deploy/preview/.env ]]; then
+      echo "Тестовая система: перезапускаю на новых образах"
+      bash deploy/preview/preview.sh up || echo "Внимание: тестовая система не поднялась. Журнал: bash deploy/preview/preview.sh logs" >&2
+    fi
     exit 0
   fi
   sleep 3

@@ -98,6 +98,37 @@ public static class RecruiterTexts
         "Tushunarli, taklif bekor qilindi. Fikringiz o'zgarsa, shu yerga yozing.",
         "Тушунарли, таклиф бекор қилинди. Фикрингиз ўзгарса, шу ерга ёзинг.");
 
+    /// <summary>
+    /// Одно короткое подтверждение отказа (намерения кандидата) — без уговоров и без новых предложений. Нашёл работу — с поздравлением.
+    /// </summary>
+    public static string RefusalAck(CandidateLang l, CandidateIntent intent) => intent switch
+    {
+        CandidateIntent.FoundAnotherJob => P(l,
+            "Поздравляем с новой работой! Спасибо, что сообщили.",
+            "Yangi ishingiz bilan tabriklaymiz! Xabar berganingiz uchun rahmat.",
+            "Янги ишингиз билан табриклаймиз! Хабар берганингиз учун раҳмат."),
+        CandidateIntent.InterviewDeclined => Declined(l),
+        _ => P(l,
+            "Поняли Вас, спасибо, что сообщили. По этой вакансии больше беспокоить не будем.",
+            "Tushundik, xabar berganingiz uchun rahmat. Bu vakansiya bo'yicha boshqa bezovta qilmaymiz.",
+            "Тушундик, хабар берганингиз учун раҳмат. Бу вакансия бўйича бошқа безовта қилмаймиз."),
+    };
+
+    /// <summary>Пауза по просьбе кандидата: когда напишем снова (дата — «15.12.2026»).</summary>
+    public static string PauseAck(CandidateLang l, DateOnly day)
+    {
+        var date = day.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+        return P(l, $"Хорошо, напишем Вам {date}. Если будете готовы раньше — напишите сюда.",
+            $"Xo'p, sizga {date} kuni yozamiz. Oldinroq tayyor bo'lsangiz — shu yerga yozing.",
+            $"Хўп, сизга {date} куни ёзамиз. Олдинроқ тайёр бўлсангиз — шу ерга ёзинг.");
+    }
+
+    /// <summary>Одно разрешённое повторное обращение после паузы, которую попросил кандидат.</summary>
+    public static string Recontact(CandidateLang l, string? name, string vacancy) => P(l,
+        $"Здравствуйте{(name is null ? string.Empty : $", {name}")}! Вы просили написать позже. Вакансия «{vacancy}» ещё открыта — она Вам актуальна?",
+        $"Assalomu alaykum{(name is null ? string.Empty : $", {name}")}! Keyinroq yozishimizni so'ragan edingiz. «{vacancy}» vakansiyasi hali ochiq — siz uchun dolzarbmi?",
+        $"Ассалому алайкум{(name is null ? string.Empty : $", {name}")}! Кейинроқ ёзишимизни сўраган эдингиз. «{vacancy}» вакансияси ҳали очиқ — сиз учун долзарбми?");
+
     public static string Reminder(CandidateLang l, string at, string? where) =>
         P(l, $"Напоминаем: собеседование {at} ({TimeZoneNote(l)}).", $"Eslatma: suhbat {at} da ({TimeZoneNote(l)}).", $"Эслатма: суҳбат {at} да ({TimeZoneNote(l)}).")
         + (where is null ? string.Empty : $" {where}.")

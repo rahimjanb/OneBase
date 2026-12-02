@@ -9,7 +9,7 @@ using OneBase.Infrastructure.Linko;
 
 namespace OneBase.Api.Controllers;
 
-/// <summary>«Настройки → Интеграции»: интеграции по отделам и подключение к Linko (Verifix — VerifixController). Токены наружу не отдаются.</summary>
+/// <summary>«Настройки → Интеграции»: интеграции по отделам и подключение к Linko (Verifix — VerifixController, HH.uz — HhIntegrationController). Токены наружу не отдаются.</summary>
 [ApiController]
 [Route("api/integrations")]
 [HasPermission(Permissions.IntegrationsManage)]
@@ -35,6 +35,7 @@ public sealed class IntegrationsController(
         new(OneBase.Application.Finance.OneCSettings.Code, OneBase.Application.Finance.OneCSettings.Department, OneCController.Name, OneCController.Description),
         new(OneBase.Application.Sales.Tajik.TajikSettings.Code, OneBase.Application.Sales.Tajik.TajikSettings.Department, TajikIntegrationController.Name,
             TajikIntegrationController.Description),
+        new(HhIntegrationController.Code, HhIntegrationController.Department, HhIntegrationController.Name, HhIntegrationController.Description),
     ];
 
     public sealed record IntegrationSummary(string Code, string Name, string Description, string Status, DateTimeOffset? DataAsOf);
@@ -165,6 +166,7 @@ public sealed class IntegrationsController(
                 OneBase.Application.Sales.Tajik.TajikSettings.Code => await TajikIntegrationController.StatusAsync(
                     HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Tajik.ITajikSettingsStore>(),
                     HttpContext.RequestServices.GetRequiredService<OneBase.Infrastructure.Persistence.OneBaseDbContext>(), ct),
+                HhIntegrationController.Code => await HttpContext.RequestServices.GetRequiredService<OneBase.Infrastructure.Recruitment.HhService>().IntegrationStatusAsync(ct),
                 _ => ("not_configured", (DateTimeOffset?)null),
             };
             list.Add(new IntegrationSummary(item.Code, item.Name, item.Description, status, dataAsOf));

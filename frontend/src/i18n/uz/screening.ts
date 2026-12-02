@@ -148,6 +148,32 @@ const dict: Dict = {
   "подходит": "mos",
   "рекомендован": "tavsiya etilgan",
   "в резерве": "zaxirada",
+  // Доступ к базе резюме HH
+  "Выполнено запросов за 30 дн.": "30 kunda bajarilgan so'rovlar",
+  "выполнено запросов за 30 дн.: {n}": "30 kunda bajarilgan so'rovlar: {n}",
+  "заблокировано запросов: {n}": "bloklangan so'rovlar: {n}",
+  "Заблокировано запросов": "Bloklangan so'rovlar",
+  "нужна услуга доступа к базе": "bazaga kirish xizmati kerak",
+  "расходует пакет или лимит HH": "HH paketi yoki limitini sarflaydi",
+  "Доступ к базе резюме HH": "HH rezyume bazasiga kirish",
+  "Проверить доступ HH": "HH kirishini tekshirish",
+  "Поиск кандидатов по базе резюме hh.uz работает только при купленной услуге доступа к базе. Проверка вызывает бесплатные справочные методы HH и ничего не списывает.":
+    "hh.uz rezyume bazasidan nomzod qidirish faqat bazaga kirish xizmati sotib olinganda ishlaydi. Tekshiruv HH ning bepul ma'lumot usullarini chaqiradi va hech narsa yechmaydi.",
+  "Поиск по базе резюме": "Rezyume bazasidan qidirish",
+  "Просмотр полных резюме, найденных поиском": "Qidiruvda topilgan to'liq rezyumelarni ko'rish",
+  "Пакет запросов к API": "API so'rovlar paketi",
+  "без ограничения (услуга «Доступ к API HH»)": "cheklovsiz («HH API ga kirish» xizmati)",
+  "осталось {n} запросов": "{n} ta so'rov qoldi",
+  "нет активных услуг API": "faol API xizmatlari yo'q",
+  "Услуги API": "API xizmatlari",
+  "остаток {a} из {b}": "qoldiq {a} / {b}",
+  "до {when}": "{when} gacha",
+  "Дневной лимит просмотров резюме менеджера": "Menejerning kunlik rezyume ko'rish limiti",
+  "Всего: потрачено {s} из {l}, осталось {r}": "Jami: {l} dan {s} sarflandi, {r} qoldi",
+  "Через API: потрачено {s} из {l}, осталось {r}": "API orqali: {l} dan {s} sarflandi, {r} qoldi",
+  "Все группы платных методов HH ({n})": "HH pullik usullarining barcha guruhlari ({n})",
+  "Проверено {when}": "Tekshirildi: {when}",
+  "не проверено": "tekshirilmagan",
 };
 
 export default dict;

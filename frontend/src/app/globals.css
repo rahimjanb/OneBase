@@ -1512,3 +1512,12 @@ html:has([data-app-shell]) body {
 @media (prefers-reduced-motion: reduce) {
   .wn-panel, .wn-next, .wn-prev { animation: wn-fade 150ms ease-out both; }
 }
+
+/* Тестовая система для показа клиентам (deploy/preview): метка «preview» у логотипа — только при data-preview на <html>
+   (его ставит корневой макет по PREVIEW=true). Без классов display на самом элементе, чтобы правило не перебивалось. */
+.preview-tag {
+  display: none;
+}
+:root[data-preview] .preview-tag {
+  display: inline-flex;
+}

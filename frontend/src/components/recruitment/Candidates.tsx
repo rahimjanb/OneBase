@@ -5,11 +5,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BadgeCheck, Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
+import { AiInterviewTab } from "@/components/recruitment/AiInterview";
+import { PageTabs } from "@/components/recruitment/AiQuestions";
+import { ContactControlCard } from "@/components/recruitment/ContactControl";
 import { CandidateDocuments } from "@/components/recruitment/Documents";
 import { CandidateExtras } from "@/components/recruitment/Flow";
 import { Badge, Card, ErrorText, Label, textarea, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import {
+  closeReasonLabel,
   consentLabel,
   contactLabel,
   day,
@@ -67,7 +71,13 @@ function CandidateForm({ vacancies, vacancyId, onDone, onCancel }: { vacancies: 
           const result = await recruitmentApi.createCandidate({ ...input, contacts: input.contacts.filter((c) => c.value.trim()) });
           onDone(
             result.candidateId,
-            !result.created ? t("Этот человек уже есть в базе — открыта его карточка.") : result.duplicates > 0 ? t("Похоже на дубль: совпал контакт с другим кандидатом.") : null,
+            result.doNotContact
+              ? t("Этот человек раньше просил больше не писать — запрет связи действует: сообщения ему не отправляются. Снять запрет — только по его явной просьбе.")
+              : !result.created
+                ? t("Этот человек уже есть в базе — открыта его карточка.")
+                : result.duplicates > 0
+                  ? t("Похоже на дубль: совпал контакт с другим кандидатом.")
+                  : null,
           );
         });
       }}
@@ -307,6 +317,7 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
   const [vacancyId, setVacancyId] = useState("");
   const [stageFor, setStageFor] = useState<{ id: string; stage: Stage; reason: string; comment: string } | null>(null);
   const [consent, setConsent] = useState("written");
+  const [tab, setTab] = useState(params.get("tab") === "interview" ? "interview" : "card");
   const { busy, error, run } = useAction();
   const manage = ctx.canManage;
 
@@ -322,6 +333,21 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
   return (
     <div className="space-y-4">
       {note && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{note}</p>}
+      <PageTabs
+        tabs={[
+          ["card", "Кандидат"],
+          ["interview", "AI-интервью"],
+        ]}
+        current={tab}
+        onChange={(key) => {
+          setTab(key);
+          router.replace(key === "interview" ? `?tab=interview` : "?", { scroll: false });
+        }}
+      />
+      {tab === "interview" ? (
+        <AiInterviewTab candidateId={c.id} />
+      ) : (
+        <>
       <Card
         title={c.fullName}
         actions={
@@ -433,6 +459,8 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
         )}
         <ErrorText error={error} />
       </Card>
+
+      <ContactControlCard card={c} manage={manage} busy={busy} act={act} />
 
       {c.duplicates.length > 0 && (
         <Card title="Возможные дубли">
@@ -578,6 +606,11 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
                 </div>
               </div>
               {a.rejectReason && <p className="mt-1 text-xs text-bad">{t("Причина отказа")}: {a.rejectReason}</p>}
+              {a.closeReason && (
+                <p className="mt-1 text-xs text-ink-3">
+                  {t("Причина закрытия")}: {t(closeReasonLabel[a.closeReason] ?? a.closeReason)}
+                </p>
+              )}
               {stageFor?.id === a.id && (
                 <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
                   {stageFor.stage === "Rejected" && (
@@ -673,6 +706,8 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
       <CandidateExtras ctx={ctx} card={c} />
 
       <CandidateDocuments ctx={ctx} card={c} onCard={setC} />
+        </>
+      )}
     </div>
   );
 }

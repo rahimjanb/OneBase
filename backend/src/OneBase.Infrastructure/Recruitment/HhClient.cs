@@ -49,7 +49,8 @@ internal sealed class HhClient(HttpClient http) : IHhApi
     {
         using var doc = await SendAsync(Request(app, HttpMethod.Get, Url("me"), token), ct);
         var employer = doc.RootElement.TryGetProperty("employer", out var e) && e.ValueKind == JsonValueKind.Object ? e : default;
-        return employer.ValueKind == JsonValueKind.Object ? new HhMe(Str(employer, "id"), Str(employer, "name")) : new HhMe(null, null);
+        var manager = doc.RootElement.TryGetProperty("manager", out var m) && m.ValueKind == JsonValueKind.Object ? Str(m, "id") : null;
+        return employer.ValueKind == JsonValueKind.Object ? new HhMe(Str(employer, "id"), Str(employer, "name"), manager) : new HhMe(null, null, manager);
     }
 
     public async Task<HhPage<HhVacancyRef>> ActiveVacanciesAsync(HhApp app, string token, string employerId, int page, CancellationToken ct)
@@ -150,6 +151,308 @@ internal sealed class HhClient(HttpClient http) : IHhApi
         using var _ = await SendAsync(request, ct);
     }
 
+    // ---------- Поиск по базе резюме и резюме найденных ----------
+
+    /// <summary>Глубина выдачи поиска по спецификации: не больше 2000 резюме (page × per_page).</summary>
+    public const int SearchDepth = 2000;
+
+    public async Task<HhPage<HhResumeData>> SearchResumesAsync(HhApp app, string token, HhResumeQuery query, int page, int perPage, CancellationToken ct)
+    {
+        perPage = Math.Clamp(perPage, 1, 100);
+        if (page < 0 || (page + 1) * perPage > SearchDepth)
+        {
+            return new HhPage<HhResumeData>([], page, page, 0); // глубже 2000 HH ответит ошибкой — не спрашиваем
+        }
+
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url("resumes", SearchQuery(query, page, perPage)), token), ct);
+        var root = doc.RootElement;
+        var result = Page(root, item => Resume(item, false));
+        return result with { Found = Int(root, "found") };
+    }
+
+    /// <summary>Строка запроса GET /resumes — только параметры спецификации; возраст и пол не передаются.</summary>
+    internal static string SearchQuery(HhResumeQuery q, int page, int perPage)
+    {
+        var parts = new List<string>();
+        void Add(string key, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                parts.Add($"{key}={Uri.EscapeDataString(value.Trim())}");
+            }
+        }
+
+        foreach (var t in q.Texts.Where(t => !string.IsNullOrWhiteSpace(t.Text)))
+        {
+            Add("text", t.Text);
+            Add("text.logic", t.Logic);
+            Add("text.field", t.Field);
+            Add("text.period", t.Period);
+        }
+
+        foreach (var area in q.Areas ?? [])
+        {
+            Add("area", area);
+        }
+
+        if (q.Areas is { Count: > 0 })
+        {
+            Add("relocation", q.Relocation);
+        }
+
+        foreach (var x in q.Experience ?? [])
+        {
+            Add("experience", x);
+        }
+
+        if (q.SalaryFrom is > 0 || q.SalaryTo is > 0)
+        {
+            Add("salary_from", q.SalaryFrom?.ToString(CultureInfo.InvariantCulture));
+            Add("salary_to", q.SalaryTo?.ToString(CultureInfo.InvariantCulture));
+            Add("currency", q.Currency);
+        }
+
+        foreach (var role in q.ProfessionalRoles ?? [])
+        {
+            Add("professional_role", role);
+        }
+
+        Add("vacancy_id", q.HhVacancyId);
+        Add("order_by", q.OrderBy);
+        Add("date_from", q.DateFrom?.ToOffset(TimeSpan.FromHours(5)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture).Remove(22, 1));
+        Add("page", page.ToString(CultureInfo.InvariantCulture));
+        Add("per_page", perPage.ToString(CultureInfo.InvariantCulture));
+        return string.Join('&', parts);
+    }
+
+    public async Task<HhResumeData> ResumeDetailAsync(HhApp app, string token, string resumeIdOrUrl, CancellationToken ct)
+    {
+        Uri uri;
+        if (Uri.TryCreate(resumeIdOrUrl, UriKind.Absolute, out var given))
+        {
+            if (!Trusted(resumeIdOrUrl) || !given.AbsolutePath.StartsWith("/resumes/", StringComparison.Ordinal))
+            {
+                throw new HhApiException("Адрес резюме не с api.hh.ru — не запрашиваем.", 0);
+            }
+
+            if (HasContactParam(given))
+            {
+                throw new HhApiException("Это ссылка со списанием контакта (with_contact) — для просмотра резюме не используется.", 0);
+            }
+
+            uri = new Uri($"{given.GetLeftPart(UriPartial.Path)}?{(string.IsNullOrEmpty(given.Query) ? string.Empty : given.Query[1..] + "&")}host={Site}");
+        }
+        else
+        {
+            uri = Url($"resumes/{Uri.EscapeDataString(resumeIdOrUrl)}");
+        }
+
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, uri, token), ct);
+        return Resume(doc.RootElement, true);
+    }
+
+    public async Task<HhResumeData> ResumeWithContactsAsync(HhApp app, string token, string getWithContactUrl, CancellationToken ct)
+    {
+        if (!Trusted(getWithContactUrl) || !Uri.TryCreate(getWithContactUrl, UriKind.Absolute, out var u) || !u.AbsolutePath.StartsWith("/resumes/", StringComparison.Ordinal)
+            || !HasContactParam(u))
+        {
+            throw new HhApiException("Открыть контакты можно только по ссылке get_with_contact из ответа HH.", 0);
+        }
+
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, new Uri($"{u.GetLeftPart(UriPartial.Path)}{u.Query}&host={Site}"), token), ct);
+        return Resume(doc.RootElement, true);
+    }
+
+    private static bool HasContactParam(Uri u) => u.Query.Contains("with_contact=", StringComparison.OrdinalIgnoreCase);
+
+    // ---------- Доступ, услуги, лимиты ----------
+
+    public async Task<IReadOnlyList<HhMethodAccess>> MethodAccessAsync(HhApp app, string token, string employerId, string managerId, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get,
+            Url($"employers/{Uri.EscapeDataString(employerId)}/managers/{Uri.EscapeDataString(managerId)}/method_access"), token), ct);
+        return Items(doc.RootElement).Select(i => new HhMethodAccess(Str(i, "id") ?? "?", Str(i, "description") ?? string.Empty,
+            i.TryGetProperty("access", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("has_access", out var h) && h.ValueKind == JsonValueKind.True)).ToList();
+    }
+
+    public async Task<IReadOnlyList<HhPayableService>> PayableServicesAsync(HhApp app, string token, string employerId, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"employers/{Uri.EscapeDataString(employerId)}/services/payable_api_actions/active"), token), ct);
+        return Items(doc.RootElement).Select(i =>
+        {
+            var type = Obj(i, "service_type");
+            var balance = Obj(i, "balance");
+            return new HhPayableService(Str(i, "id") ?? "?", Str(type, "id") ?? "?", Str(type, "name"), IntOrNull(balance, "actual"), IntOrNull(balance, "initial"),
+                Date(Str(i, "activated_at")), Date(Str(i, "expires_at")));
+        }).ToList();
+    }
+
+    public async Task<HhManagerLimits> ManagerLimitsAsync(HhApp app, string token, string employerId, string managerId, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get,
+            Url($"employers/{Uri.EscapeDataString(employerId)}/managers/{Uri.EscapeDataString(managerId)}/limits/resume"), token), ct);
+        var r = doc.RootElement;
+        JsonElement limits = Obj(r, "limits"), spend = Obj(r, "spend"), left = Obj(r, "left");
+        return new HhManagerLimits(IntOrNull(limits, "resume_view"), IntOrNull(limits, "resume_view_from_api"), IntOrNull(spend, "resume_view"),
+            IntOrNull(spend, "resume_view_from_api"), IntOrNull(left, "resume_view"), IntOrNull(left, "resume_view_from_api"));
+    }
+
+    // ---------- Справочник регионов ----------
+
+    public async Task<IReadOnlyList<HhArea>> CountriesAsync(HhApp app, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url("areas/countries"), null), ct);
+        return doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().Select(Area).ToList() : [];
+    }
+
+    public async Task<HhArea> AreaAsync(HhApp app, string areaId, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"areas/{Uri.EscapeDataString(areaId)}"), null), ct);
+        return Area(doc.RootElement);
+    }
+
+    private static HhArea Area(JsonElement e) => new(Str(e, "id") ?? string.Empty, Str(e, "name") ?? string.Empty, Array(e, "areas").Select(Area).ToList());
+
+    // ---------- Разбор резюме ----------
+
+    /// <summary>Поля, которые OneBase не берёт вовсе (защищённые признаки), и ссылки/контакты — в RawJson их нет (контакты — отдельным полем).</summary>
+    private static readonly HashSet<string> Dropped =
+    [
+        "age", "birth_date", "gender", "photo", "portfolio", "citizenship", "work_ticket", "metro",
+        "actions", "download", "contact", "site", "first_name", "last_name", "middle_name", "favorited", "paid_services", "negotiations_history",
+        "complaint_status", "marked", "viewed",
+    ];
+
+    internal static HhResumeData Resume(JsonElement r, bool full)
+    {
+        var id = Str(r, "id") ?? string.Empty;
+        var salary = Obj(r, "salary");
+        var education = Obj(r, "education");
+        var actions = Obj(r, "actions");
+        var site = Str(r, "alternate_url");
+        var apiUrl = Str(r, "url");
+        if (apiUrl is null || !Trusted(apiUrl) || HasContactParam(new Uri(apiUrl)))
+        {
+            apiUrl = id.Length > 0 ? $"https://{ApiHost}/resumes/{Uri.EscapeDataString(id)}" : null;
+        }
+
+        var relocation = Obj(r, "relocation");
+        var contacts = new List<HhContactItem>();
+        foreach (var c in Array(r, "contact"))
+        {
+            var kind = Str(c, "kind") ?? Str(Obj(c, "type"), "id") ?? "other";
+            var value = Str(c, "contact_value");
+            if (value is null && c.TryGetProperty("value", out var v))
+            {
+                value = v.ValueKind == JsonValueKind.String ? v.GetString() : v.ValueKind == JsonValueKind.Object ? Str(v, "formatted") ?? Str(v, "number") : null;
+            }
+
+            if (value is not null)
+            {
+                contacts.Add(new HhContactItem(kind, value, c.TryGetProperty("verified", out var ver) && ver.ValueKind == JsonValueKind.True));
+            }
+        }
+
+        var getWithContact = Str(Obj(actions, "get_with_contact"), "url");
+        var pdfWithContact = Str(Obj(Obj(actions, "download_with_contact"), "pdf"), "url");
+        var pdf = Str(Obj(Obj(actions, "download"), "pdf"), "url") ?? Str(Obj(Obj(r, "download"), "pdf"), "url");
+        return new HhResumeData(
+            id,
+            full,
+            Str(r, "title"),
+            Str(Obj(r, "area"), "name"),
+            IntOrNull(salary, "amount"),
+            Str(salary, "currency"),
+            IntOrNull(Obj(r, "total_experience"), "months") is > 0 and var months ? months : null,
+            Array(r, "experience").Select(x => new HhJob(Str(x, "company"), Str(x, "position"), Str(x, "start"), Str(x, "end"), Str(x, "description"),
+                Str(Obj(x, "industry"), "name") ?? Names(x, "industries").FirstOrDefault(), Str(Obj(x, "area"), "name"))).ToList(),
+            Str(Obj(education, "level"), "name"),
+            new[] { "primary", "additional", "attestation", "elementary" }.SelectMany(kind => Array(education, kind).Select(x => new HhEducation(kind, Str(x, "name"),
+                Str(x, "organization"), Str(x, "result"), IntOrNull(x, "year")))).ToList(),
+            Strings(r, "skill_set"),
+            Str(r, "skills"),
+            Array(r, "language").Select(x => string.Join(" — ", new[] { Str(x, "name"), Str(Obj(x, "level"), "name") }.Where(s => s is not null))).Where(s => s.Length > 0).ToList(),
+            Names(r, "employments") is { Count: > 0 } employments ? employments : Str(Obj(r, "employment"), "name") is { } e1 ? [e1] : [],
+            Names(r, "schedules") is { Count: > 0 } schedules ? schedules : Str(Obj(r, "schedule"), "name") is { } s1 ? [s1] : [],
+            Names(r, "work_formats"),
+            Str(Obj(relocation, "type"), "name"),
+            Names(relocation, "area"),
+            Str(Obj(r, "business_trip_readiness"), "name"),
+            Names(r, "professional_roles"),
+            Array(r, "driver_license_types").Select(x => Str(x, "id")).OfType<string>().ToList(),
+            Array(r, "certificate").Select(x => Str(x, "title")).OfType<string>().ToList(),
+            Date(Str(r, "created_at")),
+            Date(Str(r, "updated_at")),
+            HhLinks.IsSite(site) ? site : id.Length > 0 ? HhLinks.Resume(id) : null,
+            apiUrl,
+            Str(Obj(r, "owner"), "id"),
+            r.TryGetProperty("can_view_full_info", out var cv) && cv.ValueKind == JsonValueKind.True,
+            Str(r, "contact_view_status") ?? Str(Obj(r, "contact_view_status"), "id"),
+            Array(r, "hidden_fields").Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : Str(x, "id")).OfType<string>().ToList(),
+            Str(r, "first_name"),
+            Str(r, "last_name"),
+            Str(r, "middle_name"),
+            contacts,
+            Array(r, "site").Select(x => Str(x, "url") is { } url ? $"{Str(Obj(x, "type"), "name") ?? "сайт"}: {url}" : null).OfType<string>().ToList(),
+            new HhContactLinks(getWithContact is not null && Trusted(getWithContact) ? getWithContact : null,
+                pdfWithContact is not null && Trusted(pdfWithContact) ? pdfWithContact : null),
+            pdf is not null && Trusted(pdf) && !HasContactParam(new Uri(pdf)) ? pdf : null,
+            Clean(r));
+    }
+
+    /// <summary>Ответ HH без защищённых признаков, контактов и ссылок со списанием — для вкладки «Оригинальное резюме».</summary>
+    internal static string Clean(JsonElement r)
+    {
+        using var stream = new MemoryStream();
+        using (var w = new Utf8JsonWriter(stream))
+        {
+            w.WriteStartObject();
+            foreach (var p in r.EnumerateObject().Where(p => !Dropped.Contains(p.Name)))
+            {
+                if (p.Name == "recommendation" && p.Value.ValueKind == JsonValueKind.Array)
+                {
+                    // рекомендатели — третьи лица: их контакты не храним
+                    w.WriteStartArray(p.Name);
+                    foreach (var x in p.Value.EnumerateArray())
+                    {
+                        w.WriteStartObject();
+                        foreach (var f in x.EnumerateObject().Where(f => f.Name != "contact"))
+                        {
+                            f.WriteTo(w);
+                        }
+
+                        w.WriteEndObject();
+                    }
+
+                    w.WriteEndArray();
+                    continue;
+                }
+
+                p.WriteTo(w);
+            }
+
+            w.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private static JsonElement Obj(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Object ? v : default;
+
+    private static IEnumerable<JsonElement> Array(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray() : [];
+
+    private static IEnumerable<JsonElement> Items(JsonElement root) => Array(root, "items");
+
+    private static List<string> Names(JsonElement e, string name) => Array(e, name).Select(x => Str(x, "name")).OfType<string>().ToList();
+
+    private static List<string> Strings(JsonElement e, string name) =>
+        Array(e, name).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Where(x => x.Length > 0).ToList();
+
+    private static int? IntOrNull(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
+
     // ---------- Общее ----------
 
     private static bool Trusted(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.Host == ApiHost;
@@ -200,7 +503,8 @@ internal sealed class HhClient(HttpClient http) : IHhApi
         }
 
         var status = (int)response.StatusCode;
-        throw new HhApiException(Explain(status, type, value), status, type, value);
+        var retry = response.Headers.RetryAfter is { } ra ? ra.Delta ?? (ra.Date is { } at ? at - DateTimeOffset.UtcNow : null) : null;
+        throw new HhApiException(Explain(status, type, value), status, type, value, retry);
     }
 
     private static string Explain(int status, string? type, string? value) => (type, value) switch
@@ -210,6 +514,9 @@ internal sealed class HhClient(HttpClient http) : IHhApi
         ("resumes", "quota_exceeded") => "HH: у менеджера исчерпана квота просмотра резюме.",
         ("resumes", "no_available_service") => "HH: не хватает услуг для просмотра резюме.",
         ("resumes", "cant_view_contacts") => "HH: нет права смотреть контакты в резюме.",
+        ("resumes", "daily_resume_search_limit_exceeded") => "HH: исчерпан дневной лимит поиска резюме через API (на сайте поиск доступен).",
+        ("resumes", "daily_resume_search_limit_without_services_exceeded") => "HH: исчерпан дневной лимит поиска резюме без купленного доступа к базе.",
+        (_, "action_must_be_payed") => "HH: метод платный — нет оплаченного доступа (api_access_payment).",
         ("oauth", "token_expired") => "HH: срок токена истёк — обновляем.",
         ("oauth", "token_revoked") => "HH: доступ отозван — подключите HH заново.",
         ("oauth", _) => $"HH: ошибка авторизации ({value}) — подключите HH заново.",

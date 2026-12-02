@@ -98,6 +98,11 @@ public sealed class HrWaiting(
                 continue;
             }
 
+            if (await db.Candidates.AsNoTracking().AnyAsync(x => x.Id == c.CandidateId && x.DoNotContact, ct))
+            {
+                continue; // кандидат просил больше не писать — диалог остаётся у HR навсегда, AI его не получит
+            }
+
             var application = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy)
                 .Where(a => a.CandidateId == c.CandidateId && a.ClosedAt == null).OrderByDescending(a => a.StageChangedAt).FirstOrDefaultAsync(ct);
             if (await agents.RecruiterForAsync(application?.Vacancy?.AgentId, c.AccountId, ct) is not { Enabled: true })

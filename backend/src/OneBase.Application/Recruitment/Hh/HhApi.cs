@@ -5,7 +5,8 @@ public sealed record HhApp(string ClientId, string ClientSecret, string Redirect
 
 public sealed record HhTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAt);
 
-public sealed record HhMe(string? EmployerId, string? EmployerName);
+/// <summary>Кто вошёл: компания-работодатель и менеджер (manager.id из /me — для лимитов и проверки доступа к платным методам).</summary>
+public sealed record HhMe(string? EmployerId, string? EmployerName, string? ManagerId = null);
 
 public sealed record HhVacancyRef(string Id, string Name, string? Area);
 
@@ -25,14 +26,125 @@ public sealed record HhContactItem(string Kind, string? Value, bool Verified);
 public sealed record HhResume(string Id, string? FirstName, string? LastName, string? MiddleName, string? Title, string? Area, IReadOnlyList<HhContactItem> Contacts,
     string Text);
 
-public sealed record HhPage<T>(IReadOnlyList<T> Items, int Page, int Pages);
+public sealed record HhPage<T>(IReadOnlyList<T> Items, int Page, int Pages, int Found = 0);
+
+// ---------- Поиск по базе резюме (GET /resumes) ----------
+
+/// <summary>
+/// Условие поиска по тексту (триада text + text.logic + text.field + text.period — по спецификации указывается вся триада). Значения — из
+/// справочника HH: logic — all / any / phrase / except; field — everywhere / title / skills / experience / experience_position /
+/// experience_description / education; period — all_time / last_year / last_three_years / last_six_years.
+/// </summary>
+public sealed record HhSearchText(string Text, string Logic = "all", string Field = "everywhere", string Period = "all_time");
+
+/// <summary>
+/// Запрос поиска резюме — только параметры из спецификации GET /resumes. Возраст и пол в запрос не попадают никогда (защищённые признаки).
+/// Areas — регионы HH (id); Relocation — living / living_or_relocation / relocation; Experience — noExperience / between1And3 / between3And6 /
+/// moreThan6; OrderBy — relevance / publication_time / salary_desc / salary_asc; DateFrom — резюме, обновлённые с этого момента; HhVacancyId —
+/// «похожие резюме» на вакансию HH (параметр vacancy_id).
+/// </summary>
+public sealed record HhResumeQuery(
+    IReadOnlyList<HhSearchText> Texts,
+    IReadOnlyList<string>? Areas = null,
+    string? Relocation = null,
+    IReadOnlyList<string>? Experience = null,
+    int? SalaryFrom = null,
+    int? SalaryTo = null,
+    string? Currency = null,
+    string OrderBy = "relevance",
+    DateTimeOffset? DateFrom = null,
+    string? HhVacancyId = null,
+    IReadOnlyList<string>? ProfessionalRoles = null);
+
+/// <summary>Место работы из резюме HH. Description — обязанности и достижения (в выдаче поиска их нет, только в полном резюме).</summary>
+public sealed record HhJob(string? Company, string? Position, string? Start, string? End, string? Description, string? Industry, string? Area);
+
+/// <summary>Образование: kind — primary (основное), additional (курсы), attestation (тесты, экзамены), elementary (среднее).</summary>
+public sealed record HhEducation(string Kind, string? Name, string? Organization, string? Result, int? Year);
+
+/// <summary>Платная ссылка из resume.actions: get_with_contact / download_with_contact — использование списывает контакт.</summary>
+public sealed record HhContactLinks(string? GetWithContact, string? PdfWithContact);
+
+/// <summary>
+/// Резюме HH так, как его хранит и показывает OneBase. Из выдачи поиска (Full = false) — должность, город, зарплата, стаж, места работы без
+/// обязанностей, уровень образования, дата обновления; из полного резюме (Full = true) — ещё обязанности, навыки, «о себе», языки, курсы,
+/// условия работы. Контакты и ФИО — только если компания их уже открыла (иначе null). Возраст, дата рождения, пол, фото, гражданство и
+/// разрешение на работу не берутся вовсе (защищённые признаки) — их нет и в RawJson. ApiUrl — адрес просмотра без контактов (не списывает
+/// контакт); ссылки со списанием — отдельно в ContactLinks.
+/// </summary>
+public sealed record HhResumeData(
+    string Id,
+    bool Full,
+    string? Title,
+    string? Area,
+    int? SalaryAmount,
+    string? SalaryCurrency,
+    int? ExperienceMonths,
+    IReadOnlyList<HhJob> Jobs,
+    string? EducationLevel,
+    IReadOnlyList<HhEducation> Education,
+    IReadOnlyList<string> Skills,
+    string? About,
+    IReadOnlyList<string> Languages,
+    IReadOnlyList<string> Employments,
+    IReadOnlyList<string> Schedules,
+    IReadOnlyList<string> WorkFormats,
+    string? Relocation,
+    IReadOnlyList<string> RelocationAreas,
+    string? BusinessTrips,
+    IReadOnlyList<string> ProfessionalRoles,
+    IReadOnlyList<string> DriverLicenses,
+    IReadOnlyList<string> Certificates,
+    DateTimeOffset? CreatedAt,
+    DateTimeOffset? UpdatedAt,
+    string? SiteUrl,
+    string? ApiUrl,
+    string? OwnerId,
+    bool CanViewFullInfo,
+    string? ContactViewStatus,
+    IReadOnlyList<string> HiddenFields,
+    string? FirstName,
+    string? LastName,
+    string? MiddleName,
+    IReadOnlyList<HhContactItem> Contacts,
+    IReadOnlyList<string> Sites,
+    HhContactLinks ContactLinks,
+    string? PdfUrl,
+    string RawJson)
+{
+    /// <summary>
+    /// Соискатель скрыл и телефоны, и почту (hidden_fields: phones, email): открытие всё равно спишет контакт, а связаться будет не по чему
+    /// (спецификация, «Просмотр резюме с контактами»). Такое открытие OneBase не выполняет.
+    /// </summary>
+    public bool ContactsHidden => HiddenFields.Contains("phones") && HiddenFields.Contains("email");
+
+    /// <summary>Скрыта часть контактных данных (ФИО и фото, телефоны, почта или прочие контакты) — HR предупреждается до подтверждения.</summary>
+    public bool ContactsPartlyHidden => HiddenFields.Any(f => f is "names_and_photo" or "phones" or "email" or "other_contacts");
+}
+
+// ---------- Доступ, услуги, лимиты (справочные методы «Услуги работодателя») ----------
+
+/// <summary>Группа платных методов из GET /employers/{id}/managers/{id}/method_access: 1 — резюме и отклики, 2 — поиск резюме, 3 — просмотр резюме с откликом, 4 — просмотр найденных поиском.</summary>
+public sealed record HhMethodAccess(string Id, string Description, bool HasAccess);
+
+/// <summary>Активная услуга API из GET /employers/{id}/services/payable_api_actions/active: API_LIMITED — пакет запросов (Actual из Initial), API_UNLIMITED — без пакета.</summary>
+public sealed record HhPayableService(string Id, string TypeId, string? TypeName, int? Actual, int? Initial, DateTimeOffset? ActivatedAt, DateTimeOffset? ExpiresAt);
+
+/// <summary>Дневной лимит просмотра резюме менеджера (GET /employers/{id}/managers/{id}/limits/resume): всего, из API; лимит, потрачено, осталось.</summary>
+public sealed record HhManagerLimits(int? Limit, int? LimitApi, int? Spend, int? SpendApi, int? Left, int? LeftApi);
+
+/// <summary>Регион HH (общий справочник /areas): ID, название, вложенные регионы.</summary>
+public sealed record HhArea(string Id, string Name, IReadOnlyList<HhArea> Areas);
 
 /// <summary>Ошибка API HH: статус и тип из ответа (errors[].type / value или error / error_description), текст — для HR.</summary>
-public sealed class HhApiException(string message, int status, string? type = null, string? value = null) : Exception(message)
+public sealed class HhApiException(string message, int status, string? type = null, string? value = null, TimeSpan? retryAfter = null) : Exception(message)
 {
     public int Status { get; } = status;
     public string? Type { get; } = type;
     public string? Value { get; } = value;
+
+    /// <summary>Заголовок Retry-After ответа (если HH его прислал).</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 
     public bool TokenExpired => Type == "oauth" && Value == "token_expired";
 }
@@ -60,6 +172,30 @@ public interface IHhApi
     Task<HhResume> ResumeAsync(HhApp app, string token, string resumeUrl, CancellationToken ct);
 
     Task ExecuteActionAsync(HhApp app, string token, HhAction action, string? message, CancellationToken ct);
+
+    /// <summary>Поиск по базе резюме (GET /resumes): страница выдачи — краткие резюме. Требует услуги доступа к базе; контакт не списывает.</summary>
+    Task<HhPage<HhResumeData>> SearchResumesAsync(HhApp app, string token, HhResumeQuery query, int page, int perPage, CancellationToken ct);
+
+    /// <summary>
+    /// Полное резюме без контактов: GET /resumes/{id} (адрес из выдачи или по ID). Адрес со списанием контакта (with_contact) — отклоняется
+    /// до отправки. Для резюме из поиска расходует пакет запросов API и дневной лимит просмотров.
+    /// </summary>
+    Task<HhResumeData> ResumeDetailAsync(HhApp app, string token, string resumeIdOrUrl, CancellationToken ct);
+
+    /// <summary>Резюме с контактами — только по ссылке get_with_contact из ответа HH (списывает контакт). Другой адрес — отклоняется до отправки.</summary>
+    Task<HhResumeData> ResumeWithContactsAsync(HhApp app, string token, string getWithContactUrl, CancellationToken ct);
+
+    Task<IReadOnlyList<HhMethodAccess>> MethodAccessAsync(HhApp app, string token, string employerId, string managerId, CancellationToken ct);
+
+    Task<IReadOnlyList<HhPayableService>> PayableServicesAsync(HhApp app, string token, string employerId, CancellationToken ct);
+
+    Task<HhManagerLimits> ManagerLimitsAsync(HhApp app, string token, string employerId, string managerId, CancellationToken ct);
+
+    /// <summary>Справочник стран (GET /areas/countries) — общий справочник, без авторизации.</summary>
+    Task<IReadOnlyList<HhArea>> CountriesAsync(HhApp app, CancellationToken ct);
+
+    /// <summary>Регион с вложенными (GET /areas/{id}) — общий справочник, без авторизации.</summary>
+    Task<HhArea> AreaAsync(HhApp app, string areaId, CancellationToken ct);
 }
 
 /// <summary>Ссылки на сайт HH: резюме кандидата открывает HR сам (в своём аккаунте), OneBase их не загружает.</summary>

@@ -64,6 +64,10 @@ export type DialogCandidate = {
   score: { total: number; criteria: { label: string; value: number }[] } | null;
   form: { label: string; value: string }[];
   language: string | null;
+  /** Кандидат просил больше не писать (запрет связи): отправка закрыта сервером. */
+  doNotContact?: boolean;
+  /** Пауза по просьбе кандидата — до этой даты без автоматических напоминаний. */
+  pausedUntil?: string | null;
 };
 
 export type Dialog = {

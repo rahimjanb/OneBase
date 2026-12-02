@@ -114,6 +114,12 @@ public static class DependencyInjection
         // включён AI-рекрутер), оценка резюме, тексты объявлений; фото и сканы резюме читает модель.
         services.AddScoped<OneBase.Application.Recruitment.Telegram.IRecruiterAgent, OneBase.AI.Recruitment.RecruiterAgent>();
         services.AddScoped<OneBase.Application.Recruitment.ICandidateScorer, OneBase.AI.Recruitment.CandidateScoring>();
+        // AI-вопросы вакансии (анализ и набор) и краткое резюме кандидата в отчёте AI-интервью — платные вызовы в очереди заданий подбора.
+        services.AddScoped<OneBase.Application.Recruitment.IVacancyQuestionGenerator, OneBase.AI.Recruitment.VacancyQuestionGenerator>();
+        services.AddScoped<OneBase.Application.Recruitment.IInterviewReportWriter, OneBase.AI.Recruitment.InterviewReportWriter>();
+        // «HeadHunter AI Search»: запрос поиска по описанию вакансии и оценка соответствия найденного резюме (платные вызовы).
+        services.AddScoped<OneBase.Application.Recruitment.Hh.IHhQueryWriter, OneBase.AI.Recruitment.HhQueryWriter>();
+        services.AddScoped<OneBase.Application.Recruitment.Hh.IHhMatchAnalyzer, OneBase.AI.Recruitment.HhMatchAnalyzer>();
         services.AddScoped<OneBase.Application.Recruitment.Screening.ICandidateComparer, OneBase.AI.Recruitment.CandidateComparer>();
         services.AddScoped<OneBase.Application.Recruitment.Documents.IResumeAnalyzer, OneBase.AI.Recruitment.ResumeAnalyzer>();
         services.AddScoped<OneBase.Application.Abstractions.IDocumentVisionReader, OneBase.AI.Documents.DocumentVisionReader>();

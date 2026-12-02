@@ -1,17 +1,7 @@
-import { RecruitmentFrame, loadRecruitment } from "@/components/recruitment/RecruitmentPage";
-import { HhView } from "@/components/recruitment/Flow";
-import { getT } from "@/i18n/server";
+import { redirect } from "next/navigation";
+import { hhIntegrationPath } from "@/lib/integrations";
 
-export async function generateMetadata() {
-  const t = await getT();
-  return { title: t("HH.uz · Подбор · OneBase") };
-}
-
-export default async function Page() {
-  const ctx = await loadRecruitment("/hr/recruitment/hh");
-  return (
-    <RecruitmentFrame title="HH.uz" subtitle="Отклики и резюме из официального API HeadHunter" ctx={ctx}>
-      <HhView ctx={ctx} />
-    </RecruitmentFrame>
-  );
+/** Настройки HH.uz переехали в «Настройки → Интеграции → HR → HH.uz»; старые ссылки и закладки ведут туда. */
+export default function Page() {
+  redirect(hhIntegrationPath);
 }

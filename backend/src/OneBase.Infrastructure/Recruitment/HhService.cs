@@ -28,6 +28,23 @@ public sealed record HhSyncResult(int Vacancies, int Responses, int NewCandidate
 public sealed record HhNegotiationView(Guid Id, string NegotiationId, string? State, DateTimeOffset? HhUpdatedAt, string? LastError, IReadOnlyList<HhAction> Actions);
 
 /// <summary>
+/// «Проверить доступ HH»: что купил работодатель — группы платных методов (поиск по базе, просмотр найденных), активные услуги API (остаток пакета
+/// запросов), дневной лимит просмотров менеджера. Только бесплатные справочные методы; ошибка одного блока не мешает остальным.
+/// </summary>
+public sealed record HhAccessView(
+    DateTimeOffset CheckedAt,
+    string? EmployerName,
+    string? ManagerId,
+    IReadOnlyList<HhMethodAccess> Access,
+    IReadOnlyList<HhPayableService> Services,
+    HhManagerLimits? Limits,
+    bool? CanSearch,
+    bool? CanViewFound,
+    bool UnlimitedApi,
+    int? PackageLeft,
+    IReadOnlyList<string> Errors);
+
+/// <summary>
 /// HH.uz для одного аккаунта работодателя: настройки приложения, вход OAuth (state проверяется, токены и client_secret — зашифрованы),
 /// обновление токена после истечения, вакансии работодателя и связь с вакансиями OneBase, синхронизация откликов в единую базу кандидатов,
 /// действия по отклику — только из actions[] ответа HH. Каждый запрос — через Quota Guard (<see cref="HhQuotaGuard"/>): платные и
@@ -54,8 +71,35 @@ public sealed class HhService(
     {
         if (!ctx.CanManage)
         {
-            throw new FieldForbiddenException("HH.uz настраивает HR (право «Подбор персонала: управление»).");
+            throw new FieldForbiddenException("HH.uz настраивает администратор интеграций или HR (право «Подбор персонала: управление»).");
         }
+    }
+
+    /// <summary>Вакансии HH и их связь с вакансиями OneBase, действия по откликам — работа подбора: только HR (администратору интеграций — нет).</summary>
+    private static void Recruit(RecruitmentContext ctx)
+    {
+        if (!ctx.CanManage)
+        {
+            throw new FieldForbiddenException("Вакансии HH и отклики — у HR с правом «Подбор персонала: управление».");
+        }
+    }
+
+    /// <summary>
+    /// Состояние для «Настройки → Интеграции»: not_configured — нет настроек приложения или вход работодателя не выполнен; disabled — загрузка откликов
+    /// выключена; error — сработал предохранитель Quota Guard или последняя синхронизация с ошибкой; connected. Дата данных — последняя успешная загрузка.
+    /// Только чтение: строку настроек не создаёт.
+    /// </summary>
+    public async Task<(string Status, DateTimeOffset? DataAsOf)> IntegrationStatusAsync(CancellationToken ct)
+    {
+        var row = await db.HhConnections.AsNoTracking().FirstOrDefaultAsync(c => c.Id == 1, ct);
+        if (row is null || row.ClientId is null || row.ProtectedClientSecret is null || row.ProtectedAccessToken is null)
+        {
+            return ("not_configured", null);
+        }
+
+        var dataAsOf = row.LastSyncOk == true ? row.LastSyncAt : null;
+        var status = !row.Enabled ? "disabled" : row.GuardTrippedAt is not null || row.LastSyncOk == false ? "error" : "connected";
+        return (status, dataAsOf);
     }
 
     private async Task<HhConnection> RowAsync(CancellationToken ct)
@@ -210,17 +254,19 @@ public sealed class HhService(
     }
 
     /// <summary>Запрос к HH с токеном через Quota Guard; ответ «токен истёк» — обновить и повторить один раз.</summary>
-    private async Task<T> CallAsync<T>(HhConnection row, string operation, string path, Func<HhApp, string, Task<T>> call, CancellationToken ct)
+    private async Task<T> CallAsync<T>(HhConnection row, string operation, string path, Func<HhApp, string, Task<T>> call, CancellationToken ct,
+        HhSpendPermit? permit = null)
     {
         var (app, token) = await TokenAsync(row, false, ct);
         try
         {
-            return await guard.RunAsync(operation, path, () => call(app, token), ct);
+            return await guard.RunAsync(operation, path, () => call(app, token), ct, permit);
         }
         catch (HhApiException ex) when (ex.TokenExpired)
         {
+            // «Токен истёк» — HH отклонил запрос, ничего не выполнено и не списано: повтор с новым токеном безопасен и для платной операции.
             (app, token) = await TokenAsync(row, true, ct);
-            return await guard.RunAsync(operation, path, () => call(app, token), ct);
+            return await guard.RunAsync(operation, path, () => call(app, token), ct, permit);
         }
     }
 
@@ -228,7 +274,7 @@ public sealed class HhService(
 
     public async Task<IReadOnlyList<HhVacancyLink>> VacanciesAsync(RecruitmentContext ctx, CancellationToken ct)
     {
-        Manage(ctx);
+        Recruit(ctx);
         var row = await RowAsync(ct);
         var employer = row.EmployerId ?? throw new FieldValidationException("HH.uz не подключён — нажмите «Подключить HH».");
         using var scope = HhCallScope.Begin(true, ctx.UserId);
@@ -256,7 +302,7 @@ public sealed class HhService(
     /// <summary>Связать вакансию OneBase с вакансией HH (hhVacancyId = null — отвязать). Одна вакансия HH — одной вакансии OneBase.</summary>
     public async Task LinkAsync(RecruitmentContext ctx, Guid vacancyId, string? hhVacancyId, CancellationToken ct)
     {
-        Manage(ctx);
+        Recruit(ctx);
         var vacancy = await db.Vacancies.FirstOrDefaultAsync(v => v.Id == vacancyId, ct) ?? throw new FieldNotFoundException("Вакансия не найдена.");
         var hh = hhVacancyId?.Trim() is { Length: > 0 } h ? h : null;
         if (hh is not null && await db.Vacancies.AnyAsync(v => v.HhVacancyId == hh && v.Id != vacancyId, ct))
@@ -455,6 +501,226 @@ public sealed class HhService(
         return rows.Select(n => new HhNegotiationView(n.Id, n.NegotiationId, n.State, n.HhUpdatedAt, n.LastError, Actions(n))).ToList();
     }
 
+    // ---------- Доступ к базе резюме ----------
+
+    /// <summary>
+    /// «Проверить доступ HH» (кнопка HR): /me (менеджер), группы платных методов, активные услуги API, дневной лимит менеджера — только
+    /// бесплатные справочные методы. Блок, на который HH ответил ошибкой, — в Errors, остальные показываются.
+    /// </summary>
+    public async Task<HhAccessView> AccessAsync(RecruitmentContext ctx, CancellationToken ct)
+    {
+        Manage(ctx);
+        var view = await RefreshAccessAsync(ctx.UserId, ct);
+        await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh.access_check", nameof(HhConnection), "1",
+            new { view.CanSearch, view.CanViewFound, view.UnlimitedApi, view.PackageLeft, errors = view.Errors.Count }, ct);
+        return view;
+    }
+
+    /// <summary>
+    /// Проверка доступа (бесплатные справочные методы) и сохранение результата для панели: кнопкой HR (actorId) или поиском по расписанию
+    /// (null — перед запуском, если последней проверке больше суток).
+    /// </summary>
+    public async Task<HhAccessView> RefreshAccessAsync(Guid? actorId, CancellationToken ct)
+    {
+        var row = await RowAsync(ct);
+        var employer = row.EmployerId ?? throw new FieldValidationException("HH.uz не подключён — нажмите «Подключить HH».");
+        using var scope = HhCallScope.Begin(actorId is not null, actorId);
+        var errors = new List<string>();
+        var me = await CallAsync(row, HhOperations.Me, "/me", (app, token) => api.MeAsync(app, token, ct), ct);
+        IReadOnlyList<HhMethodAccess> access = [];
+        IReadOnlyList<HhPayableService> services = [];
+        HhManagerLimits? limits = null;
+        if (me.ManagerId is { } manager)
+        {
+            access = await TryAsync(() => CallAsync(row, HhOperations.MethodAccess, $"/employers/{employer}/managers/{manager}/method_access",
+                (app, token) => api.MethodAccessAsync(app, token, employer, manager, ct), ct), "Доступ к платным методам", errors) ?? [];
+            limits = await TryAsync(() => CallAsync(row, HhOperations.ManagerLimits, $"/employers/{employer}/managers/{manager}/limits/resume",
+                (app, token) => api.ManagerLimitsAsync(app, token, employer, manager, ct), ct), "Дневной лимит просмотров", errors);
+        }
+        else
+        {
+            errors.Add("HH не вернул ID менеджера (/me) — доступ к платным методам и лимит не проверены.");
+        }
+
+        services = await TryAsync(() => CallAsync(row, HhOperations.PayableServices, $"/employers/{employer}/services/payable_api_actions/active",
+            (app, token) => api.PayableServicesAsync(app, token, employer, ct), ct), "Услуги API", errors) ?? [];
+        bool? Has(string id) => access.FirstOrDefault(a => a.Id == id)?.HasAccess;
+        var limited = services.Where(s => s.TypeId == "API_LIMITED").ToList();
+        var view = new HhAccessView(clock.GetUtcNow(), me.EmployerName ?? row.EmployerName, me.ManagerId, access, services, limits, Has("2"), Has("4"),
+            services.Any(s => s.TypeId == "API_UNLIMITED"), limited.Count > 0 ? limited.Sum(s => s.Actual ?? 0) : null, errors);
+
+        // Последний результат — для панели «HeadHunter AI Search» и поиска по расписанию (без запроса к HH при каждом открытии).
+        var settings = await db.HhSearchSettings.FirstOrDefaultAsync(x => x.Id == 1, ct);
+        if (settings is null)
+        {
+            settings = new HhSearchSettings();
+            db.HhSearchSettings.Add(settings);
+        }
+
+        (settings.AccessJson, settings.AccessCheckedAt) = (JsonSerializer.Serialize(view, Json), view.CheckedAt);
+        await db.SaveChangesAsync(ct);
+        return view;
+    }
+
+    /// <summary>Последний сохранённый результат проверки доступа (null — ещё не проверяли).</summary>
+    public static HhAccessView? CachedAccess(HhSearchSettings settings)
+    {
+        if (string.IsNullOrWhiteSpace(settings.AccessJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<HhAccessView>(settings.AccessJson, Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // ---------- Регион поиска по городу вакансии ----------
+
+    private static readonly SemaphoreSlim AreasGate = new(1, 1);
+    private static (DateTimeOffset At, string? CountryId, IReadOnlyList<(string Id, string Name)> Cities)? _areas;
+
+    /// <summary>Для тестов: забыть справочник регионов.</summary>
+    internal static void ClearAreas() => _areas = null;
+
+    /// <summary>
+    /// Регион HH для города вакансии: справочник регионов HH (общий, без авторизации; хранится в памяти сутки) — Узбекистан и его города; город
+    /// найден — его ID, нет или город не указан — вся страна, справочник недоступен — null (без фильтра по региону).
+    /// </summary>
+    public async Task<string?> AreaIdAsync(string? city, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        if (_areas is not { } cached || cached.At < now.AddDays(-1))
+        {
+            await AreasGate.WaitAsync(ct);
+            try
+            {
+                if (_areas is not { } again || again.At < now.AddDays(-1))
+                {
+                    var row = await RowAsync(ct);
+                    var app = App(row);
+                    var countries = await guard.RunAsync(HhOperations.Areas, "/areas/countries", () => api.CountriesAsync(app, ct), ct);
+                    var country = countries.FirstOrDefault(c => AreaName(c.Name) is "узбекистан" or "o'zbekiston" or "uzbekistan");
+                    var cities = new List<(string, string)>();
+                    if (country is not null)
+                    {
+                        var tree = await guard.RunAsync(HhOperations.Areas, $"/areas/{country.Id}", () => api.AreaAsync(app, country.Id, ct), ct);
+                        void Walk(HhArea a)
+                        {
+                            cities.Add((a.Id, AreaName(a.Name)));
+                            foreach (var child in a.Areas)
+                            {
+                                Walk(child);
+                            }
+                        }
+
+                        foreach (var child in tree.Areas)
+                        {
+                            Walk(child);
+                        }
+                    }
+
+                    _areas = (now, country?.Id, cities);
+                }
+            }
+            catch (Exception ex) when (ex is HhApiException or HhBlockedException or HttpRequestException)
+            {
+                logger.LogWarning("HH: справочник регионов недоступен — поиск без фильтра по региону ({Error})", ex.Message);
+                return null;
+            }
+            finally
+            {
+                AreasGate.Release();
+            }
+        }
+
+        var areas = _areas!.Value;
+        var name = AreaName(city ?? string.Empty);
+        return name.Length > 0 && areas.Cities.FirstOrDefault(c => c.Name == name) is { Id.Length: > 0 } match ? match.Id : areas.CountryId;
+    }
+
+    private static string AreaName(string s) => s.Trim().ToLowerInvariant().Replace('ё', 'е').Replace('ʻ', '\'').Replace('`', '\'');
+
+    private static async Task<T?> TryAsync<T>(Func<Task<T>> call, string what, List<string> errors)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (HhApiException ex)
+        {
+            errors.Add($"{what}: {ex.Message}");
+        }
+        catch (HhBlockedException ex)
+        {
+            errors.Add($"{what}: {ex.Message}");
+        }
+
+        return default;
+    }
+
+    // ---------- Поиск по базе, резюме найденных, контакты (основа «HeadHunter AI Search») ----------
+
+    /// <summary>
+    /// Страница поиска по базе резюме (GET /resumes) — краткие резюме, контакт не списывается. Только с разрешением поиска OneBase (permit:
+    /// <see cref="HhOperations.ResumeSearch"/>, суточное число запросов); actorId — запустил HR, null — по расписанию.
+    /// </summary>
+    public async Task<HhPage<HhResumeData>> SearchResumesAsync(HhResumeQuery query, int page, int perPage, HhSpendPermit permit, Guid? actorId, CancellationToken ct)
+    {
+        perPage = Math.Clamp(perPage, 1, 100);
+        if (page < 0 || (page + 1) * perPage > HhClient.SearchDepth)
+        {
+            return new HhPage<HhResumeData>([], page, page, 0); // глубже 2000 HH не отдаёт — не спрашиваем и не расходуем суточное число
+        }
+
+        var row = await ConnectedAsync(ct);
+        using var scope = HhCallScope.Begin(actorId is not null, actorId);
+        return await CallAsync(row, HhOperations.ResumeSearch, "/resumes", (app, token) => api.SearchResumesAsync(app, token, query, page, perPage, ct), ct, permit);
+    }
+
+    /// <summary>
+    /// Полное резюме найденного поиском — без контактов (адрес из выдачи; ссылка со списанием контакта отклоняется клиентом). Расходует пакет
+    /// запросов API и дневной лимит HH — только с разрешением <see cref="HhOperations.ResumeViewFound"/> и в пределах его суточного числа.
+    /// </summary>
+    public async Task<HhResumeData> FoundResumeAsync(string resumeIdOrUrl, HhSpendPermit permit, Guid? actorId, CancellationToken ct)
+    {
+        var row = await ConnectedAsync(ct);
+        using var scope = HhCallScope.Begin(actorId is not null, actorId);
+        var path = Uri.TryCreate(resumeIdOrUrl, UriKind.Absolute, out var u) ? u.AbsolutePath : $"/resumes/{resumeIdOrUrl}";
+        return await CallAsync(row, HhOperations.ResumeViewFound, path, (app, token) => api.ResumeDetailAsync(app, token, resumeIdOrUrl, ct), ct, permit);
+    }
+
+    /// <summary>
+    /// Открыть контакты (платно: списание контакта) — только кнопкой HR с записью подтверждения в permit. Соискатель скрыл и телефоны, и почту —
+    /// не выполняется (списание без данных). Неопределённый ответ (обрыв, 5xx) — не повторяется: решает вызывающий по журналу операции.
+    /// </summary>
+    public async Task<HhResumeData> OpenContactsAsync(HhResumeData resume, HhSpendPermit permit, Guid actorId, CancellationToken ct)
+    {
+        if (resume.ContactsHidden)
+        {
+            throw new FieldValidationException("Соискатель скрыл телефоны и почту: HH всё равно спишет контакт, а связаться будет не по чему — не открываем.");
+        }
+
+        var url = resume.ContactLinks.GetWithContact
+                  ?? throw new FieldValidationException("HH не дал ссылку на контакты этого резюме (нет доступа к контактам или резюме недоступно).");
+        var row = await ConnectedAsync(ct);
+        using var scope = HhCallScope.Begin(true, actorId);
+        return await CallAsync(row, HhOperations.Contacts, new Uri(url).AbsolutePath, (app, token) => api.ResumeWithContactsAsync(app, token, url, ct), ct, permit);
+    }
+
+    private async Task<HhConnection> ConnectedAsync(CancellationToken ct)
+    {
+        var row = await RowAsync(ct);
+        return row is { Enabled: true, ProtectedAccessToken: not null, EmployerId: not null }
+            ? row
+            : throw new FieldValidationException("HH.uz не подключён или выключен.");
+    }
+
     // ---------- Quota Guard ----------
 
     public async Task<HhGuardView> GuardAsync(RecruitmentContext ctx, CancellationToken ct)
@@ -483,7 +749,7 @@ public sealed class HhService(
     /// <summary>Действие по отклику на HH (пригласить, отказать…): только из списка, который HH отдал для этого отклика.</summary>
     public async Task<IReadOnlyList<HhNegotiationView>> ActionAsync(RecruitmentContext ctx, Guid negotiationRowId, string actionId, string? message, CancellationToken ct)
     {
-        Manage(ctx);
+        Recruit(ctx);
         var negotiation = await db.HhNegotiations.FirstOrDefaultAsync(n => n.Id == negotiationRowId, ct) ?? throw new FieldNotFoundException("Отклик HH не найден.");
         var action = Actions(negotiation).FirstOrDefault(a => a.Id == actionId)
                      ?? throw new FieldValidationException("Этого действия HH для отклика не предлагает — обновите отклики (синхронизация).");

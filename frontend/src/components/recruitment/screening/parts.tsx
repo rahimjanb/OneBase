@@ -108,11 +108,11 @@ export function HhStrip({ hh, canManage }: { hh: HhGuardBrief; canManage: boolea
       )}
       <span className="flex items-center gap-1 text-ink-3" title={t("Запросы, которые не расходуют платные услуги и лимиты HH (список откликов, вакансии, вход). Это не доступ к базе резюме.")}>
         <ShieldCheck aria-hidden className="size-3.5 text-ok" />
-        {t("бесплатных запросов за 30 дн.: {n}", { n: hh.freeCalls })}
+        {t("выполнено запросов за 30 дн.: {n}", { n: hh.freeCalls })}
       </span>
       <span className="flex items-center gap-1 text-ink-3" title={hh.lastBlockReason ?? undefined}>
         <ShieldOff aria-hidden className="size-3.5 text-bad" />
-        {t("заблокировано платных операций: {n}", { n: hh.blockedCalls })}
+        {t("заблокировано запросов: {n}", { n: hh.blockedCalls })}
       </span>
       {tripped && (
         <span className="flex items-center gap-1 font-medium text-bad">

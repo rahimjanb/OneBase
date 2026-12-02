@@ -170,6 +170,31 @@ public class Candidate : Entity
     /// <summary>Когда сводка заполнена из резюме.</summary>
     public DateTimeOffset? ProfileAt { get; set; }
 
+    // ---------- Запрет связи и пауза (намерения кандидата, CandidateIntents) ----------
+
+    /// <summary>
+    /// Глобальный запрет связи (DO_NOT_CONTACT): кандидат просил больше не писать. Пока стоит — ни одного сообщения от HR: очередь отменена,
+    /// напоминаний нет, AI не отвечает, отправку блокирует сервер перед каждой отправкой (по списку <see cref="ContactSuppression"/>, который
+    /// переживает удаление данных кандидата). Снимает только HR с документированным основанием — никогда автоматически.
+    /// </summary>
+    public bool DoNotContact { get; set; }
+
+    public DateTimeOffset? DoNotContactAt { get; set; }
+
+    /// <summary>Почему: сообщение кандидата, решение HR или совпадение со списком запретов при повторном появлении.</summary>
+    public string? DoNotContactReason { get; set; }
+
+    /// <summary>Откуда запрет: candidate (сам написал), hr (поставил сотрудник), suppression (совпал со списком запретов при повторном появлении).</summary>
+    public string? DoNotContactSource { get; set; }
+
+    /// <summary>
+    /// Пауза по просьбе кандидата (PAUSED_BY_CANDIDATE, «напишите через месяц»): до этого момента — никаких автоматических сообщений; затем одно
+    /// разрешённое повторное обращение. Кандидат написал сам — пауза снимается.
+    /// </summary>
+    public DateTimeOffset? ContactPausedUntil { get; set; }
+
+    public string? ContactPauseReason { get; set; }
+
     public List<CandidateContact> Contacts { get; set; } = [];
     public List<CandidateSource> Sources { get; set; } = [];
     public List<CandidateResume> Resumes { get; set; } = [];
@@ -341,6 +366,12 @@ public class CandidateApplication : Entity
 
     /// <summary>Когда отклик закрыт (принят, отказ, отозвал); null — подбор идёт.</summary>
     public DateTimeOffset? ClosedAt { get; set; }
+
+    /// <summary>
+    /// Код причины закрытия по намерению кандидата или решению HR (CandidateIntents): NOT_INTERESTED, DO_NOT_CONTACT, CANDIDATE_WITHDREW,
+    /// FOUND_ANOTHER_JOB, SALARY_MISMATCH, POSITION_NOT_SUITABLE, INTERVIEW_DECLINED, INTERVIEW_FAILED; null — закрыт без кода (вручную).
+    /// </summary>
+    public string? CloseReason { get; set; }
 
     public Guid? CreatedById { get; set; }
 
@@ -936,4 +967,252 @@ public class RecruitmentJob
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
+}
+
+/// <summary>
+/// Список запретов связи (DO_NOT_CONTACT): по одной строке на идентификатор человека — Telegram ID, username, телефон, e-mail, ID в источнике
+/// (резюме HH). Хранится только SHA-256 нормализованного значения (<c>ContactBlocks.Hash</c>), без имени и самих контактов, и **не удаляется
+/// вместе с данными кандидата**: иначе после срока хранения человек, просивший не писать, снова попал бы в автоматическую воронку (новое
+/// сообщение в Telegram, импорт HH, ручное добавление). Снятие — только HR с основанием (LiftedAt, LiftBasis); снятые строки остаются как история.
+/// </summary>
+public class ContactSuppression
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>telegram, telegram_username, phone, email, source:&lt;источник&gt; (например source:hh).</summary>
+    public required string Kind { get; set; }
+
+    /// <summary>SHA-256 (hex) нормализованного значения.</summary>
+    public required string ValueHash { get; set; }
+
+    /// <summary>Кандидат, по которому поставлен запрет (null — его данные уже удалены по сроку хранения).</summary>
+    public Guid? CandidateId { get; set; }
+
+    /// <summary>Код намерения или причины: DO_NOT_CONTACT.</summary>
+    public required string Reason { get; set; }
+
+    /// <summary>candidate, hr, suppression.</summary>
+    public required string Source { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+    public Guid? CreatedById { get; set; }
+
+    public DateTimeOffset? LiftedAt { get; set; }
+    public Guid? LiftedById { get; set; }
+
+    /// <summary>Документированное основание снятия запрета (например, «кандидат сам написал 02.12: прошу снова рассматривать меня»).</summary>
+    public string? LiftBasis { get; set; }
+}
+
+/// <summary>
+/// Журнал намерений кандидата: исходное сообщение, распознанное намерение, язык, уверенность, кто распознал (правила, модель, HR, система),
+/// выбранное действие, статус до и после, причина, отменённые сообщения и собеседования, результат. Удаляется вместе с данными кандидата
+/// (в нём текст его сообщения); сам запрет связи остаётся в <see cref="ContactSuppression"/>.
+/// </summary>
+public class CandidateIntentEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid CandidateId { get; set; }
+    public Guid? ApplicationId { get; set; }
+    public Guid? ConversationId { get; set; }
+    public int? MessageId { get; set; }
+
+    /// <summary>Исходное сообщение кандидата (обрезано до 2000 символов); null — событие без сообщения (решение HR, неявка).</summary>
+    public string? Text { get; set; }
+
+    /// <summary>Код намерения: NOT_INTERESTED, DO_NOT_CONTACT, … (CandidateIntents.Codes); DO_NOT_CONTACT_LIFTED — снятие запрета.</summary>
+    public required string Intent { get; set; }
+
+    /// <summary>ru-Cyrl, uz-Latn, uz-Cyrl или null.</summary>
+    public string? Language { get; set; }
+
+    public decimal Confidence { get; set; }
+
+    /// <summary>rules, model, hr, system.</summary>
+    public required string Detector { get; set; }
+
+    /// <summary>Что сделано: block, close_application, cancel_interview, pause, clarify, handoff, noted, lift, recontact, reentry.</summary>
+    public required string Action { get; set; }
+
+    public string? StatusBefore { get; set; }
+    public string? StatusAfter { get; set; }
+    public string? Reason { get; set; }
+    public int CancelledMessages { get; set; }
+    public int CancelledInterviews { get; set; }
+
+    /// <summary>Итог: done, skipped (уже было), ambiguous, error.</summary>
+    public required string Result { get; set; }
+
+    public Guid? ActorId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+// ---------- AI-вопросы вакансии и AI-интервью ----------
+
+/// <summary>
+/// Настройки AI-вопросов вакансии (одна строка на вакансию): уровень должности, сложность, сколько вопросов каждой категории, какие категории
+/// (on — всегда, off — никогда, auto — если относится к должности: технические, управленческие), сколько вопросов из набора задать в переписке,
+/// генерировать ли набор сам при создании и открытии вакансии.
+/// </summary>
+public class VacancyQuestionSettings
+{
+    public Guid VacancyId { get; set; }
+
+    /// <summary>auto, junior, middle, senior, lead.</summary>
+    public string Level { get; set; } = "auto";
+
+    /// <summary>auto (по уровню), basic, standard, advanced.</summary>
+    public string Difficulty { get; set; } = "auto";
+
+    /// <summary>JSON: категория → сколько вопросов (general, professional, situational, technical, behavioral, management).</summary>
+    public string? CountsJson { get; set; }
+
+    /// <summary>JSON: категория → on, off, auto.</summary>
+    public string? CategoriesJson { get; set; }
+
+    /// <summary>Сколько вопросов из набора AI-рекрутер задаёт в переписке (остальные — в отчёт «проверить на собеседовании»).</summary>
+    public int ChatBudget { get; set; } = 8;
+
+    public bool AutoGenerate { get; set; } = true;
+
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public Guid? UpdatedById { get; set; }
+}
+
+public enum QuestionSetStatus
+{
+    Generating,
+
+    /// <summary>Действующая версия: её использует AI-рекрутер (одна на вакансию).</summary>
+    Active,
+
+    /// <summary>Прежняя версия: хранится вместе с ответами кандидатов, можно снова сделать действующей.</summary>
+    Archived,
+
+    Failed,
+}
+
+/// <summary>
+/// Версия набора вопросов вакансии. Версии не перезаписываются: правка HR, новая генерация после изменения вакансии — новая версия; ответы
+/// кандидатов ссылаются на версию, по которой их спрашивали. SourceHash — отпечаток описания вакансии и настроек, по которым сделан набор
+/// (повтор генерации по тем же данным не нужен; описание изменилось — набор «устарел»). ProfileJson — профиль компетенций из анализа вакансии.
+/// </summary>
+public class VacancyQuestionSet : Entity
+{
+    public Guid VacancyId { get; set; }
+    public int Version { get; set; }
+    public QuestionSetStatus Status { get; set; }
+
+    /// <summary>ai — сгенерирован, hr — составлен или исправлен HR, ai+hr — сгенерирован с сохранёнными вопросами HR.</summary>
+    public required string Origin { get; set; }
+
+    public required string SourceHash { get; set; }
+    public string? SettingsJson { get; set; }
+    public string? ProfileJson { get; set; }
+    public string? Model { get; set; }
+    public int InputTokens { get; set; }
+    public int OutputTokens { get; set; }
+    public string? Error { get; set; }
+    public string? Note { get; set; }
+    public Guid? BasedOnSetId { get; set; }
+    public Guid? CreatedById { get; set; }
+    public DateTimeOffset? ActivatedAt { get; set; }
+
+    public List<VacancyQuestion> Questions { get; set; } = [];
+}
+
+/// <summary>Вопрос набора: код (Q1…), категория, проверяемая компетенция, текст, сложность, что должно быть в хорошем ответе, откуда (AI или HR), утверждён ли HR.</summary>
+public class VacancyQuestion
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public Guid SetId { get; set; }
+    public required string Code { get; set; }
+    public int Order { get; set; }
+
+    /// <summary>general, professional, situational, technical, behavioral, management.</summary>
+    public required string Category { get; set; }
+
+    public required string Competency { get; set; }
+    public required string Text { get; set; }
+
+    /// <summary>basic, standard, advanced.</summary>
+    public required string Difficulty { get; set; }
+
+    public string? Expected { get; set; }
+
+    /// <summary>ai, hr.</summary>
+    public required string Origin { get; set; }
+
+    /// <summary>Утверждён HR: сохраняется при новой генерации (повторное использование), AI его не меняет.</summary>
+    public bool Approved { get; set; }
+}
+
+/// <summary>
+/// Вопрос AI-интервью кандидату по отклику и ответ на него: вопрос набора (снимок текста) или уточняющий (ParentItemId, категория clarifying),
+/// когда задан, ответ кандидата, оценка 0–10 по проверяемой компетенции, обоснование, подтверждённые знания, пробелы, нужен ли уточняющий
+/// вопрос. Удаляется вместе с откликом (данными кандидата).
+/// </summary>
+public class AiInterviewItem
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public Guid ApplicationId { get; set; }
+    public Guid CandidateId { get; set; }
+    public Guid VacancyId { get; set; }
+    public Guid? SetId { get; set; }
+    public Guid? QuestionId { get; set; }
+    public string? QuestionCode { get; set; }
+    public Guid? ParentItemId { get; set; }
+
+    /// <summary>Категория вопроса набора или clarifying (уточняющий).</summary>
+    public required string Category { get; set; }
+
+    public string? Competency { get; set; }
+    public required string QuestionText { get; set; }
+
+    /// <summary>asked — задан, answered — оценён, skipped — пропущен (кандидат не знает или ушёл от ответа).</summary>
+    public required string Status { get; set; }
+
+    public DateTimeOffset AskedAt { get; set; }
+    public string? AnswerText { get; set; }
+    public DateTimeOffset? AnsweredAt { get; set; }
+    public int? Score { get; set; }
+    public string? Rationale { get; set; }
+    public string? ConfirmedJson { get; set; }
+    public string? GapsJson { get; set; }
+    public bool NeedsFollowUp { get; set; }
+    public string? Language { get; set; }
+    public Guid? ConversationId { get; set; }
+    public int? MessageId { get; set; }
+}
+
+/// <summary>
+/// Итоговый отчёт AI-интервью по отклику (каждый — новая строка, история): сколько вопросов задано и отвечено, средняя оценка и по категориям,
+/// сильные компетенции, пробелы, что проверить на живом собеседовании, краткое резюме кандидата и рекомендация AI (передать HR, нужна
+/// дополнительная проверка, недостаточно информации). Решение о найме принимают люди.
+/// </summary>
+public class AiInterviewReport : Entity
+{
+    public Guid ApplicationId { get; set; }
+    public Guid CandidateId { get; set; }
+    public Guid VacancyId { get; set; }
+    public Guid? SetId { get; set; }
+
+    /// <summary>auto — по завершении первичного отбора, hr — по кнопке.</summary>
+    public required string Trigger { get; set; }
+
+    public int Asked { get; set; }
+    public int Answered { get; set; }
+    public decimal? AverageScore { get; set; }
+    public string? CategoryScoresJson { get; set; }
+    public string? StrongJson { get; set; }
+    public string? GapsJson { get; set; }
+    public string? ToVerifyJson { get; set; }
+    public string? SummaryJson { get; set; }
+
+    /// <summary>pass_to_hr, additional_check, insufficient_info.</summary>
+    public required string Recommendation { get; set; }
+
+    public string? Model { get; set; }
+    public string? Error { get; set; }
+    public Guid? CreatedById { get; set; }
 }

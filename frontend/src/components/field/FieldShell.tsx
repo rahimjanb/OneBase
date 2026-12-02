@@ -29,6 +29,7 @@ import { roleLabel } from "@/lib/field/labels";
 import type { FieldMe } from "@/lib/field/types";
 import { FIELD_LOGOUT_PATH } from "@/lib/field/host";
 import { PullToRefresh, ScrollManager, useKeyboardOpen } from "@/components/shell/AppScroll";
+import { PreviewTag } from "@/components/shell/PreviewTag";
 import { AppBridge, LogoutLink } from "@/components/shell/AppBridge";
 import { ProfileMenu } from "./ProfileMenu";
 import { Sheet } from "./Sheet";
@@ -76,7 +77,10 @@ function Brand({ compact = false }: { compact?: boolean }) {
     <Link href="/field" className="flex items-center gap-2.5" aria-label={t("Sales Base — на главную")}>
       <img src="/icons/field-192.png" alt="" className={compact ? "size-8 rounded-lg" : "size-9 rounded-xl"} />
       <span className="leading-tight">
-        <span className="block text-[15px] font-semibold text-white">Sales Base</span>
+        <span className="flex items-center gap-1.5 text-[15px] font-semibold text-white">
+          Sales Base
+          <PreviewTag />
+        </span>
         {!compact && <span className="block text-[11px] text-sidebar-muted">Field Sales Management</span>}
       </span>
     </Link>

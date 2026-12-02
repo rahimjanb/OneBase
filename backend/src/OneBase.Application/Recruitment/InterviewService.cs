@@ -1186,8 +1186,22 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
             interview.Status = status;
             interview.CompletedAt = clock.GetUtcNow();
             interview.UpdatedAt = clock.GetUtcNow();
+            if (status == InterviewStatus.NoShow)
+            {
+                // Не пришёл — не провал: отклик остаётся, напоминаний больше нет (собеседование не активно), повторную встречу решает HR.
+                IntentJournal.Add(db, interview.CandidateId, CandidateIntents.Code(CandidateIntent.InterviewNoShow), "hr", "noted", "done", clock.GetUtcNow(),
+                    applicationId: interview.ApplicationId, statusBefore: "Confirmed", statusAfter: nameof(InterviewStatus.NoShow),
+                    reason: "Отметка HR «не пришёл». Это не отказ по итогам собеседования — решите, назначать ли повторную встречу.", actorId: ctx.UserId);
+            }
+
             await SaveAsync(ct);
             await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.interview.status", nameof(Interview), id.ToString(), new { status = status.ToString() }, ct);
+            if (status == InterviewStatus.NoShow)
+            {
+                await exceptions.RaiseAsync("review",
+                    $"Кандидат не пришёл на собеседование {(interview.StartsAt is { } at ? RecruiterTexts.At(Local(at, interview.TimeZone)) : string.Empty)}. Это не провал " +
+                    "собеседования: решите, назначить ли повторную встречу.", interview.CandidateId, interview.VacancyId, dedupKey: $"noshow:{interview.Id:N}", ct: ct);
+            }
         }
 
         return await ForCandidateAsync(ctx, interview.CandidateId, ct);
@@ -1246,6 +1260,22 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
                 next == ApplicationStage.Rejected ? Clean(input.Comments, 1000) ?? "По итогам собеседования" : null), ct);
         }
 
+        if (input.Result == InterviewResult.Rejected)
+        {
+            // Не прошёл — только по решению HR. Кандидату ничего не уходит автоматически: отказ отправляет HR сам; AI-рекрутер об этом знает и молчит.
+            var rejected = input.NextStage == ApplicationStage.Rejected;
+            if (rejected)
+            {
+                await db.CandidateApplications.Where(a => a.Id == interview.ApplicationId)
+                    .ExecuteUpdateAsync(u => u.SetProperty(a => a.CloseReason, CandidateIntents.Code(CandidateIntent.InterviewFailed)), ct);
+            }
+
+            IntentJournal.Add(db, interview.CandidateId, CandidateIntents.Code(CandidateIntent.InterviewFailed), "hr", rejected ? "close_application" : "noted", "done",
+                clock.GetUtcNow(), applicationId: interview.ApplicationId, statusAfter: rejected ? nameof(ApplicationStage.Rejected) : null,
+                reason: Clean(input.Comments, 1000) ?? "Итоги собеседования: отказ.", actorId: ctx.UserId);
+            await db.SaveChangesAsync(ct);
+        }
+
         return await GetAsync(ctx, id, ct);
     }
 
@@ -1265,9 +1295,9 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         {
             var conversation = await ConversationAsync(interview.CandidateId, ct);
             interview.RemindedAt = now;
-            if (conversation is null)
+            if (conversation is null || await db.Candidates.AsNoTracking().AnyAsync(c => c.Id == interview.CandidateId && (c.DoNotContact || c.ContactPausedUntil > now), ct))
             {
-                continue;
+                continue; // запрет связи или пауза по просьбе кандидата — без напоминания
             }
 
             var lang = await LanguageAsync(interview.CandidateId, ct);

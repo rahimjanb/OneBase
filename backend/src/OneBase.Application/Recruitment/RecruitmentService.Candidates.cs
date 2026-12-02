@@ -154,6 +154,9 @@ public sealed partial class RecruitmentService
         }
 
         await db.SaveChangesAsync(ct);
+
+        // Список запретов связи: человек, который просил больше не писать, не попадает в автоматическую воронку снова (новое сообщение, HH, вручную).
+        var doNotContact = await ApplySuppressionAsync(candidate.Id, source, intake.VacancyId, actorId, ct);
         var duplicates = await DetectDuplicatesAsync(candidate.Id, ct);
         if (duplicates > 0 && actorId is null)
         {
@@ -166,7 +169,7 @@ public sealed partial class RecruitmentService
         await audit.LogAsync(actorId is null ? ActorType.System : ActorType.User, actorId?.ToString() ?? "recruitment",
             existingId is null ? "recruitment.candidate.created" : "recruitment.candidate.matched", nameof(Candidate), candidate.Id.ToString(),
             new { source, matched, contacts = contacts.Count, vacancy = intake.VacancyId, duplicates }, ct);
-        return new IntakeResult(candidate.Id, existingId is null, matched, duplicates);
+        return new IntakeResult(candidate.Id, existingId is null, matched, duplicates, doNotContact);
     }
 
     /// <summary>RelatedType диалога Telegram, который ведётся с кандидатом (RelatedId — ID кандидата).</summary>
@@ -436,7 +439,8 @@ public sealed partial class RecruitmentService
             .ToListAsync(ct);
         var otherIds = duplicates.Select(d => d.CandidateId == id ? d.OtherCandidateId : d.CandidateId).ToList();
         var others = await db.Candidates.AsNoTracking().Where(x => otherIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.FullName, ct);
-        var names = await NamesAsync(events.Select(e => e.ActorId).Concat(c.Consents.Select(x => x.RecordedById)), ct);
+        var intents = await db.CandidateIntentEvents.AsNoTracking().Where(e => e.CandidateId == id).OrderByDescending(e => e.CreatedAt).Take(50).ToListAsync(ct);
+        var names = await NamesAsync(events.Select(e => e.ActorId).Concat(c.Consents.Select(x => x.RecordedById)).Concat(intents.Select(e => e.ActorId)), ct);
         var days = await RetentionDaysAsync(ct);
         return new CandidateCard(c.Id, c.FullName, c.City, c.Language, c.Notes, c.CreatedAt, c.LastActivityAt, RecruitmentRules.DeleteAt(c.RetentionFrom, days), days,
             c.Consents.Any(x => x.WithdrawnAt == null),
@@ -452,7 +456,8 @@ public sealed partial class RecruitmentService
             applications.Select(a => new ApplicationView(a.Id, a.VacancyId, a.Vacancy?.Code ?? "—", a.Vacancy?.Title ?? "—", a.Vacancy?.Status.ToString() ?? "—",
                 a.Stage.ToString(), a.Source, a.RejectReason, a.StageChangedAt,
                 events.Where(e => e.ApplicationId == a.Id).Select(e => new ApplicationEventView(e.FromStage?.ToString(), e.ToStage.ToString(), e.Comment,
-                    e.ActorId is { } actor ? names.GetValueOrDefault(actor) : null, e.At, e.Mark?.ToString())).ToList(), ScreeningAnswers(a.ScreeningAnswers))).ToList(),
+                    e.ActorId is { } actor ? names.GetValueOrDefault(actor) : null, e.At, e.Mark?.ToString())).ToList(), ScreeningAnswers(a.ScreeningAnswers),
+                a.CloseReason)).ToList(),
             c.Consents.OrderByDescending(x => x.GivenAt).Select(x => new ConsentView(x.Id, x.Channel, x.TextVersion, x.GivenAt, x.WithdrawnAt,
                 x.RecordedById is { } r ? names.GetValueOrDefault(r) : null)).ToList(),
             duplicates.Select(d =>
@@ -461,7 +466,12 @@ public sealed partial class RecruitmentService
                 return new DuplicateView(d.Id, other, others.GetValueOrDefault(other) ?? "—", d.Kind.ToString(), d.Value);
             }).ToList(),
             new CandidateLanguageView(CandidateLanguages.Of(c.Language, c.PreferredScript) is { } lang ? CandidateLanguages.Code(lang) : null, c.LanguageSource,
-                c.LastDetectedLanguage, c.LanguageConfidence));
+                c.LastDetectedLanguage, c.LanguageConfidence),
+            new CandidateContactControlView(c.DoNotContact, c.DoNotContactAt, c.DoNotContactReason, c.DoNotContactSource,
+                c.ContactPausedUntil > clock.GetUtcNow() ? c.ContactPausedUntil : null, c.ContactPausedUntil > clock.GetUtcNow() ? c.ContactPauseReason : null),
+            intents.Select(e => new IntentEventView(e.Id, e.Intent, CandidateIntents.Label(e.Intent), e.Text, e.Language, e.Confidence, e.Detector, e.Action, e.Result,
+                e.StatusBefore, e.StatusAfter, e.Reason, e.CancelledMessages, e.CancelledInterviews, e.ActorId is { } a ? names.GetValueOrDefault(a) : null,
+                e.CreatedAt)).ToList());
     }
 
     public async Task<IntakeResult> CreateCandidateAsync(RecruitmentContext ctx, CandidateInput input, CancellationToken ct)
@@ -846,6 +856,9 @@ public sealed partial class RecruitmentService
             await storage.DeleteAsync(key, ct);
         }
 
+        // Запрет связи переживает удаление: строки списка запретов (только хеши идентификаторов) остаются, отвязываются от кандидата.
+        await db.ContactSuppressions.Where(s => s.CandidateId == id).ExecuteUpdateAsync(u => u.SetProperty(s => s.CandidateId, (Guid?)null), ct);
+
         var applications = await db.CandidateApplications.CountAsync(a => a.CandidateId == id, ct);
 
         // Переписка с кандидатом в Telegram (история, неотправленные сообщения), лиды и записи собеседований — тоже его данные.
@@ -865,6 +878,9 @@ public sealed partial class RecruitmentService
         }
 
         await db.TelegramLeads.Where(l => l.CandidateId == id).ExecuteDeleteAsync(ct);
+        // Он же, найденный в базе резюме HH: резюме, оценки, зашифрованные контакты, история — его данные (журнал платных открытий остаётся
+        // без ссылки на человека).
+        await db.HhProspects.Where(p => p.CandidateId == id).ExecuteDeleteAsync(ct);
         // Журнал ответов ИИ-агента (вопросы кандидата и ответы ему) — тоже его переписка.
         await db.DialogAgentReplies.Where(r => r.CandidateId == id || conversations.Contains(r.ConversationId)).ExecuteDeleteAsync(ct);
         await db.RecruitmentExceptions.Where(e => e.CandidateId == id).ExecuteDeleteAsync(ct);

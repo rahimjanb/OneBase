@@ -1,0 +1,156 @@
+# Тестовая система OneBase для показа клиентам (test.1base.uz): отдельный комплект со своей базой, паролями и томами, на тех же
+# образах, что рабочий OneBase (onebase-api, onebase-web собирает deploy/update.sh). Данные — выдуманные (docs/preview.md).
+#
+# Наружу не ходит дважды:
+#   1) API в режиме изоляции (Recovery__Isolated=true): Telegram, Linko, Google, 1С, push и платный AI выключены в коде;
+#   2) сеть «inside» без выхода в интернет: API, сайт, база, Redis, Qdrant, MinIO физически не достанут ни один внешний адрес.
+# В интернет смотрят только nginx (обе сети) и cloudflared (свой туннель, маршрут test.1base.uz → http://nginx:80).
+#
+# Управление: bash deploy/preview/preview.sh up | status | logs | stop. Рабочий OneBase (проект «onebase») это не затрагивает.
+name: onebase-preview
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [inside]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    networks: [inside]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant@sha256:12364fe851b9f17356fc88189fc06d1b521262e04659ec7345975b00c9246a10 # v1.19.1
+    restart: unless-stopped
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks: [inside]
+
+  minio:
+    image: pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372 # RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio-data:/data
+    networks: [inside]
+
+  api:
+    image: ${PREVIEW_API_IMAGE:-onebase-api}
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TZ: Asia/Tashkent
+      # Режим изоляции: внешние запросы, Telegram, рассылки и платный AI выключены (RecoveryIsolation).
+      Recovery__Isolated: "true"
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD}
+      Jwt__Issuer: ${JWT_ISSUER}
+      Jwt__Audience: ${JWT_AUDIENCE}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY}
+      Minio__Endpoint: minio:9000
+      Minio__AccessKey: ${MINIO_ROOT_USER}
+      Minio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Minio__Bucket: ${MINIO_BUCKET}
+      Qdrant__Host: qdrant
+      Qdrant__Port: 6334
+      # Демо-вход (общий для клиентов): создаётся при первом старте пустой базы.
+      Seed__AdminEmail: ${PREVIEW_LOGIN}
+      Seed__AdminPassword: ${PREVIEW_PASSWORD}
+      # Ключей AI и интеграций в тестовой системе нет и быть не должно.
+      Llm__Provider: ""
+      Llm__ApiKey: ""
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      LINKO_BASE_URL: ""
+      LINKO_TOKEN: ""
+      LINKO_PLAN_TOKEN: ""
+    networks: [inside]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      minio:
+        condition: service_started
+
+  web:
+    image: ${PREVIEW_WEB_IMAGE:-onebase-web}
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://api:8080
+      TZ: Asia/Tashkent
+      # Тестовая система: метка «preview» в логотипе, демо-вход на странице входа, без плашки «Копия для проверки».
+      PREVIEW: "true"
+      PREVIEW_LOGIN: ${PREVIEW_LOGIN}
+      PREVIEW_PASSWORD: ${PREVIEW_PASSWORD}
+      # Sales Base в тестовой системе открывается по адресу test.1base.uz/field (своего домена у неё нет).
+      FIELD_HOST: ${PREVIEW_FIELD_HOST:-sales.preview.invalid}
+      PUBLIC_HOST: ${PUBLIC_HOST}
+    networks: [inside]
+    depends_on:
+      - api
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ../../infra/nginx/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST}
+      FIELD_HOST: ${PREVIEW_FIELD_HOST:-sales.preview.invalid}
+    # Для проверки на самом сервере: curl http://127.0.0.1:8091/health (рабочий OneBase — на 8080).
+    ports:
+      - "${PREVIEW_NGINX_BIND:-127.0.0.1:8091}:80"
+    networks: [inside, edge]
+    depends_on:
+      - api
+      - web
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    networks: [edge]
+    depends_on:
+      - nginx
+    profiles: ["tunnel"]
+
+networks:
+  # Без выхода в интернет: контейнеры видят только друг друга.
+  inside:
+    internal: true
+  # nginx ↔ cloudflared и проверочный порт на сервере.
+  edge: {}
+
+volumes:
+  postgres-data:
+  redis-data:
+  qdrant-data:
+  minio-data:

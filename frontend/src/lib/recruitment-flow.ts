@@ -383,6 +383,21 @@ export const recruitmentTelegramApi = {
   ignoreLead: (id: string) => bff<Lead[]>(`${tg}/leads/${id}/ignore`, body("POST")),
 };
 
+/** «Проверить доступ HH»: группы платных методов, услуги API (пакет запросов), дневной лимит просмотров менеджера. */
+export type HhAccess = {
+  checkedAt: string;
+  employerName: string | null;
+  managerId: string | null;
+  access: { id: string; description: string; hasAccess: boolean }[];
+  services: { id: string; typeId: string; typeName: string | null; actual: number | null; initial: number | null; activatedAt: string | null; expiresAt: string | null }[];
+  limits: { limit: number | null; limitApi: number | null; spend: number | null; spendApi: number | null; left: number | null; leftApi: number | null } | null;
+  canSearch: boolean | null;
+  canViewFound: boolean | null;
+  unlimitedApi: boolean;
+  packageLeft: number | null;
+  errors: string[];
+};
+
 export const hhApi = {
   status: () => bff<HhStatus>(hh),
   save: (input: { clientId: string | null; clientSecret: string | null; redirectUri: string | null; contactEmail: string | null; enabled: boolean; aiOnHhData?: boolean }) =>
@@ -395,6 +410,7 @@ export const hhApi = {
   sync: () => bff<{ vacancies: number; responses: number; newCandidates: number; errors: number; message: string }>(`${hh}/sync`, body("POST")),
   negotiations: (candidateId: string) => bff<HhNegotiation[]>(`${hh}/candidates/${candidateId}/negotiations`),
   action: (id: string, actionId: string, message: string | null) => bff<HhNegotiation[]>(`${hh}/negotiations/${id}/action`, body("POST", { actionId, message })),
+  access: () => bff<HhAccess>(`${hh}/access`, body("POST")),
 };
 
 export const flowApi = {

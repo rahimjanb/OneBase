@@ -11,14 +11,15 @@ import { toneClass } from "./parts";
 
 const COST: Record<HhOperation["cost"], { label: string; tone: keyof typeof toneClass }> = {
   free: { label: "бесплатно", tone: "ok" },
-  limit: { label: "расходует лимит HH", tone: "warn" },
+  access: { label: "нужна услуга доступа к базе", tone: "warn" },
+  limit: { label: "расходует пакет или лимит HH", tone: "warn" },
   paid: { label: "платно", tone: "bad" },
   unknown: { label: "не подтверждено", tone: "neutral" },
 };
 
 /**
- * HH.uz → Quota Guard: каждый запрос к HH проверяется по каталогу до отправки — платные, расходующие лимиты и неподтверждённые операции не
- * выполняются. Счётчики за 30 дней, предохранитель (HH ответил «нужна оплата» или «лимит исчерпан» — синхронизация остановлена, «Проверить
+ * HH.uz → Quota Guard: каждый запрос к HH проверяется по каталогу до отправки — бесплатные выполняются; поиск по базе, полное резюме найденного
+ * и контакты — только по разрешению OneBase (суточные числа, подтверждение HR); неподтверждённые операции не выполняются. Счётчики за 30 дней, предохранитель (HH ответил «нужна оплата» или «лимит исчерпан» — синхронизация остановлена, «Проверить
  * снова» снимает), каталог операций с причинами и источниками, журнал последних запросов.
  */
 export function HhGuardCard() {
@@ -38,11 +39,11 @@ export function HhGuardCard() {
         ) : (
           <div className="space-y-4">
             <p className="text-[13px] leading-relaxed text-ink-2">
-              {t("Каждый запрос к HH проверяется до отправки: выполняются только операции, бесплатность которых подтверждена документацией HH. Платные, расходующие лимиты просмотров и неподтверждённые — блокируются. Бесплатные запросы — это не доступ к базе резюме: резюме откликнувшихся HR открывает на hh.uz и загружает файлом.")}
+              {t("Каждый запрос к HH проверяется до отправки. Бесплатные выполняются. Поиск по базе резюме, полное резюме найденного кандидата и открытие контактов — только по разрешению OneBase: в пределах суточных чисел из настроек, контакты — только кнопкой HR после подтверждения. Неподтверждённые операции блокируются. Резюме откликнувшихся через API по-прежнему не загружаются — HR открывает их на hh.uz и загружает файлом.")}
             </p>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Stat icon={<ShieldCheck className="size-4 text-ok" />} label="Бесплатных запросов за 30 дн." value={g.freeCalls30} />
-              <Stat icon={<ShieldOff className="size-4 text-bad" />} label="Заблокировано платных операций" value={g.blockedCalls30} />
+              <Stat icon={<ShieldCheck className="size-4 text-ok" />} label="Выполнено запросов за 30 дн." value={g.freeCalls30} />
+              <Stat icon={<ShieldOff className="size-4 text-bad" />} label="Заблокировано запросов" value={g.blockedCalls30} />
               <Stat icon={<AlertTriangle className="size-4 text-warn" />} label="Ошибки HH за 30 дн." value={g.failedCalls30} />
               <Stat label="Запросов за сутки" value={g.callsToday} hint={t("предел OneBase — {n}", { n: g.dailyCap })} />
             </div>

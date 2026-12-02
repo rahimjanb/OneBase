@@ -7,7 +7,8 @@ namespace OneBase.Application.Recruitment;
 /// заявки; «Подбор: управление» — всё менять и решать по заявкам; руководитель отдела (work.DepartmentHeads) — подавать и видеть заявки
 /// своего отдела, без доступа к кандидатам.
 /// </summary>
-public sealed record RecruitmentContext(Guid UserId, bool CanRead, bool CanManage, IReadOnlyList<Guid> HeadOf)
+/// <summary>CanOpenHhContacts — право «Подбор персонала: открытие платных контактов HH» (отдельно от «управления»).</summary>
+public sealed record RecruitmentContext(Guid UserId, bool CanRead, bool CanManage, IReadOnlyList<Guid> HeadOf, bool CanOpenHhContacts = false)
 {
     public bool SeesCandidates => CanRead || CanManage;
 
@@ -184,8 +185,11 @@ public sealed record CandidateIntake(
     Guid? VacancyId,
     string? ConsentChannel);
 
-/// <summary>MatchedBy: null — новый кандидат; source — тот же ID в источнике; contact — тот же подтверждённый контакт.</summary>
-public sealed record IntakeResult(Guid CandidateId, bool Created, string? MatchedBy, int Duplicates);
+/// <summary>
+/// MatchedBy: null — новый кандидат; source — тот же ID в источнике; contact — тот же подтверждённый контакт. DoNotContact — у кандидата запрет
+/// связи (в том числе совпал со списком запретов: этот человек раньше просил больше не писать).
+/// </summary>
+public sealed record IntakeResult(Guid CandidateId, bool Created, string? MatchedBy, int Duplicates, bool DoNotContact = false);
 
 public sealed record CandidateQuery(string? Search, Guid? VacancyId, ApplicationStage? Stage, bool DuplicatesOnly, int Page = 1, int PageSize = 50);
 
@@ -232,7 +236,8 @@ public sealed record ApplicationView(
     string? RejectReason,
     DateTimeOffset StageChangedAt,
     IReadOnlyList<ApplicationEventView> History,
-    IReadOnlyDictionary<string, string>? Screening = null);
+    IReadOnlyDictionary<string, string>? Screening = null,
+    string? CloseReason = null);
 
 public sealed record ConsentView(Guid Id, string Channel, int TextVersion, DateTimeOffset GivenAt, DateTimeOffset? WithdrawnAt, string? RecordedBy);
 
@@ -255,7 +260,22 @@ public sealed record CandidateCard(
     IReadOnlyList<ApplicationView> Applications,
     IReadOnlyList<ConsentView> Consents,
     IReadOnlyList<DuplicateView> Duplicates,
-    CandidateLanguageView? LanguageInfo = null);
+    CandidateLanguageView? LanguageInfo = null,
+    CandidateContactControlView? ContactControl = null,
+    IReadOnlyList<IntentEventView>? Intents = null);
+
+/// <summary>Запрет связи (DO_NOT_CONTACT) и пауза по просьбе кандидата — для карточки и экрана диалогов.</summary>
+public sealed record CandidateContactControlView(bool DoNotContact, DateTimeOffset? Since, string? Reason, string? Source, DateTimeOffset? PausedUntil, string? PauseReason);
+
+/// <summary>Запись журнала намерений: что написал кандидат, что распознано, кем, с какой уверенностью, что сделано и с каким итогом.</summary>
+public sealed record IntentEventView(Guid Id, string Intent, string Label, string? Text, string? Language, decimal Confidence, string Detector, string Action,
+    string Result, string? StatusBefore, string? StatusAfter, string? Reason, int CancelledMessages, int CancelledInterviews, string? Actor, DateTimeOffset At);
+
+/// <summary>HR ставит запрет связи (например, кандидат попросил по телефону): причина обязательна.</summary>
+public sealed record DoNotContactInput(string Reason);
+
+/// <summary>Снять запрет связи — только с документированным основанием (когда и как кандидат сам попросил возобновить общение).</summary>
+public sealed record LiftDoNotContactInput(string Basis);
 
 /// <summary>Язык переписки: код (ru-Cyrl, uz-Latn, uz-Cyrl; null — ещё не понятен), кто выбрал (auto, candidate, hr), последнее определение и уверенность.</summary>
 public sealed record CandidateLanguageView(string? Code, string? Source, string? LastDetected, decimal? Confidence);

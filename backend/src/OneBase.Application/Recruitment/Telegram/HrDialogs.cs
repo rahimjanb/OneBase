@@ -48,7 +48,7 @@ public sealed record HrDialogField(string Label, string Value);
 /// <summary>Карточка кандидата в диалоге: контакты, вакансия и этап, собеседование, оценка AI, анкета (ответы на вопросы отбора, собрал AI).</summary>
 public sealed record HrDialogCandidate(Guid Id, string Name, string? City, string? Username, string? Phone, Guid? ApplicationId, Guid? VacancyId, string? VacancyTitle,
     string? VacancyPlace, string? Source, string? Stage, DateTimeOffset? InterviewAt, string? InterviewTimeZone, HrDialogScore? Score, IReadOnlyList<HrDialogField> Form,
-    string? Language);
+    string? Language, bool DoNotContact = false, DateTimeOffset? PausedUntil = null);
 
 public sealed record HrDialogTemplate(string Key, string Label, string Text);
 
@@ -373,7 +373,8 @@ public sealed class HrDialogService(
             candidate.Contacts.Where(x => x.Kind == CandidateContactKind.TelegramUsername).Select(x => x.Value).FirstOrDefault(),
             candidate.Contacts.Where(x => x.Kind == CandidateContactKind.Phone).OrderByDescending(x => x.Verified).Select(x => x.Value).FirstOrDefault(),
             application?.Id, application?.VacancyId, vacancy?.Title, string.IsNullOrEmpty(place) ? null : place, application?.Source, application?.Stage.ToString(),
-            interview?.StartsAt, interview?.TimeZone, score, form, lang is { } l ? CandidateLanguages.Code(l) : null);
+            interview?.StartsAt, interview?.TimeZone, score, form, lang is { } l ? CandidateLanguages.Code(l) : null, candidate.DoNotContact,
+            candidate.ContactPausedUntil > clock.GetUtcNow() ? candidate.ContactPausedUntil : null);
     }
 
     /// <summary>Шаблоны ответа на языке и графике кандидата: адрес офиса (если указан у вакансии), приглашение на собеседование, вежливый отказ.</summary>

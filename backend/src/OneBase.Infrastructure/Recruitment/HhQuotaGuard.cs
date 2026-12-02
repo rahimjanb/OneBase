@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -23,24 +24,32 @@ public sealed record HhCallView(DateTimeOffset At, string Operation, string Meth
     string? ErrorType, int DurationMs);
 
 /// <summary>
-/// Quota Guard — перед каждым запросом к HH: (1) операция есть в каталоге и бесплатна (не расходует платные услуги и лимиты HH) — иначе блок
-/// до отправки; (2) разрешена этим способом (автоматически или кнопкой HR); (3) не стоит предохранитель (HH ответил, что нужна оплата или
-/// лимит исчерпан); (4) не превышен суточный предел OneBase. Неизвестная стоимость — блок. Каждая попытка — в журнал HhApiCalls (без тел
-/// запросов). Ответ HH о деньгах или лимитах ставит предохранитель: автоматическая синхронизация останавливается до решения HR.
-/// Журнал пишется отдельным INSERT, а предохранитель — ExecuteUpdate: незавершённые изменения HhService так не сохраняются раньше времени.
+/// Quota Guard — перед каждым запросом к HH: (1) операция есть в каталоге и разрешена этим способом; не бесплатная — только с разрешением
+/// OneBase на расход (<see cref="HhSpendPermit"/>), платная — ещё и с подтверждением HR; (2) не стоит предохранитель; (3) не превышен
+/// суточный предел OneBase (общий и для операции по разрешению); (4) HH не просил подождать (429, Retry-After) и не отвечал по этой операции
+/// «нет услуги / лимит исчерпан» в последние сутки (автоматически — не повторяем). Неизвестная стоимость — блок. Каждая попытка — в журнал
+/// HhApiCalls (без тел запросов). Ответ HH о деньгах по бесплатной операции ставит предохранитель (синхронизация откликов останавливается до
+/// решения HR); по операции с услугой или лимитом — приостанавливает только её. Журнал пишется отдельным INSERT, а предохранитель —
+/// ExecuteUpdate: незавершённые изменения HhService так не сохраняются раньше времени.
 /// </summary>
 public sealed class HhQuotaGuard(OneBaseDbContext db, TimeProvider clock, ILogger<HhQuotaGuard> logger)
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static DateTimeOffset _last = DateTimeOffset.MinValue;
 
-    public async Task<T> RunAsync<T>(string operation, string path, Func<Task<T>> call, CancellationToken ct)
+    /// <summary>HH попросил подождать (429): операция → не раньше. Один экземпляр backend; после перезапуска пауза не нужна — HH ответит снова.</summary>
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> NotBefore = new();
+
+    /// <summary>Для тестов: забыть паузы HH.</summary>
+    internal static void ClearPauses() => NotBefore.Clear();
+
+    public async Task<T> RunAsync<T>(string operation, string path, Func<Task<T>> call, CancellationToken ct, HhSpendPermit? permit = null)
     {
         var manual = HhCallScope.Manual;
-        var (allowed, reason) = HhOperations.Check(operation, manual);
+        var (allowed, reason) = HhOperations.Check(operation, manual, permit);
         if (allowed)
         {
-            (allowed, reason) = await StateAsync(operation, manual, ct);
+            (allowed, reason) = await StateAsync(operation, manual, permit, ct);
         }
 
         var op = HhOperations.Get(operation);
@@ -63,7 +72,12 @@ public sealed class HhQuotaGuard(OneBaseDbContext db, TimeProvider clock, ILogge
         {
             var type = ex.Value is { } v ? $"{ex.Type}:{v}" : ex.Type;
             await LogAsync(op, path, manual, true, ex.Message, ex.Status, type, (int)watch.ElapsedMilliseconds, ct);
-            if (HhOperations.IsBillingError(ex.Type, ex.Value))
+            if (ex.Status == 429 && !HhOperations.IsBillingError(ex.Type, ex.Value))
+            {
+                NotBefore[operation] = clock.GetUtcNow() + (ex.RetryAfter is { } after && after > TimeSpan.Zero ? after : HhOperations.DefaultRetryAfter);
+            }
+
+            if (HhOperations.IsBillingError(ex.Type, ex.Value) && op.Cost == HhOperations.Free)
             {
                 await TripAsync($"{ex.Message} (операция {operation})", ct);
             }
@@ -81,18 +95,58 @@ public sealed class HhQuotaGuard(OneBaseDbContext db, TimeProvider clock, ILogge
         return reason;
     }
 
-    private async Task<(bool, string?)> StateAsync(string operation, bool manual, CancellationToken ct)
+    /// <summary>Сколько раз операция по разрешению выполнялась за последние 24 часа (уходила в HH) — для суточных чисел OneBase.</summary>
+    public Task<int> UsedTodayAsync(string operation, CancellationToken ct)
     {
+        var since = clock.GetUtcNow().AddDays(-1);
+        return db.HhApiCalls.CountAsync(c => c.Operation == operation && c.Allowed && c.At >= since, ct);
+    }
+
+    /// <summary>
+    /// Операция с услугой или лимитом приостановлена: в последние сутки HH ответил по ней «нет услуги / лимит исчерпан» — до когда и почему
+    /// (null — не приостановлена). Автоматически такие запросы не повторяются; кнопкой HR — можно (проверить, появилась ли услуга).
+    /// </summary>
+    public async Task<(DateTimeOffset Until, string Reason)?> SpendStopAsync(string operation, CancellationToken ct)
+    {
+        var since = clock.GetUtcNow() - HhOperations.SpendStopPause;
+        var last = await db.HhApiCalls.AsNoTracking().Where(c => c.Operation == operation && c.Allowed && c.At >= since)
+            .OrderByDescending(c => c.Id).Select(c => new { c.At, c.ErrorType, c.Reason }).FirstOrDefaultAsync(ct);
+        return last is not null && HhOperations.IsBillingError(last.ErrorType) ? (last.At + HhOperations.SpendStopPause, last.Reason ?? last.ErrorType!) : null;
+    }
+
+    private async Task<(bool, string?)> StateAsync(string operation, bool manual, HhSpendPermit? permit, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
         var row = await db.HhConnections.AsNoTracking().Where(c => c.Id == 1).Select(c => new { c.GuardTrippedAt, c.GuardReason }).FirstOrDefaultAsync(ct);
         if (row?.GuardTrippedAt is not null && !manual && operation is not (HhOperations.Token or HhOperations.Me))
         {
             return (false, $"Предохранитель: {row.GuardReason} Автоматические запросы остановлены, пока HR не нажмёт «Проверить снова».");
         }
 
-        var since = clock.GetUtcNow().AddDays(-1);
+        if (NotBefore.TryGetValue(operation, out var notBefore) && notBefore > now)
+        {
+            return (false, $"HH попросил подождать (слишком много запросов) — повторим после {notBefore.ToOffset(TimeSpan.FromHours(5)):HH:mm:ss} (Ташкент).");
+        }
+
+        var since = now.AddDays(-1);
         if (await db.HhApiCalls.CountAsync(c => c.Allowed && c.At >= since, ct) >= HhOperations.DailyCap)
         {
             return (false, $"Суточный предел запросов OneBase к HH ({HhOperations.DailyCap}) исчерпан — продолжим завтра.");
+        }
+
+        if (HhOperations.Get(operation).Cost == HhOperations.Free)
+        {
+            return (true, null);
+        }
+
+        if (!manual && await SpendStopAsync(operation, ct) is { } stop)
+        {
+            return (false, $"HH ответил: {stop.Reason} Автоматически повторим после {stop.Until.ToOffset(TimeSpan.FromHours(5)):dd.MM HH:mm} (Ташкент).");
+        }
+
+        if (permit is { } p && await UsedTodayAsync(operation, ct) >= p.DailyCap)
+        {
+            return (false, $"Суточное число OneBase для операции «{HhOperations.Get(operation).Path}» ({p.DailyCap}) исчерпано — продолжим завтра или увеличьте его в настройках.");
         }
 
         return (true, null);

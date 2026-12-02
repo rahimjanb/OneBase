@@ -19,7 +19,16 @@ public static class RecruitmentQueues
     public const string Scheduling = "hr.interview.scheduling";
     public const string Notifications = "hr.interview.notifications";
 
-    public static readonly string[] All = [Download, Ocr, Analysis, Scoring, Scheduling, Notifications];
+    /// <summary>AI-вопросы вакансии: анализ описания и набор вопросов (платный вызов).</summary>
+    public const string Questions = "hr.questions.generate";
+
+    /// <summary>Итоговый отчёт AI-интервью по отклику.</summary>
+    public const string InterviewReport = "hr.interview.report";
+
+    /// <summary>«HeadHunter AI Search»: AI-оценка соответствия найденного резюме вакансии (платный вызов).</summary>
+    public const string HhMatch = "hr.hh.analyze";
+
+    public static readonly string[] All = [Download, Ocr, Analysis, Scoring, Scheduling, Notifications, Questions, InterviewReport, HhMatch];
 
     /// <summary>Сколько заданий очереди выполняется одновременно: OCR и анализ — платные вызовы AI и память, поэтому по 2.</summary>
     public static int Concurrency(string queue) => queue switch
@@ -31,7 +40,7 @@ public static class RecruitmentQueues
     };
 
     /// <summary>Аренда: столько задание может идти; дольше — сервер, видимо, упал, задание берётся снова.</summary>
-    public static TimeSpan Lease(string queue) => queue is Ocr or Analysis or Scoring ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(3);
+    public static TimeSpan Lease(string queue) => queue is Ocr or Analysis or Scoring or Questions or InterviewReport ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(3);
 }
 
 /// <summary>Задание не выполнить и повторять бессмысленно (файл удалён в Telegram, документ повреждён) — сразу Failed.</summary>

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { useHomeKind, type HomeKind } from "./HomeKind";
+import { PreviewTag } from "./PreviewTag";
 import { canOpen } from "@/lib/navigation";
 
 /**
@@ -85,8 +86,10 @@ export function isActive(pathname: string, item: NavItem) {
 export function Logo() {
   const t = useT();
   return (
-    <Link href="/" aria-label={t("OneBase — на главную")} className="-m-1 flex items-center rounded-[10px] p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+    <Link href="/" aria-label={t("OneBase — на главную")} className="-m-1 flex items-center gap-2 rounded-[10px] p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
       <img src="/brand/logo-light.png" alt="OneBase" width={399} height={120} className="h-7 w-auto" />
+      {/* Тестовая система (data-preview на <html>): метка рядом с надписью, в остальных случаях скрыта стилями. */}
+      <PreviewTag />
     </Link>
   );
 }

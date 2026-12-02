@@ -111,6 +111,8 @@ const dict: Dict = {
   "Логин или почта": "Login yoki pochta",
   "Пароль": "Parol",
   "Входим…": "Kirilmoqda…",
+  "Демо-версия: компания и все данные выдуманные. Логин {login}, пароль {password} — уже введены.":
+    "Demo versiya: kompaniya va barcha ma'lumotlar o'ylab topilgan. Login {login}, parol {password} — allaqachon kiritilgan.",
   "Войти": "Kirish",
   "Сервер OneBase недоступен. Попробуйте позже.": "OneBase serveri mavjud emas. Keyinroq urinib ko'ring.",
   "Неверный логин или пароль.": "Login yoki parol noto'g'ri.",

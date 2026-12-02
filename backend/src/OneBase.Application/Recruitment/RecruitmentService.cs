@@ -30,7 +30,8 @@ public sealed partial class RecruitmentService(
     public async Task<RecruitmentContext> ContextAsync(Guid userId, IReadOnlySet<string> permissions, CancellationToken ct)
     {
         var heads = await db.WorkDepartmentHeads.AsNoTracking().Where(h => h.UserId == userId).Select(h => h.DepartmentId).ToListAsync(ct);
-        return new RecruitmentContext(userId, permissions.Contains(Permissions.HrRecruitmentRead), permissions.Contains(Permissions.HrRecruitmentManage), heads);
+        return new RecruitmentContext(userId, permissions.Contains(Permissions.HrRecruitmentRead), permissions.Contains(Permissions.HrRecruitmentManage), heads,
+            permissions.Contains(Permissions.HrRecruitmentHhContacts));
     }
 
     public async Task<RecruitmentContextView> ContextViewAsync(RecruitmentContext ctx, CancellationToken ct)
@@ -439,6 +440,7 @@ public sealed partial class RecruitmentService(
         db.Vacancies.Add(vacancy);
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.vacancy.created", nameof(Vacancy), vacancy.Id, new { vacancy.Code, vacancy.Title }, ct);
+        await AiQuestionsService.RequestAutoAsync(db, clock, vacancy.Id, ct); // AI-вопросы: анализ описания и набор — в фоне
         return await VacancyAsync(ctx, vacancy.Id, ct);
     }
 
@@ -450,6 +452,7 @@ public sealed partial class RecruitmentService(
         vacancy.UpdatedAt = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.vacancy.updated", nameof(Vacancy), vacancy.Id, new { vacancy.Code, vacancy.Title }, ct);
+        await AiQuestionsService.RequestAutoAsync(db, clock, vacancy.Id, ct); // набора ещё нет — теперь есть описание; есть — только «устарел»
         return await VacancyAsync(ctx, vacancy.Id, ct);
     }
 
@@ -527,6 +530,11 @@ public sealed partial class RecruitmentService(
         }
 
         await AuditAsync(ctx, "recruitment.vacancy.status", nameof(Vacancy), vacancy.Id, new { vacancy.Code, from = before.ToString(), to = status.ToString(), closed }, ct);
+        if (status == VacancyStatus.Open)
+        {
+            await AiQuestionsService.RequestAutoAsync(db, clock, vacancy.Id, ct); // открыли без набора вопросов — сделать
+        }
+
         return await VacancyAsync(ctx, id, ct);
     }
 }

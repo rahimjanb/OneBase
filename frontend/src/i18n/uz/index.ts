@@ -21,6 +21,7 @@ import production from "./production";
 import recipeCards from "./recipeCards";
 import recruitment from "./recruitment";
 import screening from "./screening";
+import hhSearch from "./hhSearch";
 import requests from "./requests";
 import rights from "./rights";
 import sales from "./sales";
@@ -84,6 +85,7 @@ export const uz: Dict = {
   ...hr,
   ...recruitment,
   ...screening,
+  ...hhSearch,
   ...agents,
   ...lib,
   ...common,

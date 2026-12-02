@@ -22,6 +22,7 @@ public static class UserRights
     public const string Supply = "supply";
     public const string Production = "production";
     public const string Sales = "sales";
+    public const string Recruitment = "recruitment";
     public const string Settings = "settings";
 
     public static readonly IReadOnlyList<UserRightGroup> Groups =
@@ -29,6 +30,7 @@ public static class UserRights
         new(Supply, "Снабжение и склад", "Заявки, закупки, склад и контроль качества сырья: что сотрудник видит и что может делать."),
         new(Production, "Производство", "Задания на выпуск, техкарты и сменные отчёты."),
         new(Sales, "Продажи", "Что сотрудник может делать в разделе «Продажи» сверх просмотра. Что он видит — охват продаж ниже."),
+        new(Recruitment, "Подбор персонала", "Платные действия в подборе: что сотрудник может делать сверх ведения подбора."),
         new(Settings, "Настройки", "Какие страницы «Настроек» откроются сотруднику."),
     ];
 
@@ -48,6 +50,9 @@ public static class UserRights
         new(Permissions.ProductionOperate, Production, "Ввод смен", "Сменные отчёты: замесы, выпечка, брак, упаковка.", [Permissions.ProductionRead]),
         new(Permissions.SalesExport, Sales, "Выгрузки Excel",
             "Скачивать остатки, акт автозаказа и обзор первички в Excel — только в пределах своего охвата продаж.", [], Permissions.SalesRead, UserSections.Sales),
+        new(Permissions.HrRecruitmentHhContacts, Recruitment, "Платные контакты HeadHunter",
+            "Открывать контакты найденных в базе резюме hh.uz — каждое открытие списывает контакт из услуги HH, только с подтверждением.", [],
+            Permissions.HrRecruitmentRead, UserSections.Hr),
         new(Permissions.UsersManage, Settings, "Пользователи и роли", "Сотрудники, роли и доступ; отделы и их руководители.", []),
         new(Permissions.ProcurementSettings, Settings, "Настройки снабжения", "Категории закупок, маршрут согласования, склады, контроль качества.", []),
         new(Permissions.IntegrationsManage, Settings, "Интеграции и источники данных", "Linko, Google Sheets и Verifix: подключения и обновление данных.", []),

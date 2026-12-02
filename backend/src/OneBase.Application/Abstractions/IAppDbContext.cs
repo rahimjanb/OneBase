@@ -252,6 +252,13 @@ public interface IAppDbContext
     /// </summary>
     Task<IAppTransaction> LockedTransactionAsync(IReadOnlyCollection<long> keys, CancellationToken ct);
     DbSet<OneBase.Domain.Recruitment.CandidateApplication> CandidateApplications { get; }
+    DbSet<OneBase.Domain.Recruitment.ContactSuppression> ContactSuppressions { get; }
+    DbSet<OneBase.Domain.Recruitment.VacancyQuestionSettings> VacancyQuestionSettings { get; }
+    DbSet<OneBase.Domain.Recruitment.VacancyQuestionSet> VacancyQuestionSets { get; }
+    DbSet<OneBase.Domain.Recruitment.VacancyQuestion> VacancyQuestions { get; }
+    DbSet<OneBase.Domain.Recruitment.AiInterviewItem> AiInterviewItems { get; }
+    DbSet<OneBase.Domain.Recruitment.AiInterviewReport> AiInterviewReports { get; }
+    DbSet<OneBase.Domain.Recruitment.CandidateIntentEvent> CandidateIntentEvents { get; }
     DbSet<OneBase.Domain.Recruitment.ApplicationEvent> ApplicationEvents { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateConsent> CandidateConsents { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateDuplicate> CandidateDuplicates { get; }
@@ -268,6 +275,15 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Recruitment.CandidateSkill> CandidateSkills { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateComparison> CandidateComparisons { get; }
     DbSet<OneBase.Domain.Recruitment.HhApiCall> HhApiCalls { get; }
+    DbSet<OneBase.Domain.Recruitment.HhSearchSettings> HhSearchSettings { get; }
+    DbSet<OneBase.Domain.Recruitment.HhVacancySearch> HhVacancySearches { get; }
+    DbSet<OneBase.Domain.Recruitment.HhSearchRun> HhSearchRuns { get; }
+    DbSet<OneBase.Domain.Recruitment.HhProspect> HhProspects { get; }
+    DbSet<OneBase.Domain.Recruitment.HhProspectResume> HhProspectResumes { get; }
+    DbSet<OneBase.Domain.Recruitment.HhMatch> HhMatches { get; }
+    DbSet<OneBase.Domain.Recruitment.HhMatchScore> HhMatchScores { get; }
+    DbSet<OneBase.Domain.Recruitment.HhContactOpening> HhContactOpenings { get; }
+    DbSet<OneBase.Domain.Recruitment.HhProspectEvent> HhProspectEvents { get; }
     DbSet<OneBase.Domain.Recruitment.VacancyInterviewer> VacancyInterviewers { get; }
     DbSet<OneBase.Domain.Recruitment.Interview> Interviews { get; }
     DbSet<OneBase.Domain.Recruitment.RecruitmentException> RecruitmentExceptions { get; }

@@ -166,12 +166,78 @@ export type CandidateCard = {
     /** mark — отметка HR в AI-скрининге (Suitable, Recommended, Reserve; None — снята); у события этапа — null. */
     history: { from: Stage | null; to: Stage; comment: string | null; actor: string | null; at: string; mark?: "None" | "Suitable" | "Recommended" | "Reserve" | null }[];
     screening: Record<string, string> | null;
+    /** Код причины закрытия по намерению кандидата или решению HR (NOT_INTERESTED, FOUND_ANOTHER_JOB…); null — закрыт вручную или открыт. */
+    closeReason?: string | null;
   }[];
   consents: { id: string; channel: string; textVersion: number; givenAt: string; withdrawnAt: string | null; recordedBy: string | null }[];
   duplicates: { id: string; otherCandidateId: string; otherName: string; kind: ContactKind; value: string }[];
   /** Язык переписки: код (ru-Cyrl, uz-Latn, uz-Cyrl), кто выбрал (auto, candidate, hr), последнее определение и уверенность. */
   languageInfo: { code: string | null; source: string | null; lastDetected: string | null; confidence: number | null } | null;
+  /** Запрет связи (кандидат просил больше не писать) и пауза по его просьбе. */
+  contactControl?: ContactControl | null;
+  /** Журнал намерений кандидата: последние 50 записей, новые сверху. */
+  intents?: IntentEvent[] | null;
 };
+
+export type ContactControl = {
+  doNotContact: boolean;
+  since: string | null;
+  reason: string | null;
+  /** candidate — сам попросил, hr — поставил сотрудник, suppression — совпал со списком запретов при повторном появлении. */
+  source: string | null;
+  pausedUntil: string | null;
+  pauseReason: string | null;
+};
+
+export type IntentEvent = {
+  id: string;
+  intent: string;
+  label: string;
+  text: string | null;
+  language: string | null;
+  confidence: number;
+  /** rules — правила, model — AI, hr — сотрудник, system — система. */
+  detector: string;
+  action: string;
+  result: string;
+  statusBefore: string | null;
+  statusAfter: string | null;
+  reason: string | null;
+  cancelledMessages: number;
+  cancelledInterviews: number;
+  actor: string | null;
+  at: string;
+};
+
+/** Подписи кодов причин закрытия отклика (намерения кандидата). */
+export const closeReasonLabel: Record<string, string> = {
+  NOT_INTERESTED: "Не заинтересован",
+  DO_NOT_CONTACT: "Просит больше не писать",
+  CANDIDATE_WITHDREW: "Отказался от участия",
+  FOUND_ANOTHER_JOB: "Нашёл другую работу",
+  SALARY_MISMATCH: "Не устраивает зарплата",
+  POSITION_NOT_SUITABLE: "Не подходит должность",
+  INTERVIEW_DECLINED: "Отказался от собеседования",
+  INTERVIEW_FAILED: "Не прошёл собеседование (решение HR)",
+};
+
+export const intentActionLabel: Record<string, string> = {
+  block: "Запрет связи",
+  close_application: "Отклик закрыт",
+  cancel_interview: "Собеседование отменено",
+  pause: "Пауза",
+  resume: "Пауза снята",
+  recontact: "Повторное обращение",
+  clarify: "Уточняющий вопрос",
+  handoff: "Передано HR",
+  noted: "Записано",
+  lift: "Запрет снят",
+  reentry: "Снова появился",
+};
+
+export const intentDetectorLabel: Record<string, string> = { rules: "правила", model: "AI", hr: "HR", system: "система" };
+
+export const intentResultLabel: Record<string, string> = { done: "сделано", skipped: "без изменений", ambiguous: "неоднозначно", error: "ошибка" };
 
 /** Поле разбора резюме: значение, цитата-доказательство, сказано прямо или выведено, проверено ли (цитата найдена в тексте). */
 export type ProfileField = { value: string | null; evidence?: string | null; basis: "stated" | "inferred"; verified: boolean };
@@ -281,7 +347,7 @@ export type CandidateInput = {
   consentChannel: string | null;
 };
 
-export type IntakeResult = { candidateId: string; created: boolean; matchedBy: string | null; duplicates: number };
+export type IntakeResult = { candidateId: string; created: boolean; matchedBy: string | null; duplicates: number; doNotContact?: boolean };
 
 export type RecruitmentSettings = { retentionDays: number; consentVersion: number; consentText: string; updatedAt: string | null };
 
@@ -411,6 +477,10 @@ export const recruitmentApi = {
   stage: (applicationId: string, stage: Stage, comment: string | null, rejectReason: string | null) =>
     bff<CandidateCard>(`${base}/applications/${applicationId}/stage`, post({ stage, comment, rejectReason })),
   recordConsent: (id: string, channel: string) => bff<CandidateCard>(`${base}/candidates/${id}/consents`, post({ channel })),
+  /** Запрет связи по решению HR (кандидат попросил по телефону, лично). */
+  doNotContact: (id: string, reason: string) => bff<CandidateCard>(`${base}/candidates/${id}/do-not-contact`, post({ reason })),
+  /** Снять запрет — только с основанием: когда и как кандидат сам попросил возобновить общение. */
+  liftDoNotContact: (id: string, basis: string) => bff<CandidateCard>(`${base}/candidates/${id}/do-not-contact/lift`, post({ basis })),
   withdrawConsent: (consentId: string) => bff<void>(`${base}/consents/${consentId}/withdraw`, post()),
   merge: (duplicateId: string, keepId: string, viewFor: string) => bff<CandidateCard>(`${base}/duplicates/${duplicateId}/merge`, post({ keepId, viewFor })),
   dismiss: (duplicateId: string, viewFor: string) => bff<CandidateCard>(`${base}/duplicates/${duplicateId}/dismiss`, post({ keepId: viewFor, viewFor })),

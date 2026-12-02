@@ -164,7 +164,7 @@ export type Comparison = {
 
 export type ComparisonBrief = { id: string; createdAt: string; names: string[]; best: string | null };
 
-export type HhOperation = { code: string; method: string; path: string; cost: "free" | "limit" | "paid" | "unknown"; auto: boolean; manual: boolean; why: string; source: string };
+export type HhOperation = { code: string; method: string; path: string; cost: "free" | "access" | "limit" | "paid" | "unknown"; auto: boolean; manual: boolean; why: string; source: string };
 
 export type HhCall = {
   at: string;

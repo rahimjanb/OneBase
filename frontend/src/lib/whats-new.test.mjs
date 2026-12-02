@@ -5,8 +5,7 @@ import { test } from "node:test";
 import { CURRENT_RELEASE, compareVersions, pluralRu, seenRelease, shouldShow, visibleSteps } from "./whats-new.ts";
 
 const ids = (access) => visibleSteps(CURRENT_RELEASE, access).map((s) => s.id);
-const all = ["battle", "sales-linko", "agent-day", "assortment", "analytik", "screening", "telegram"];
-const sales = ["battle", "sales-linko", "agent-day", "assortment"];
+const all = ["hh-search", "match-score", "hh-card", "hh-contacts", "ai-questions", "ai-interview", "intents"];
 
 test("релиз: 7 карточек, у каждой заголовок, 2–4 пункта, путь и раздел", () => {
   assert.deepEqual(CURRENT_RELEASE.steps.map((s) => s.id), all);
@@ -19,19 +18,15 @@ test("релиз: 7 карточек, у каждой заголовок, 2–4 
 });
 
 test("карточки — только разделов, открытых пользователю", () => {
-  // Администратор: все права — все карточки.
-  const admin = ["sales.read", "analytik.use", "hr.recruitment.manage", "telegram.manage"];
+  // Релиз 03.12 — всё о подборе: HR (просмотр или управление подбором), администратор и директор видят семь карточек.
+  const admin = ["sales.read", "analytik.use", "hr.recruitment.manage", "hr.recruitment.hh_contacts", "telegram.manage"];
   assert.deepEqual(ids({ permissions: admin }), all);
-  // РМ, СВР и ТП с правом «Продажи»: четыре карточки «Продаж».
-  assert.deepEqual(ids({ permissions: ["sales.read"] }), sales);
-  // Продажи и автоотчёты Telegram: плюс «Получатели».
-  assert.deepEqual(ids({ permissions: ["sales.read", "telegram.manage"] }), [...sales, "telegram"]);
-  // Автоотчёты строятся по «Продажам»: Telegram без «Продаж» — карточки нет.
-  assert.deepEqual(ids({ permissions: ["telegram.manage"] }), []);
-  // HR с подбором: только скрининг; Аналитик — только своя карточка.
-  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.read"] }), ["screening"]);
-  assert.deepEqual(ids({ permissions: ["analytik.use"] }), ["analytik"]);
-  // Кладовщик и сотрудник с задачами: их разделы не менялись — окна нет.
+  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.read"] }), all);
+  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.manage"] }), all);
+  // Продажи, Аналитик, Telegram, склад, задачи — их разделы не менялись: окна нет.
+  assert.deepEqual(ids({ permissions: ["sales.read"] }), []);
+  assert.deepEqual(ids({ permissions: ["analytik.use", "telegram.manage"] }), []);
+  assert.deepEqual(ids({ permissions: ["hr.read"] }), []); // кадры без подбора
   assert.deepEqual(ids({ permissions: ["procurement.warehouse"] }), []);
   assert.deepEqual(ids({ permissions: ["work.tasks"] }), []);
   assert.deepEqual(ids({ permissions: [] }), []);
@@ -49,16 +44,16 @@ test("версии: по дню, затем по номеру за день", ()
 
 test("показ один раз: закрыто на сервере или в браузере — нет; новым пользователям — нет", () => {
   const r = CURRENT_RELEASE;
-  assert.equal(r.version, "2026-11-25");
+  assert.equal(r.version, "2026-12-03");
   const old = "2026-10-01T09:00:00Z";
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 3), true);
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-11-25", createdAt: old }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-11-25", 3), false); // запрос не дошёл — окно не повторяется
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-11-13", createdAt: old }, "2026-11-13", 3), true); // окно 13.11 закрыто, это — нет
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-03", createdAt: old }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-03", 3), false); // запрос не дошёл — окно не повторяется
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-11-25", createdAt: old }, "2026-11-25", 3), true); // окно 25.11 закрыто, это — нет
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 0), false); // ни одной открытой карточки
-  // Пришёл в день релиза по Ташкенту (24.11 20:30 UTC = 25.11 01:30) — новый пользователь; накануне вечером — старый.
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-11-24T20:30:00Z" }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-11-24T18:30:00Z" }, null, 3), true);
+  // Пришёл в день релиза по Ташкенту (02.12 20:30 UTC = 03.12 01:30) — новый пользователь; накануне вечером — старый.
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-02T20:30:00Z" }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-02T18:30:00Z" }, null, 3), true);
 });
 
 test("у каждой надписи окна и превью есть перевод на узбекский", () => {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Ban, Briefcase, CalendarCheck, ChartColumn, Globe, Megaphone, ScanSearch, Send, Settings, Users, type LucideIcon } from "lucide-react";
+import { Ban, Briefcase, CalendarCheck, ChartColumn, Megaphone, ScanSearch, SearchCheck, Send, Settings, Users, type LucideIcon } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { recruitmentApi } from "@/lib/recruitment";
 import { navBadge, navCaption, type NavCaption, type NavCounters, type NavKey } from "@/lib/recruitment-view";
@@ -21,12 +21,12 @@ const SECTIONS: { key: NavKey; href: string; label: string; mobile?: string; ico
   { key: "vacancies", href: "/hr/recruitment", label: "Вакансии", icon: Briefcase, tone: "accent" },
   { key: "candidates", href: "/hr/recruitment/candidates", label: "Кандидаты", icon: Users, tone: "violet" },
   { key: "screening", href: "/hr/recruitment/screening", label: "AI-скрининг", mobile: "Скрининг", icon: ScanSearch, tone: "ok" },
+  { key: "hhsearch", href: "/hr/recruitment/hh-search", label: "HeadHunter AI Search", mobile: "Поиск HH", icon: SearchCheck, tone: "violet" },
   { key: "telegram", href: "/hr/recruitment/telegram", label: "Диалоги Telegram", mobile: "Telegram", icon: Send, tone: "accent" },
   { key: "publications", href: "/hr/recruitment/publications", label: "Публикации", icon: Megaphone, tone: "warn" },
   { key: "interviews", href: "/hr/recruitment/interviews", label: "Собеседования", icon: CalendarCheck, tone: "ok" },
   { key: "exceptions", href: "/hr/recruitment/exceptions", label: "Исключения", icon: Ban, tone: "bad" },
   { key: "analytics", href: "/hr/recruitment/analytics", label: "Аналитика", icon: ChartColumn, tone: "violet" },
-  { key: "hh", href: "/hr/recruitment/hh", label: "HH.uz", icon: Globe, tone: "warn", manageOnly: true },
   { key: "settings", href: "/hr/recruitment/settings", label: "Настройки", icon: Settings, tone: "neutral" },
 ];
 

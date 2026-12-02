@@ -11,7 +11,7 @@ const TITLES: [string, string][] = [
   ["/hr/recruitment/interviews", "Собеседования"],
   ["/hr/recruitment/exceptions", "Исключения"],
   ["/hr/recruitment/analytics", "Аналитика"],
-  ["/hr/recruitment/hh", "HH.uz"],
+  ["/hr/recruitment/hh-search", "HeadHunter AI Search"],
   ["/hr/recruitment/settings", "Настройки подбора"],
 ];
 
@@ -20,11 +20,13 @@ const bar = "block animate-pulse rounded-md bg-muted";
 /**
  * Переход на страницу подбора: та же рамка сразу — шапка «Подбор» и кнопки разделов (иконки видны, подписи — заготовки, пока не пришли
  * счётчики), ниже — заготовка: у «Вакансий» — строка фильтров и 6 строк таблицы (на телефоне — 3 карточки), у остальных — блоки.
- * «Диалоги Telegram» и «Заявки на сотрудника» — со своим экраном, для них — общий макет HR.
+ * «Диалоги Telegram», «Заявки на сотрудника» и возврат с hh.ru — со своим экраном, для них — общий макет HR.
  */
 export function RecruitmentSkeleton() {
   const pathname = usePathname();
-  if (pathname.startsWith("/hr/recruitment/telegram") || pathname.startsWith("/hr/recruitment/requests")) return <RouteSkeleton />;
+  // HH.uz — теперь в «Настройки → Интеграции» (старый адрес перенаправляет, возврат с hh.ru — страница без рамки «Подбора»).
+  const hhSettings = pathname === "/hr/recruitment/hh" || pathname.startsWith("/hr/recruitment/hh/");
+  if (pathname.startsWith("/hr/recruitment/telegram") || pathname.startsWith("/hr/recruitment/requests") || hhSettings) return <RouteSkeleton />;
   const vacancy = pathname.startsWith("/hr/recruitment/vacancies/");
   const candidate = /^\/hr\/recruitment\/candidates\/[^/]+/.test(pathname);
   const title = vacancy ? "Вакансия" : candidate ? "Кандидат" : (TITLES.find(([p]) => pathname.startsWith(p))?.[1] ?? "Вакансии");

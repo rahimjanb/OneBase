@@ -40,6 +40,26 @@ public sealed class FakeHh : HttpMessageHandler
     /// <summary>HH отвечает на список откликов «нужна оплата» (api_access_payment).</summary>
     public bool PaymentRequired;
 
+    /// <summary>Доступ к группам платных методов (method_access): 2 — поиск по базе, 4 — просмотр найденных.</summary>
+    public bool SearchAccess = true;
+
+    public bool ViewFoundAccess;
+
+    /// <summary>Сколько раз подряд поиск ответит 503 (временная ошибка), прежде чем ответить как обычно.</summary>
+    public int SearchFailures;
+
+    /// <summary>
+    /// Ответ на открытие контактов (ссылка with_contact): ok; charged500 — HH списал контакт, но ответил 500; error500 — 500 без списания;
+    /// forbidden — 403 cant_view_contacts (не списано); network — обрыв соединения после списания.
+    /// </summary>
+    public string Contacts = "ok";
+
+    /// <summary>Компания уже открыла контакты резюме: обычный просмотр резюме показывает их (как HH — всем менеджерам компании).</summary>
+    public HashSet<string> Opened { get; } = [];
+
+    /// <summary>Ответ поиска по базе: ok, payment (403 api_access_payment — нет услуги), limit (429 дневной лимит поиска), busy (429 + Retry-After 120 с).</summary>
+    public string Search = "ok";
+
     private static HttpResponseMessage Json(object body, HttpStatusCode code = HttpStatusCode.OK) =>
         new(code) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
 
@@ -61,7 +81,81 @@ public sealed class FakeHh : HttpMessageHandler
                 LastGrant = body.Contains("grant_type=refresh_token", StringComparison.Ordinal) ? "refresh" : "code";
                 return Json(new { access_token = $"access-{TokenCalls}", token_type = "bearer", expires_in = 1209600, refresh_token = $"refresh-{TokenCalls}" });
             case ("GET", "/me"):
-                return Json(new { id = "m1", employer = new { id = "777", name = "Тестовый работодатель" } });
+                return Json(new { id = "u1", employer = new { id = "777", name = "Тестовый работодатель" }, manager = new { id = "m1" } });
+            case ("GET", "/employers/777/managers/m1/method_access"):
+                return Json(new
+                {
+                    items = new[]
+                    {
+                        new { id = "1", description = "Наличие доступа к методам резюме", access = new { has_access = true } },
+                        new { id = "2", description = "Наличие доступа к методам поиска", access = new { has_access = SearchAccess } },
+                        new { id = "3", description = "Наличие доступа к просмотру резюме, у которого есть отклик или приглашение", access = new { has_access = true } },
+                        new { id = "4", description = "Наличие доступа к просмотру резюме", access = new { has_access = ViewFoundAccess } },
+                    },
+                });
+            case ("GET", "/employers/777/services/payable_api_actions/active"):
+                return Json(new
+                {
+                    items = new[]
+                    {
+                        new
+                        {
+                            id = "12345680", activated_at = "2026-11-01T12:00:00+0500", expires_at = "2027-11-01T12:00:00+0500",
+                            balance = new { actual = 9950, initial = 10000 }, service_type = new { id = "API_LIMITED", name = "Пакет запросов к API HH" },
+                        },
+                    },
+                });
+            case ("GET", "/employers/777/managers/m1/limits/resume"):
+                return Json(new { limits = new { resume_view = 100, resume_view_from_api = 50 }, spend = new { resume_view = 3, resume_view_from_api = 2 },
+                    left = new { resume_view = 97, resume_view_from_api = 48 } });
+            case ("GET", "/areas/countries"):
+                return Json(new[] { new { id = "113", name = "Россия", url = "https://api.hh.ru/areas/113" }, new { id = "97", name = "Узбекистан", url = "https://api.hh.ru/areas/97" } });
+            case ("GET", "/areas/97"):
+                return Json(new
+                {
+                    id = "97", name = "Узбекистан",
+                    areas = new[] { new { id = "2759", name = "Ташкент", areas = Array.Empty<object>() }, new { id = "2783", name = "Самарканд", areas = Array.Empty<object>() } },
+                });
+            case ("GET", "/resumes") when SearchFailures > 0:
+                SearchFailures--;
+                return Json(new { errors = new[] { new { type = "service_unavailable" } } }, HttpStatusCode.ServiceUnavailable);
+            case ("GET", "/resumes") when Search == "payment":
+                return Json(new { errors = new[] { new { type = "api_access_payment", value = "action_must_be_payed" } } }, HttpStatusCode.Forbidden);
+            case ("GET", "/resumes") when Search == "limit":
+                return Json(new { errors = new[] { new { type = "resumes", value = "daily_resume_search_limit_exceeded" } } }, (HttpStatusCode)429);
+            case ("GET", "/resumes") when Search == "busy":
+            {
+                var busy = Json(new { errors = new[] { new { type = "too_many_requests" } } }, (HttpStatusCode)429);
+                busy.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(120));
+                return busy;
+            }
+            case ("GET", "/resumes"):
+                return Json(new { found = 2, page = 0, pages = 1, per_page = 20, items = new object[] { FoundResume("s1", false, false), FoundResume("s2", false, true) } });
+            case ("GET", var p) when p.StartsWith("/resumes/s", StringComparison.Ordinal) && request.RequestUri.Query.Contains("with_contact=", StringComparison.Ordinal):
+            {
+                var rid = p["/resumes/".Length..];
+                switch (Contacts)
+                {
+                    case "forbidden":
+                        return Json(new { errors = new[] { new { type = "resumes", value = "cant_view_contacts" } } }, HttpStatusCode.Forbidden);
+                    case "error500":
+                        return Json(new { errors = new[] { new { type = "internal" } } }, HttpStatusCode.InternalServerError);
+                    case "charged500":
+                        Opened.Add(rid);
+                        return Json(new { errors = new[] { new { type = "internal" } } }, HttpStatusCode.InternalServerError);
+                    case "network":
+                        Opened.Add(rid);
+                        throw new HttpRequestException("Соединение разорвано (тест).");
+                    default:
+                        Opened.Add(rid);
+                        return Json(FoundResume(rid, true, false, contacts: true));
+                }
+            }
+            case ("GET", var p) when p.StartsWith("/resumes/s", StringComparison.Ordinal):
+            {
+                var rid = p["/resumes/".Length..];
+                return Json(FoundResume(rid, true, false, contacts: Opened.Contains(rid)));
+            }
             case ("GET", "/employers/777/vacancies/active"):
                 return Json(new { items = new[] { new { id = "9001", name = "Водитель-экспедитор", area = new { name = "Ташкент" } } }, page = 0, pages = 1 });
             case ("GET", "/negotiations/response") when PaymentRequired:
@@ -112,6 +206,69 @@ public sealed class FakeHh : HttpMessageHandler
                 return Json(new { errors = new[] { new { type = "not_found" } } }, HttpStatusCode.NotFound);
         }
     }
+
+    /// <summary>
+    /// Резюме из базы HH по спецификации: в выдаче поиска — краткое (места работы без обязанностей, без контактов), полное — с обязанностями,
+    /// навыками и языками; с контактами — ФИО и телефон/почта. Всегда есть защищённые признаки (возраст, дата рождения, пол, фото, гражданство) —
+    /// OneBase их брать не должен. hidden — соискатель скрыл телефоны и почту.
+    /// </summary>
+    public static object FoundResume(string id, bool full, bool hidden, bool contacts = false) => new
+    {
+        id,
+        title = "Системный администратор",
+        age = 29,
+        birth_date = full ? "1997-03-02" : null,
+        gender = new { id = "male", name = "Мужской" },
+        photo = new { small = "https://img.hh.example/1.png" },
+        citizenship = new[] { new { id = "97", name = "Узбекистан" } },
+        area = new { id = "2759", name = "Ташкент" },
+        salary = new { amount = 9_000_000, currency = "UZS" },
+        total_experience = new { months = 50 },
+        experience = new[]
+        {
+            new
+            {
+                company = "ООО «Сеть»", position = "Системный администратор", start = "2022-10-01", end = (string?)null,
+                description = full ? "Администрирование Windows Server, Active Directory, 1С; поддержка 80 пользователей" : null,
+                industry = new { id = "7", name = "Информационные технологии" }, area = new { name = "Ташкент" },
+            },
+        },
+        education = new
+        {
+            level = new { id = "higher", name = "Высшее" },
+            primary = new[] { new { name = "ТУИТ", organization = "Телекоммуникации", result = "Компьютерные сети", year = 2019 } },
+            additional = full ? new[] { new { name = "MCSA Windows Server", organization = "Microsoft", result = "сертификат", year = 2021 } } : [],
+        },
+        skill_set = full ? new[] { "Active Directory", "Windows Server", "1С" } : null,
+        skills = full ? "Люблю порядок в сети" : null,
+        language = full ? new[] { new { name = "Русский", level = new { name = "C2 — В совершенстве" } } } : null,
+        employments = new[] { new { id = "full", name = "Полная занятость" } },
+        schedules = new[] { new { id = "fullDay", name = "Полный день" } },
+        relocation = new { type = new { id = "relocation_possible", name = "готов к переезду" }, area = new[] { new { name = "Самарканд" } } },
+        hidden_fields = hidden ? new object[] { new { id = "phones", name = "Все указанные в резюме телефоны" }, new { id = "email", name = "Электронную почту" } } : [],
+        can_view_full_info = full,
+        contact_view_status = contacts ? "FULL" : "NONE",
+        first_name = contacts ? "Алексей" : null,
+        last_name = contacts ? "Иванов" : null,
+        contact = contacts
+            ? new object[]
+            {
+                new { kind = "phone", contact_value = "+998 90 111-22-33", verified = true, type = new { id = "cell" } },
+                new { kind = "email", contact_value = "alexey@example.com", verified = false, type = new { id = "email" } },
+            }
+            : [],
+        owner = new { id = $"owner-{id}" },
+        alternate_url = $"https://hh.uz/resume/{id}",
+        url = $"https://api.hh.ru/resumes/{id}",
+        created_at = "2026-10-01T09:00:00+0500",
+        updated_at = "2026-12-01T10:00:00+0500",
+        actions = new
+        {
+            get_with_contact = new { url = $"https://api.hh.ru/resumes/{id}?with_contact=hash-{id}" },
+            download = new { pdf = new { url = $"https://api.hh.ru/resumes/{id}/download/cv.pdf?type=pdf" } },
+            download_with_contact = new { pdf = new { url = $"https://api.hh.ru/resumes/{id}/download/cv.pdf?type=pdf&with_contact=hash-{id}" } },
+        },
+    };
 }
 
 /// <summary>
@@ -259,7 +416,8 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
         var guard = await hh.GuardAsync(hr, default);
         Assert.True(guard.FreeCalls30 > 0);
         Assert.True(guard.BlockedCalls30 >= 3);
-        Assert.Contains(guard.Catalog, o => o.Code == HhOperations.ResumeSearch && !o.Auto && !o.Manual);
+        Assert.Contains(guard.Catalog, o => o.Code == HhOperations.ResumeView && !o.Auto && !o.Manual);
+        Assert.Contains(guard.Catalog, o => o.Code == HhOperations.ResumeSearch && o.Cost == HhOperations.Access);
         Assert.Null((await hh.ResetGuardAsync(hr, default)).GuardTrippedAt);
     }
 

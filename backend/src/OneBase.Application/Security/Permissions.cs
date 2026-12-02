@@ -101,6 +101,12 @@ public static class Permissions
     /// <summary>Подбор персонала — управление: вакансии, кандидаты, резюме, этапы, согласия, решения по заявкам, дубли, срок хранения.</summary>
     public const string HrRecruitmentManage = "hr.recruitment.manage";
 
+    /// <summary>
+    /// Подбор персонала — открытие платных контактов HeadHunter («HeadHunter AI Search»): каждое открытие списывает контакт из услуги HH, только с
+    /// подтверждением. По умолчанию — только администратору; руководителю HR выдаётся отдельно (у роли «HR» его нет).
+    /// </summary>
+    public const string HrRecruitmentHhContacts = "hr.recruitment.hh_contacts";
+
     /// <summary>Ввод смены (оператор производства): замесы, выпечка, брак по этапам, упаковка, закрыть смену. Рецептуры и нормы не меняет.</summary>
     public const string ProductionOperate = "production.operate";
 
@@ -149,6 +155,7 @@ public static class Permissions
         ProductionRecipes,
         HrRecruitmentRead,
         HrRecruitmentManage,
+        HrRecruitmentHhContacts,
         ProductionOperate,
         AnalytikUse,
         AnalytikManage,

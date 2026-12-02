@@ -22,22 +22,8 @@ namespace OneBase.AI.Recruitment;
 /// <summary>Правила AI-рекрутера без модели: просьба о человеке, выбор времени, язык.</summary>
 public static class RecruiterRules
 {
-    // Только явные просьбы: «работал менеджером» или «оператор колл-центра» в рассказе об опыте — не просьба; на «ты бот?» рекрутер честно
-    // отвечает сам (виртуальный помощник), без передачи.
-    private static readonly string[] HumanPhrases =
-    [
-        "позовите человека", "позовите сотрудника", "позовите менеджера", "соедините с", "живой человек", "живым человеком", "с живым",
-        "поговорить с человеком", "поговорить с сотрудником", "поговорить с менеджером", "хочу к человеку",
-        "inson bilan gaplash", "odam bilan gaplash", "jonli odam", "operator bilan gaplash", "xodim bilan gaplash",
-        "инсон билан гаплаш", "одам билан гаплаш", "жонли одам", "оператор билан гаплаш", "ходим билан гаплаш",
-    ];
-
-    /// <summary>Кандидат просит человека — передать HR, не спорить.</summary>
-    public static bool AsksForHuman(string text)
-    {
-        var lower = text.ToLowerInvariant();
-        return HumanPhrases.Any(p => lower.Contains(p, StringComparison.Ordinal));
-    }
+    /// <summary>Кандидат просит человека — передать HR, не спорить (список фраз — CandidateIntents, общий с распознаванием намерений).</summary>
+    public static bool AsksForHuman(string text) => CandidateIntents.AsksForHuman(text);
 
     private static readonly string[][] Ordinals =
     [
@@ -198,7 +184,8 @@ public enum InterviewIntent
 /// выбрал кандидат (V12; кандидат записывается на неё), и пожелание ко времени собеседования (день, время или промежуток — из переписки).
 /// </summary>
 public sealed record RecruiterDecision(string Action, IReadOnlyList<string> Messages, string? HandoffKind, string? Reason, string? Notes,
-    IReadOnlyDictionary<string, string> Answers, string? Vacancy = null, SlotWish? Wish = null);
+    IReadOnlyDictionary<string, string> Answers, string? Vacancy = null, SlotWish? Wish = null, string? IntentCode = null, double IntentConfidence = 0,
+    DateOnly? ResumeOn = null, InterviewAsk? Ask = null, IReadOnlyList<InterviewEvaluation>? Evaluations = null);
 
 /// <summary>
 /// AI-рекрутер в диалоге HR — ИИ-агент «Рекрутер» из «Настройки → ИИ-агенты» (свой агент вакансии, агент номера или рекрутер HR по умолчанию,
@@ -214,6 +201,8 @@ public sealed class RecruiterAgent(
     IAiGateway ai,
     RecruitmentService recruitment,
     InterviewService interviews,
+    ContactBlocks blocks,
+    AiInterviewService aiInterview,
     RecruitmentExceptions exceptions,
     DialogAgentService agents,
     DialogAgentDelivery delivery,
@@ -268,9 +257,9 @@ public sealed class RecruiterAgent(
     private async Task ReplyAsync(RecruiterTurn raw, string? note, CancellationToken ct)
     {
         var candidate = await db.Candidates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == raw.CandidateId, ct);
-        if (candidate is null)
+        if (candidate is null or { DoNotContact: true })
         {
-            return;
+            return; // запрет связи: кандидат просил больше не писать — ни ответа, ни вызова модели
         }
 
         var application = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy).ThenInclude(v => v!.Department)
@@ -288,6 +277,34 @@ public sealed class RecruiterAgent(
 
         var lang = RecruiterRules.Language(agent.Language, CandidateLanguages.Of(candidate.Language, candidate.PreferredScript), languages.Detect(raw.Text));
         var turn = new Turn(raw, agent, candidate, application, lang);
+
+        // Намерение кандидата (CandidateIntents): однозначный отказ, пауза или отказ от собеседования — сразу, без модели, одно короткое
+        // подтверждение; неоднозначное — подсказка модели (она поймёт по переписке и вернёт intent с уверенностью).
+        var detection = CandidateIntents.Detect(raw.Text, await recruitment.IntentContextAsync(raw.ConversationId, candidate.Id, ct));
+        if (detection.Explicit && detection.Intent == CandidateIntent.DoNotContact)
+        {
+            await blocks.BlockAsync(candidate.Id, "candidate", $"Кандидат написал: «{RecruitmentTelegramRules.Excerpt(raw.Text, 300)}»", Source(raw, detection.Confidence, "rules"),
+                null, ct);
+            return;
+        }
+
+        if (detection.Explicit && detection.Intent != CandidateIntent.HumanRequired)
+        {
+            await ApplyIntentAsync(turn, detection.Intent, detection.Confidence, "rules", detection.ResumeOn, null, null, ct);
+            return;
+        }
+
+        if (detection.Intent != CandidateIntent.None)
+        {
+            note = Join(note, $"Правила распознавания намерений: возможно «{CandidateIntents.Label(CandidateIntents.Code(detection.Intent))}» (фрагмент «{detection.Evidence}»), " +
+                              "но неоднозначно — реши по смыслу и переписке и заполни intent с честной уверенностью.");
+        }
+
+        if (await FailedInterviewNoteAsync(candidate.Id, ct) is { } failed)
+        {
+            note = Join(note, failed);
+        }
+
         if (RecruiterRules.AsksForHuman(raw.Text) || DialogAgentRules.HandoffIn(raw.Text, agent.HandoffPhrases) is not null)
         {
             await HandoffAsync(turn, "human_requested", RecruiterRules.AsksForHuman(raw.Text)
@@ -342,7 +359,7 @@ public sealed class RecruiterAgent(
         var conversation = await db.TelegramConversations.AsNoTracking()
             .FirstOrDefaultAsync(c => c.AccountId == account && c.PeerId == peer && c.Department == OneBase.Application.Telegram.Routing.TelegramDepartments.Hr, ct);
         var candidate = await db.Candidates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == resume.CandidateId, ct);
-        if (conversation is not { Mode: TelegramConversationMode.Ai } || candidate is null)
+        if (conversation is not { Mode: TelegramConversationMode.Ai } || candidate is null || candidate.DoNotContact)
         {
             return;
         }
@@ -418,6 +435,10 @@ public sealed class RecruiterAgent(
         if (intent == InterviewIntent.Decline && current.Status is InterviewStatus.Proposed or InterviewStatus.Awaiting)
         {
             await interviews.CancelAsync(current.Id, "candidate", "Кандидат отказался от собеседования.", null, ct);
+            IntentJournal.Add(db, turn.Candidate.Id, CandidateIntents.Code(CandidateIntent.InterviewDeclined), "rules", "cancel_interview", "done", clock.GetUtcNow(), text,
+                languages.Detect(text).Code, 0.75, application.Id, turn.Raw.ConversationId, turn.Raw.MessageId, current.Status.ToString(), nameof(InterviewStatus.Cancelled),
+                "Отказ от приглашения: слот освобождён, решение по отклику — за HR.", cancelledInterviews: 1);
+            await db.SaveChangesAsync(ct);
             await SendAsync(turn, "declined", [RecruiterTexts.Declined(turn.Lang)], template: true, ct: ct);
             await exceptions.RaiseAsync("review", "Кандидат отказался от собеседования — решите, что дальше с откликом.", turn.Candidate.Id, application.VacancyId,
                 turn.Raw.ConversationId, $"declined:{current.Id:N}", ct);
@@ -582,6 +603,13 @@ public sealed class RecruiterAgent(
         }
 
         var usage = (Model: result.Model.ToString(), result.Usage.PromptTokens, result.Usage.OutputTokens);
+        if (await IntentTurnAsync(turn, decision, usage, ct))
+        {
+            return;
+        }
+
+        await InterviewTurnRecordAsync(turn, decision, ct);
+
         switch (decision.Action)
         {
             case "propose_interview" when turn.Application is not null && turn.Agent.CanScheduleInterviews:
@@ -688,6 +716,11 @@ public sealed class RecruiterAgent(
             throw new Application.Field.FieldValidationException("В диалоге нет кандидата — черновик недоступен.");
         }
 
+        if (candidate.DoNotContact)
+        {
+            throw new Application.Field.FieldValidationException(HrContactGate.BlockedText);
+        }
+
         var application = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy).ThenInclude(v => v!.Department)
             .Where(a => a.CandidateId == candidate.Id && a.ClosedAt == null).OrderByDescending(a => a.StageChangedAt).FirstOrDefaultAsync(ct);
         var agent = await agents.RecruiterForAsync(application?.Vacancy?.AgentId, conversation.AccountId, ct)
@@ -769,6 +802,12 @@ public sealed class RecruiterAgent(
             new(LlmRole.System, Context(turn.Agent, turn.Candidate, turn.Application, open, resume, clock.GetUtcNow(), turn.Lang,
                 turn.Application is { } a ? await interviews.CurrentAsync(a.Id, ct) : null, rejected)),
         };
+
+        // AI-интервью: набор вопросов вакансии (версия закреплена за откликом), что уже задано и как оценено.
+        if (turn.Application is { } app && await aiInterview.StateAsync(app.Id, ct) is { Set: not null } state)
+        {
+            messages.Add(new LlmMessage(LlmRole.System, InterviewSection(state)));
+        }
         if (omitted > 0)
         {
             messages.Add(new LlmMessage(LlmRole.User, $"[Система: раньше в переписке было ещё {omitted} сообщ. — ниже последние.]"));
@@ -863,8 +902,138 @@ public sealed class RecruiterAgent(
             }
         }
 
+        var (intent, confidence, resumeOn) = Intent(json);
         return new RecruiterDecision(action, DialogAgentPrompt.Messages(json), RecruitmentExceptions.Kinds.ContainsKey(kind ?? string.Empty) ? kind : "unclear",
-            JsonText.Str(json, "reason"), JsonText.Str(json, "notes"), answers, JsonText.Str(json, "vacancy"), Wish(json));
+            JsonText.Str(json, "reason"), JsonText.Str(json, "notes"), answers, JsonText.Str(json, "vacancy"), Wish(json), intent, confidence, resumeOn, Ask(json),
+            Evaluations(json));
+    }
+
+    /// <summary>«ask»: {question — код вопроса набора, который задаёшь, или follow_up — код вопроса, к которому уточняешь}; пусто — null.</summary>
+    internal static InterviewAsk? Ask(JsonElement json)
+    {
+        if (!json.TryGetProperty("ask", out var a) || a.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var question = JsonText.Str(a, "question")?.Trim();
+        var followUp = JsonText.Str(a, "follow_up")?.Trim();
+        return string.IsNullOrEmpty(question) && string.IsNullOrEmpty(followUp) ? null : new InterviewAsk(question, followUp, null);
+    }
+
+    /// <summary>«evaluations»: оценки ответов кандидата — код вопроса, суть ответа, 0–10, компетенция, обоснование, подтверждено, пробелы, уточнить ли.</summary>
+    internal static IReadOnlyList<InterviewEvaluation> Evaluations(JsonElement json)
+    {
+        if (!json.TryGetProperty("evaluations", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        static IReadOnlyList<string> Strings(JsonElement e, string name) => e.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+            ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
+            : [];
+        var result = new List<InterviewEvaluation>();
+        foreach (var e in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object).Take(5))
+        {
+            int? score = e.TryGetProperty("score", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetDouble(out var d) ? (int)Math.Round(d)
+                : int.TryParse(JsonText.Str(e, "score"), out var p) ? p : null;
+            result.Add(new InterviewEvaluation(JsonText.Str(e, "question"), JsonText.Str(e, "answer"), score, JsonText.Str(e, "competency"), JsonText.Str(e, "rationale"),
+                Strings(e, "confirmed"), Strings(e, "gaps"), e.TryGetProperty("follow_up", out var f) && f.ValueKind == JsonValueKind.True,
+                e.TryGetProperty("skipped", out var k) && k.ValueKind == JsonValueKind.True));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Раздел промпта AI-интервью: профиль должности, вопросы набора с отметками (✓ — оценён, ? — задан, ждём ответ, – — пропущен), сколько задано
+    /// из лимита, правила адаптивного интервью и оценки. Коды и оценки кандидат не видит.
+    /// </summary>
+    internal static string InterviewSection(InterviewState state)
+    {
+        var sb = new StringBuilder();
+        var set = state.Set!;
+        sb.AppendLine($"AI-интервью по вакансии — набор вопросов (версия {set.Version}). Это банк вопросов для первичного отбора, вместе с вопросами отбора выше.");
+        if (set.ProfileJson is { } profile)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(profile);
+                var p = doc.RootElement;
+                string Join(string name) => p.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+                    ? string.Join("; ", a.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrEmpty(x)))
+                    : string.Empty;
+                sb.AppendLine($"Профиль должности: {JsonText.Str(p, "summary")} Уровень: {JsonText.Str(p, "level")}. Ключевые задачи: {Join("keyTasks")}. " +
+                              $"Обязательные навыки: {Join("mandatorySkills")}.");
+            }
+            catch (JsonException)
+            {
+                // профиль не по формату — без него
+            }
+        }
+
+        var byQuestion = state.Items.Where(i => i.QuestionId is not null).GroupBy(i => i.QuestionId!.Value).ToDictionary(g => g.Key, g => g.Last());
+        sb.AppendLine("Вопросы набора (код [категория · компетенция · сложность] текст — что ожидаем в ответе):");
+        foreach (var q in state.Questions)
+        {
+            var mark = byQuestion.TryGetValue(q.Id, out var item)
+                ? item.Status switch { "answered" => "✓", "skipped" => "–", _ => "?" }
+                : "-";
+            var tail = item is { Status: "answered" } ? $" — ответ: «{Cut(item.AnswerText, 160)}», оценка {item.Score}/10" : item is { Status: "skipped" } ? " — пропущен" : string.Empty;
+            sb.AppendLine($"{mark} {q.Code} [{AiQuestionRules.CategoryLabel(q.Category)} · {q.Competency} · {q.Difficulty}] {q.Text}" +
+                          (q.Expected is { } e && item is null ? $" — ожидаем: {Cut(e, 200)}" : string.Empty) + tail);
+        }
+
+        foreach (var c in state.Items.Where(i => i.Category == AiQuestionRules.Clarifying))
+        {
+            sb.AppendLine($"{(c.Status == "answered" ? "✓" : "?")} уточнение к {c.QuestionCode}: {Cut(c.QuestionText, 200)}" +
+                          (c.Status == "answered" ? $" — ответ: «{Cut(c.AnswerText, 160)}», оценка {c.Score}/10" : string.Empty));
+        }
+
+        sb.AppendLine($"Задано вопросов набора: {state.Asked} из {state.Budget} (лимит переписки).");
+        sb.AppendLine("Правила AI-интервью:");
+        sb.AppendLine("- Один вопрос за сообщение, своими словами, на языке и графике кандидата. В ask укажи, что спрашиваешь: question — код вопроса набора " +
+                      "или follow_up — код вопроса, к которому задаёшь уточнение. Коды, оценки и «ожидаем» кандидату не показывай.");
+        sb.AppendLine("- Не спрашивай то, что уже есть в резюме, переписке или ответах; не задавай одинаковое разными словами; вопрос с «✓», «?» или «–» " +
+                      "второй раз не задавай.");
+        sb.AppendLine("- Порядок: сначала профессиональные, технические и практические вопросы по обязательным требованиям, потом поведенческие; общие — " +
+                      "только то, чего нет в резюме.");
+        sb.AppendLine("- Ответ неполный — одно уточнение (follow_up). Кандидат отвечает уверенно и глубоко (8–10) — выбирай вопросы сложнее (advanced). " +
+                      "Не знает — оцени (skipped или низкий балл) и переходи к следующему, не дави и не объясняй правильный ответ.");
+        sb.AppendLine("- Кандидат ответил на вопрос (в последнем сообщении) — оцени в evaluations: question — код, answer — суть ответа его словами (до 300 знаков), " +
+                      "score 0–10 (0–3 недостаточный ответ, 4–5 слабое понимание, 6–7 удовлетворительно, 8–9 хорошо, 10 отлично), competency, rationale — 1–2 " +
+                      "предложения, confirmed — подтверждённые знания, gaps — пробелы, follow_up — нужен ли уточняющий вопрос; skipped — не ответил или «не знаю». " +
+                      "Оценивай только содержание ответа относительно компетенции — не грамотность, не стиль, не язык и не акцент.");
+        sb.AppendLine(state.BudgetReached
+            ? "- Лимит вопросов набора в переписке исчерпан: новых вопросов набора не задавай. Подведи итог: подходит — пригласи на собеседование (propose_interview), " +
+              "иначе поблагодари и передай HR (action handoff, handoff_kind review). Решение о найме не принимай."
+            : $"- Не превращай переписку в анкету: не больше {state.Budget} вопросов набора; когда главное выяснено, не добирай лимит — пригласи или передай HR.");
+        return sb.ToString();
+    }
+
+    private static string Cut(string? s, int max) => s is null ? string.Empty : s.Length <= max ? s : s[..max] + "…";
+
+    /// <summary>«intent»: {code, confidence 0–1, resume_on ГГГГ-ММ-ДД} или просто код; непонятное — без намерения.</summary>
+    internal static (string? Code, double Confidence, DateOnly? ResumeOn) Intent(JsonElement json)
+    {
+        if (!json.TryGetProperty("intent", out var i))
+        {
+            return (null, 0, null);
+        }
+
+        if (i.ValueKind == JsonValueKind.String)
+        {
+            return (i.GetString(), 0.8, null);
+        }
+
+        if (i.ValueKind != JsonValueKind.Object)
+        {
+            return (null, 0, null);
+        }
+
+        var confidence = i.TryGetProperty("confidence", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetDouble(out var v) ? Math.Clamp(v, 0, 1) : 0;
+        var resume = DateOnly.TryParseExact(JsonText.Str(i, "resume_on")?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateOnly?)null;
+        return (JsonText.Str(i, "code"), confidence, resume);
     }
 
     /// <summary>«wish»: {date, date_to — ГГГГ-ММ-ДД; time, from, to — ЧЧ:ММ}; непонятное поле — без него, пустое пожелание — null.</summary>
@@ -952,12 +1121,26 @@ public sealed class RecruiterAgent(
                       "Чего кандидат не назвал — пусто. Action — other_time (собеседование уже предложено или назначено) или propose_interview (приглашаешь " +
                       "сейчас). Свободно ли это время у интервьюеров, проверит система по календарю: свободно — сама запишет, занято — предложит " +
                       "ближайшие варианты. Сам время не подтверждай и не обещай.");
+        sb.AppendLine("- Намерение кандидата в его последнем сообщении (с учётом всей переписки) — в intent: code — NONE, NOT_INTERESTED (не интересна вакансия), " +
+                      "DO_NOT_CONTACT (просит больше не писать, не беспокоить, удалить его данные), CANDIDATE_WITHDREW (отказывается от участия в подборе), " +
+                      "FOUND_ANOTHER_JOB (уже нашёл работу), SALARY_MISMATCH (отказывается из-за зарплаты; торг о сумме — не это, а handoff salary), " +
+                      "POSITION_NOT_SUITABLE (не подходит должность или условия), INTERVIEW_DECLINED (не хочет на собеседование), PAUSED_BY_CANDIDATE " +
+                      "(просит связаться позже; resume_on — дата ГГГГ-ММ-ДД, если назвал срок), HUMAN_REQUIRED (хочет говорить с человеком); confidence 0–1 — " +
+                      "насколько ты уверен. Понимай смысл, а не слова: отрицания («ещё не нашёл работу» — не FOUND_ANOTHER_JOB), сарказм, опечатки, короткие " +
+                      "ответы по контексту («не нужно» в ответ на «прислать адрес?» — не отказ).");
+        sb.AppendLine("- Кандидат отказался (NOT_INTERESTED, CANDIDATE_WITHDREW, FOUND_ANOTHER_JOB, SALARY_MISMATCH, POSITION_NOT_SUITABLE, INTERVIEW_DECLINED) — " +
+                      "не уговаривай и не предлагай другое: одно короткое вежливое подтверждение. Просит больше не писать — messages пустой. Не уверен, " +
+                      "отказ ли это, — один короткий уточняющий вопрос, без приглашений и без предложений вакансий.");
         sb.AppendLine();
         sb.AppendLine("Ответ — только JSON без пояснений:");
         sb.AppendLine("{\"action\":\"reply|propose_interview|handoff|other_time|decline_interview|cancel_interview\",\"messages\":[\"сообщение кандидату\",\"второе сообщение, если нужно\"]," +
                       $"\"handoff_kind\":\"{HandoffKinds}\",\"reason\":\"для HR, кратко\",\"notes\":\"новое о кандидате (опыт, ожидания), кратко или пусто\"," +
                       "\"answers\":{\"вопрос отбора\":\"ответ кандидата\"},\"vacancy\":\"код вакансии, которую выбрал кандидат (V12), или пусто\"," +
-                      "\"wish\":{\"date\":\"\",\"date_to\":\"\",\"time\":\"\",\"from\":\"\",\"to\":\"\"}}");
+                      "\"wish\":{\"date\":\"\",\"date_to\":\"\",\"time\":\"\",\"from\":\"\",\"to\":\"\"}," +
+                      "\"intent\":{\"code\":\"NONE\",\"confidence\":0,\"resume_on\":\"\"}," +
+                      "\"ask\":{\"question\":\"код вопроса AI-интервью или пусто\",\"follow_up\":\"\"}," +
+                      "\"evaluations\":[{\"question\":\"Q3\",\"answer\":\"\",\"score\":0,\"competency\":\"\",\"rationale\":\"\",\"confirmed\":[],\"gaps\":[],\"follow_up\":false,\"skipped\":false}]}");
+        sb.AppendLine("ask и evaluations — только когда есть раздел «AI-интервью»; иначе пусто.");
         return sb.ToString();
     }
 
@@ -1216,6 +1399,178 @@ public sealed class RecruiterAgent(
             logger.LogWarning(ex, "AI-рекрутер: оценка отклика {Application} перед приглашением не выполнена", applicationId);
             return null;
         }
+    }
+
+    /// <summary>
+    /// AI-интервью: оценки ответов и заданный вопрос — в историю отклика. Первичный отбор завершён (приглашение на собеседование, передача HR на
+    /// решение или исчерпан лимит вопросов) — итоговый отчёт в очередь.
+    /// </summary>
+    private async Task InterviewTurnRecordAsync(Turn turn, RecruiterDecision decision, CancellationToken ct)
+    {
+        if (turn.Application is not { } application)
+        {
+            return;
+        }
+
+        var ask = decision.Ask is { } a && decision.Action is "reply" or "other_time" ? a with { Text = decision.Messages.LastOrDefault() } : null;
+        var state = await aiInterview.RecordAsync(application.Id, ask, decision.Evaluations ?? [], languages.Detect(turn.Raw.Text).Code, turn.Raw.ConversationId,
+            turn.Raw.MessageId, ct);
+        if (state is { Set: not null, Answered: > 0 }
+            && (decision.Action == "propose_interview" || decision.Action == "handoff" && decision.HandoffKind == "review"
+                || state.BudgetReached && state.Items.All(i => i.Status != "asked")))
+        {
+            await aiInterview.RequestReportAsync(application.Id, "auto", null, ct);
+        }
+    }
+
+    private IntentSource Source(RecruiterTurn raw, double confidence, string detector) =>
+        new(raw.Text, languages.Detect(raw.Text).Code, confidence, detector, raw.ConversationId, raw.MessageId);
+
+    private static string? Join(string? a, string? b) => a is null ? b : b is null ? a : $"{a}\n{b}";
+
+    /// <summary>
+    /// Решение HR по собеседованию «не прошёл» (итоги с результатом «отказ»), а кандидату ещё не сообщали: модель знает это и сама не
+    /// сообщает — отказ отправляет только HR.
+    /// </summary>
+    private async Task<string?> FailedInterviewNoteAsync(Guid candidateId, CancellationToken ct)
+    {
+        var failed = await db.InterviewFeedback.AsNoTracking()
+            .AnyAsync(f => f.Result == InterviewResult.Rejected && db.CandidateApplications.Any(a => a.Id == f.ApplicationId && a.CandidateId == candidateId), ct);
+        return failed
+            ? "Решение HR по собеседованию: кандидат не прошёл. Об этом решении сам не сообщай и не намекай: если кандидат спросит о результате, скажи, " +
+              "что коллеги сообщат решение здесь (action handoff, handoff_kind review)."
+            : null;
+    }
+
+    /// <summary>
+    /// Намерение из ответа модели. Запрет связи — только от уверенности DoNotContactModelThreshold (ниже — HR, без сообщения кандидату). Отказ,
+    /// пауза, отказ от собеседования — от ActThreshold: действие и одно подтверждение. От ClarifyThreshold — один уточняющий вопрос (без
+    /// приглашений); вторая неоднозначность подряд — HR. true — ход обработан.
+    /// </summary>
+    private async Task<bool> IntentTurnAsync(Turn turn, RecruiterDecision decision, (string Model, int Input, int Output) usage, CancellationToken ct)
+    {
+        var intent = CandidateIntents.Parse(decision.IntentCode) ?? CandidateIntent.None;
+        var confidence = decision.IntentConfidence;
+        if (intent is CandidateIntent.None or CandidateIntent.HumanRequired or CandidateIntent.InterviewFailed or CandidateIntent.InterviewNoShow
+            || confidence < CandidateIntents.ClarifyThreshold)
+        {
+            return false;
+        }
+
+        var raw = turn.Raw;
+        var now = clock.GetUtcNow();
+        var code = CandidateIntents.Code(intent);
+        if (intent == CandidateIntent.DoNotContact)
+        {
+            if (confidence >= CandidateIntents.DoNotContactModelThreshold)
+            {
+                await blocks.BlockAsync(turn.Candidate.Id, "candidate", $"Кандидат написал: «{RecruitmentTelegramRules.Excerpt(raw.Text, 300)}» (понял AI)",
+                    Source(raw, confidence, "model"), null, ct);
+                return true;
+            }
+
+            // Возможно, просит не писать, но не уверены: никаких сообщений — решает HR (уточняющий вопрос тому, кто просит не писать, недопустим).
+            IntentJournal.Add(db, turn.Candidate.Id, code, "model", "handoff", "ambiguous", now, raw.Text, languages.Detect(raw.Text).Code, confidence,
+                turn.Application?.Id, raw.ConversationId, raw.MessageId, reason: "AI не уверен, что кандидат просит больше не писать — запрет не поставлен, ответ не отправлен.");
+            await db.SaveChangesAsync(ct);
+            await exceptions.RaiseAsync("unclear", $"Возможно, кандидат просит больше не писать (AI не уверен: {confidence:0.00}). Ответ не отправлен — прочитайте и " +
+                "решите, ставить ли запрет связи.", turn.Candidate.Id, turn.Application?.VacancyId, raw.ConversationId, $"dnc-maybe:{raw.ConversationId:N}:{raw.MessageId}", ct);
+            return true;
+        }
+
+        if (confidence >= CandidateIntents.ActThreshold)
+        {
+            await ApplyIntentAsync(turn, intent, confidence, "model", decision.ResumeOn, decision.Messages, usage, ct);
+            return true;
+        }
+
+        // Неоднозначно: статусы не меняем, новых приглашений нет. Уже уточняли — к человеку.
+        var last = await db.CandidateIntentEvents.AsNoTracking().Where(e => e.CandidateId == turn.Candidate.Id).OrderByDescending(e => e.CreatedAt)
+            .Select(e => e.Action).FirstOrDefaultAsync(ct);
+        var again = last == "clarify";
+        IntentJournal.Add(db, turn.Candidate.Id, code, "model", again || decision.Action != "reply" || decision.Messages.Count == 0 ? "handoff" : "clarify", "ambiguous", now,
+            raw.Text, languages.Detect(raw.Text).Code, confidence, turn.Application?.Id, raw.ConversationId, raw.MessageId,
+            reason: again ? "Второй неоднозначный ответ подряд — к HR." : "Неоднозначно: статусы не меняются, один уточняющий вопрос.");
+        await db.SaveChangesAsync(ct);
+        if (again || decision.Action != "reply" || decision.Messages.Count == 0)
+        {
+            await HandoffAsync(turn, "unclear", $"Кандидат ответил неоднозначно — возможно, «{CandidateIntents.Label(code)}». Уточните сами.", null, ct);
+            return true;
+        }
+
+        await SendAsync(turn, "clarify", decision.Messages.Take(1).ToList(), template: false, usage, ct: ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Действие по намерению: пауза — до даты (одно подтверждение с датой); отказ от собеседования — приглашение отменено, слот свободен,
+    /// напоминаний нет, отклик остаётся (решает HR); отказ (не интересно, нашёл работу, зарплата, должность, отказался от участия) — отклик
+    /// закрыт с причиной (отказался от участия — все отклики), собеседования отменены, автоматические напоминания отменены, одно короткое
+    /// подтверждение без уговоров. Всё — в журнал намерений.
+    /// </summary>
+    private async Task ApplyIntentAsync(Turn turn, CandidateIntent intent, double confidence, string detector, DateOnly? resumeOn, IReadOnlyList<string>? modelMessages,
+        (string Model, int Input, int Output)? usage, CancellationToken ct)
+    {
+        var raw = turn.Raw;
+        var source = Source(raw, confidence, detector);
+        var code = CandidateIntents.Code(intent);
+        var now = clock.GetUtcNow();
+        if (intent == CandidateIntent.PausedByCandidate)
+        {
+            var day = await blocks.PauseAsync(turn.Candidate.Id, resumeOn, source, ct);
+            await SendAsync(turn, "intent", [RecruiterTexts.PauseAck(turn.Lang, day)], template: true, ct: ct);
+            return;
+        }
+
+        if (intent == CandidateIntent.InterviewDeclined)
+        {
+            var cancelled = 0;
+            if (turn.Application is { } app && await interviews.CurrentAsync(app.Id, ct) is { } current)
+            {
+                await interviews.CancelAsync(current.Id, "candidate", "Кандидат отказался от собеседования.", null, ct);
+                cancelled = 1;
+            }
+
+            IntentJournal.Add(db, turn.Candidate.Id, code, detector, "cancel_interview", "done", now, raw.Text, source.Language, confidence, turn.Application?.Id,
+                raw.ConversationId, raw.MessageId, turn.Application?.Stage.ToString(), turn.Application?.Stage.ToString(),
+                "Приглашение отменено, слот освобождён. Отклик не закрыт — что дальше, решает HR.", cancelledInterviews: cancelled);
+            await db.SaveChangesAsync(ct);
+            await SendAsync(turn, "intent", [RecruiterTexts.Declined(turn.Lang)], template: true, ct: ct);
+            if (turn.Application is { } a)
+            {
+                await exceptions.RaiseAsync("review", "Кандидат отказался от собеседования — решите, что дальше с откликом.", turn.Candidate.Id, a.VacancyId,
+                    raw.ConversationId, $"declined-intent:{a.Id:N}", ct);
+            }
+
+            return;
+        }
+
+        var comment = $"{CandidateIntents.Label(code)}: «{RecruitmentTelegramRules.Excerpt(raw.Text, 200)}»";
+        var closed = intent == CandidateIntent.CandidateWithdrew
+            ? await recruitment.CloseOpenApplicationsAsync(turn.Candidate.Id, intent, comment, null, ct)
+            : turn.Application is { } open && await recruitment.CloseByIntentAsync(open.Id, intent, comment, null, ct) ? [open.Id] : [];
+        var interviewsCancelled = 0;
+        foreach (var id in closed)
+        {
+            if (await interviews.CurrentAsync(id, ct) is { } current)
+            {
+                await interviews.CancelAsync(current.Id, "candidate", comment, null, ct);
+                interviewsCancelled++;
+            }
+        }
+
+        var messagesCancelled = await db.TelegramOutgoingMessages
+            .Where(m => m.ConversationId == raw.ConversationId && m.Status == TelegramOutboxStatus.Pending && HrContactGate.PausedKinds.Contains(m.Kind))
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.Status, TelegramOutboxStatus.Cancelled)
+                .SetProperty(m => m.Error, "Кандидат отказался — напоминание отменено.").SetProperty(m => m.UpdatedAt, now), ct);
+        IntentJournal.Add(db, turn.Candidate.Id, code, detector, closed.Count > 0 ? "close_application" : "noted", closed.Count > 0 ? "done" : "skipped", now, raw.Text,
+            source.Language, confidence, turn.Application?.Id, raw.ConversationId, raw.MessageId, turn.Application?.Stage.ToString(),
+            closed.Count > 0 ? nameof(ApplicationStage.Withdrawn) : turn.Application?.Stage.ToString(),
+            closed.Count > 0 ? $"Закрыто откликов: {closed.Count}." : "Открытого отклика нет — только запись.", messagesCancelled, interviewsCancelled);
+        await db.SaveChangesAsync(ct);
+
+        var message = modelMessages is { Count: > 0 } m0 && detector == "model" ? m0[0] : RecruiterTexts.RefusalAck(turn.Lang, intent);
+        await SendAsync(turn, "intent", [message], template: modelMessages is not { Count: > 0 } || detector != "model", usage, ct: ct);
     }
 
     private static string HandoffText(Turn turn) =>

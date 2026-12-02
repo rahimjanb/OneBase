@@ -148,6 +148,7 @@ public sealed class RecoveryCheckService(
         var userLinks = await db.FileUserLinks.AsNoTracking().Select(l => l.ProtectedLinkToken).ToListAsync(ct);
         var vapid = await db.PushKeys.AsNoTracking().Select(k => k.ProtectedPrivateKey).ToListAsync(ct);
         var hh = await db.HhConnections.AsNoTracking().Select(c => new { c.ProtectedClientSecret, c.ProtectedAccessToken, c.ProtectedRefreshToken }).ToListAsync(ct);
+        var hhContacts = await db.HhProspects.AsNoTracking().Where(p => p.ProtectedContacts != null).Select(p => p.ProtectedContacts).Take(200).ToListAsync(ct);
 
         IEnumerable<(string, string?)> Integration(string code, string purpose, bool plan = false) =>
             integrations.Where(i => i.Code == code).Select(i => (purpose, plan ? i.ProtectedPlanSecret : i.ProtectedSecret));
@@ -170,7 +171,8 @@ public sealed class RecoveryCheckService(
                 All(ProtectionPurposes.FileConnectionLink, connections.Select(c => c.ProtectedLinkToken).Concat(userLinks))),
             Check("vapid", "Push: закрытый ключ VAPID", All(ProtectionPurposes.PushVapid, vapid)),
             Check("hh", "HH.uz: client_secret и токены", All(ProtectionPurposes.HhClientSecret, hh.Select(h => h.ProtectedClientSecret))
-                .Concat(All(ProtectionPurposes.HhTokens, hh.SelectMany(h => new[] { h.ProtectedAccessToken, h.ProtectedRefreshToken })))),
+                .Concat(All(ProtectionPurposes.HhTokens, hh.SelectMany(h => new[] { h.ProtectedAccessToken, h.ProtectedRefreshToken })))
+                .Concat(All(ProtectionPurposes.HhContacts, hhContacts))),
         ];
     }
 

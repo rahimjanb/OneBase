@@ -4,6 +4,7 @@ import { LoginForm } from "@/app/login/LoginForm";
 import { LanguageToggle } from "@/components/shell/LanguageToggle";
 import { getT } from "@/i18n/server";
 import { fieldHomePath, isFieldHost, requestHost } from "@/lib/field/host";
+import { previewLogin } from "@/lib/preview";
 
 export async function generateMetadata() {
   const t = await getT();
@@ -70,7 +71,7 @@ export default async function FieldLoginPage({ searchParams }: { searchParams: P
       <section className="relative z-10 -mt-12 flex flex-1 items-start justify-center px-4 pb-10 lg:mt-0 lg:items-center lg:px-10">
         <div className="w-full max-w-sm">
           <div className="rounded-xl shadow-[0_12px_40px_-12px_rgb(0_0_0/0.25)] lg:shadow-none">
-            <LoginForm next={next ?? home} product="field" title="Вход в Sales Base" hint="Логин и пароль выдаёт РМ или супервайзер." />
+            <LoginForm next={next ?? home} product="field" title="Вход в Sales Base" hint="Логин и пароль выдаёт РМ или супервайзер." demo={previewLogin() ?? undefined} />
           </div>
           <p className="mt-4 text-center text-xs text-ink-3">{t("С телефона: откройте сайт в браузере и выберите «Установить приложение».")}</p>
           {!isFieldHost(host) && (

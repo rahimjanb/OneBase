@@ -109,6 +109,9 @@ public sealed class RecruitmentTelegramHandler(
     RecruitmentService recruitment,
     Documents.ResumeDocumentProcessor documents,
     IEnumerable<IRecruiterAgent> agents,
+    ContactBlocks blocks,
+    RecruitmentExceptions exceptions,
+    LanguageDetectionService languages,
     TimeProvider clock,
     ILogger<RecruitmentTelegramHandler> logger) : ITelegramDepartmentHandler
 {
@@ -184,11 +187,63 @@ public sealed class RecruitmentTelegramHandler(
         await db.TelegramIncomingMessages.Where(x => x.AccountId == m.AccountId && x.PeerId == m.Chat.PeerId && x.MessageId == m.MessageId)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, "processed").SetProperty(x => x.Reason, "hr"), ct);
 
+        // Запрет связи — до любого ответа и при любом режиме диалога (ведёт AI или HR): «не пишите мне» — больше ни одного сообщения.
+        if (await ContactControlAsync(conversationId, candidateId, m, route.AutoReply, ct))
+        {
+            return;
+        }
+
         if (route.AutoReply && agents.FirstOrDefault() is { } agent)
         {
             await agent.ReplyAsync(new RecruiterTurn(m.AccountId, m.Chat.PeerId, conversationId, candidateId, m.MessageId, m.Text, m.Date, attachment?.FileName, resumeId,
                 fileOutcome), ct);
         }
+    }
+
+    /// <summary>
+    /// Входящее и запрет связи. Запрет уже стоит — сообщение сохранено, никто не отвечает, HR получает исключение (снять запрет — только по явной
+    /// просьбе кандидата). Кандидат прямо просит больше не писать — запрет сразу, без уточняющих вопросов и без ответа. Иначе пауза («напишите
+    /// позже») снимается — он сам вернулся к разговору. Диалог ведёт HR — распознанный отказ только в журнал (решает HR). true — отвечать нельзя.
+    /// </summary>
+    private async Task<bool> ContactControlAsync(Guid conversationId, Guid candidateId, TelegramIncoming m, bool aiLeads, CancellationToken ct)
+    {
+        var state = await db.Candidates.AsNoTracking().Where(c => c.Id == candidateId).Select(c => new { c.DoNotContact, c.ContactPausedUntil }).FirstOrDefaultAsync(ct);
+        if (state is null)
+        {
+            return true;
+        }
+
+        if (state.DoNotContact)
+        {
+            await exceptions.RaiseAsync("review",
+                "Кандидат с запретом связи написал снова. Автоматически ему не отвечаем. Если он сам просит возобновить общение — снимите запрет в карточке " +
+                "(с основанием) и ответьте.", candidateId, null, conversationId, $"dnc-wrote:{conversationId:N}:{clock.GetUtcNow():yyyyMMdd}", ct);
+            return true;
+        }
+
+        var detection = CandidateIntents.Detect(m.Text, await recruitment.IntentContextAsync(conversationId, candidateId, ct));
+        var language = languages.Detect(m.Text).Code;
+        if (detection.Intent == CandidateIntent.DoNotContact && detection.Explicit)
+        {
+            await blocks.BlockAsync(candidateId, "candidate", $"Кандидат написал: «{RecruitmentTelegramRules.Excerpt(m.Text, 300)}»",
+                new IntentSource(m.Text, language, detection.Confidence, "rules", conversationId, m.MessageId), null, ct);
+            return true;
+        }
+
+        if (state.ContactPausedUntil is not null)
+        {
+            await blocks.EndPauseOnMessageAsync(candidateId, ct);
+        }
+
+        if (!aiLeads && detection.Intent != CandidateIntent.None && detection.Confidence >= CandidateIntents.ClarifyThreshold)
+        {
+            IntentJournal.Add(db, candidateId, CandidateIntents.Code(detection.Intent), "rules", "noted", "skipped", clock.GetUtcNow(), m.Text, language,
+                detection.Confidence, conversationId: conversationId, messageId: m.MessageId,
+                reason: "Диалог ведёт HR — статусы не меняются, решение за сотрудником." + (detection.NeedsContext ? " Ответ неоднозначный." : string.Empty));
+            await db.SaveChangesAsync(ct);
+        }
+
+        return false;
     }
 
     /// <summary>Повторная доставка — по уникальному ключу аккаунт × чат × сообщение (та же таблица, что у агента продаж).</summary>

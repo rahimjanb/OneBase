@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   TrendingUp,
+  UserPlus,
   UserRound,
   UsersRound,
   Warehouse,
@@ -56,7 +57,7 @@ type Form = {
 };
 
 /** Значки групп прав: снабжение и склад, производство, настройки. */
-const groupIcons: Record<string, LucideIcon> = { supply: Warehouse, production: Factory, settings: Settings };
+const groupIcons: Record<string, LucideIcon> = { supply: Warehouse, production: Factory, settings: Settings, recruitment: UserPlus };
 
 const icons: Record<string, LucideIcon> = {
   sales: TrendingUp,

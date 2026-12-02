@@ -8,12 +8,10 @@ import {
 
 const counters = { openVacancies: 4, candidatesInWork: 48, telegramNew: 5, activePublications: 0, interviewsToday: 120, openExceptions: 4, hhConnected: false };
 
-test("подписи кнопок: число, ноль — «нет …» цветом subtle, HH — подключён или нет, пока грузится — null", () => {
+test("подписи кнопок: число, ноль — «нет …» цветом subtle, пока грузится — null", () => {
   assert.deepEqual(navCaption("vacancies", counters), { key: "{n} открыто", vars: { n: 4 } });
   assert.deepEqual(navCaption("candidates", counters), { key: "{n} в работе", vars: { n: 48 } });
   assert.deepEqual(navCaption("publications", counters), { key: "нет активных", tone: "zero" });
-  assert.deepEqual(navCaption("hh", counters), { key: "не подключён", tone: "warn" });
-  assert.deepEqual(navCaption("hh", { ...counters, hhConnected: true }), { key: "подключён" });
   assert.deepEqual(navCaption("analytics", null), { key: "воронка" });
   assert.deepEqual(navCaption("screening", null), { key: "рейтинг AI" });
   assert.deepEqual(navCaption("settings", null), { key: "этапы" });

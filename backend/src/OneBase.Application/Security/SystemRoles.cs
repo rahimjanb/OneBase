@@ -219,6 +219,7 @@ public static class SystemRoles
         [Permissions.ProductionRecipes] = "Производство: рецептуры",
         [Permissions.HrRecruitmentRead] = "Подбор персонала: просмотр",
         [Permissions.HrRecruitmentManage] = "Подбор персонала: управление",
+        [Permissions.HrRecruitmentHhContacts] = "Подбор персонала: открытие платных контактов HH",
         [Permissions.ProductionOperate] = "Производство: ввод смены",
         [Permissions.AnalytikUse] = "Аналитик: панель, AI-аналитик, прогнозы и отчёты",
         [Permissions.AnalytikManage] = "Аналитик: каталог базы и журнал запросов",

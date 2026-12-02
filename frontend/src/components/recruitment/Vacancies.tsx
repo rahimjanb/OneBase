@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
+import { AiQuestionsTab, PageTabs } from "@/components/recruitment/AiQuestions";
 import { VacancyExtras } from "@/components/recruitment/Flow";
 import { Badge, Card, ErrorText, Label, textarea, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
@@ -139,6 +141,9 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
   const t = useT();
   const [v, setV] = useState<Vacancy | null>(null);
   const [editing, setEditing] = useState(initialEdit);
+  const router = useRouter();
+  const search = useSearchParams();
+  const [tab, setTab] = useState(search.get("tab") === "questions" ? "questions" : "details");
   const { busy, error, run } = useAction();
   useEffect(() => {
     run("load", async () => setV(await recruitmentApi.vacancy(id)));
@@ -154,6 +159,21 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
 
   return (
     <div className="space-y-4">
+      <PageTabs
+        tabs={[
+          ["details", "Вакансия"],
+          ["questions", "AI-вопросы"],
+        ]}
+        current={tab}
+        onChange={(key) => {
+          setTab(key);
+          router.replace(key === "questions" ? `?tab=questions` : "?", { scroll: false });
+        }}
+      />
+      {tab === "questions" ? (
+        <AiQuestionsTab vacancyId={v.id} />
+      ) : (
+        <>
       <Card
         title={`${v.code} · ${v.title}`}
         actions={
@@ -277,6 +297,8 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
           </ul>
         )}
       </Card>
+        </>
+      )}
     </div>
   );
 }

@@ -68,6 +68,9 @@ internal static class RecruitmentModel
             e.Property(x => x.LastJob).HasMaxLength(300);
             e.Property(x => x.SalaryExpectation).HasMaxLength(100);
             e.Property(x => x.Education).HasMaxLength(300);
+            e.Property(x => x.DoNotContactReason).HasMaxLength(1000);
+            e.Property(x => x.DoNotContactSource).HasMaxLength(16);
+            e.Property(x => x.ContactPauseReason).HasMaxLength(1000);
             e.HasIndex(x => x.LastActivityAt);
             e.HasIndex(x => x.RetentionFrom);
         });
@@ -157,6 +160,7 @@ internal static class RecruitmentModel
             e.Property(x => x.Mark).HasConversion<string>().HasMaxLength(16).HasDefaultValue(ApplicationMark.None).HasSentinel(ApplicationMark.None);
             e.Property(x => x.Source).HasMaxLength(16);
             e.Property(x => x.RejectReason).HasMaxLength(1000);
+            e.Property(x => x.CloseReason).HasMaxLength(32);
             e.HasOne(x => x.Candidate).WithMany(c => c.Applications).HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Vacancy).WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => new { x.CandidateId, x.VacancyId }).IsUnique();
@@ -353,6 +357,249 @@ internal static class RecruitmentModel
             e.Property(x => x.Recommendation).HasMaxLength(2000);
             e.HasOne<Interview>().WithMany().HasForeignKey(x => x.InterviewId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.InterviewId, x.AuthorId }).IsUnique();
+        });
+
+        // «HeadHunter AI Search»: настройки, поиск по вакансиям, запуски, найденные люди и их резюме, соответствия вакансиям и история оценок,
+        // журнал платных открытий контактов, история действий.
+        b.Entity<HhSearchSettings>(e =>
+        {
+            e.ToTable("HhSearchSettings", Schema);
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.AccessJson).HasColumnType("jsonb");
+        });
+
+        b.Entity<HhVacancySearch>(e =>
+        {
+            e.ToTable("HhVacancySearches", Schema);
+            e.HasKey(x => x.VacancyId);
+            e.Property(x => x.QueryJson).HasColumnType("jsonb");
+            e.Property(x => x.QueryOrigin).HasMaxLength(8);
+            e.Property(x => x.QuerySourceHash).HasMaxLength(64);
+            e.Property(x => x.WeightsJson).HasMaxLength(300);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.LastError).HasMaxLength(1000);
+            e.HasOne<Vacancy>().WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<HhSearchRun>(e =>
+        {
+            e.ToTable("HhSearchRuns", Schema);
+            e.Property(x => x.Trigger).HasMaxLength(8);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.Message).HasMaxLength(1000);
+            e.Property(x => x.DetailsJson).HasColumnType("jsonb");
+            e.HasIndex(x => x.StartedAt);
+            // Одновременно — не больше одного запуска: защита от параллельных задач на уровне базы.
+            e.HasIndex(x => x.Status).IsUnique().HasFilter("\"Status\" = 'Running'").HasDatabaseName("IX_HhSearchRuns_Running");
+        });
+
+        b.Entity<HhProspect>(e =>
+        {
+            e.ToTable("HhProspects", Schema);
+            e.Property(x => x.PersonKey).HasMaxLength(120);
+            e.Property(x => x.OwnerId).HasMaxLength(100);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.Title).HasMaxLength(300);
+            e.Property(x => x.Area).HasMaxLength(200);
+            e.Property(x => x.SalaryCurrency).HasMaxLength(8);
+            e.Property(x => x.EducationLevel).HasMaxLength(100);
+            e.HasIndex(x => x.PersonKey).IsUnique();
+            e.HasIndex(x => x.CandidateId);
+            e.HasIndex(x => x.LastSeenAt);
+            e.HasIndex(x => new { x.Status, x.FirstFoundAt });
+            e.HasOne<Candidate>().WithMany().HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.SetNull);
+            e.HasMany(x => x.Resumes).WithOne().HasForeignKey(r => r.ProspectId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Matches).WithOne().HasForeignKey(m => m.ProspectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<HhProspectResume>(e =>
+        {
+            e.ToTable("HhProspectResumes", Schema);
+            e.Property(x => x.ResumeId).HasMaxLength(100);
+            e.Property(x => x.Title).HasMaxLength(300);
+            e.Property(x => x.Area).HasMaxLength(200);
+            e.Property(x => x.SalaryCurrency).HasMaxLength(8);
+            e.Property(x => x.EducationLevel).HasMaxLength(100);
+            e.Property(x => x.SiteUrl).HasMaxLength(500);
+            e.Property(x => x.ApiUrl).HasMaxLength(500);
+            e.Property(x => x.PdfUrl).HasMaxLength(1000);
+            e.Property(x => x.ContactUrl).HasMaxLength(1000);
+            e.Property(x => x.DataJson).HasColumnType("jsonb");
+            e.Property(x => x.RawJson).HasColumnType("jsonb");
+            e.Property(x => x.DataHash).HasMaxLength(64);
+            e.HasIndex(x => x.ResumeId).IsUnique();
+            e.HasIndex(x => x.ProspectId);
+        });
+
+        b.Entity<HhMatch>(e =>
+        {
+            e.ToTable("HhMatches", Schema);
+            e.Property(x => x.AnalysisStatus).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.AnalysisNote).HasMaxLength(1000);
+            e.Property(x => x.Basis).HasMaxLength(8);
+            e.Property(x => x.Category).HasMaxLength(24);
+            e.Property(x => x.Summary).HasMaxLength(4000);
+            e.Property(x => x.Recommendation).HasMaxLength(2000);
+            e.Property(x => x.DetailsJson).HasColumnType("jsonb");
+            e.Property(x => x.Model).HasMaxLength(100);
+            e.Property(x => x.AnalyzedHash).HasMaxLength(64);
+            e.Property(x => x.Review).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.HasOne<HhProspectResume>().WithMany().HasForeignKey(x => x.ResumeRowId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Vacancy>().WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => new { x.ProspectId, x.VacancyId }).IsUnique();
+            e.HasIndex(x => new { x.VacancyId, x.Score });
+            e.HasIndex(x => new { x.AnalysisStatus, x.VacancyId });
+        });
+
+        b.Entity<HhMatchScore>(e =>
+        {
+            e.ToTable("HhMatchScores", Schema);
+            e.Property(x => x.Basis).HasMaxLength(8);
+            e.Property(x => x.Category).HasMaxLength(24);
+            e.Property(x => x.Summary).HasMaxLength(4000);
+            e.Property(x => x.DetailsJson).HasColumnType("jsonb");
+            e.Property(x => x.WeightsJson).HasMaxLength(300);
+            e.Property(x => x.Model).HasMaxLength(100);
+            e.Property(x => x.ResumeHash).HasMaxLength(64);
+            e.HasOne<HhMatch>().WithMany().HasForeignKey(x => x.MatchId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.MatchId, x.Version }).IsUnique();
+        });
+
+        // Журнал платных открытий: без каскада к найденному человеку — расходы помнятся и после удаления его данных.
+        b.Entity<HhContactOpening>(e =>
+        {
+            e.ToTable("HhContactOpenings", Schema);
+            e.Property(x => x.ResumeId).HasMaxLength(100);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.Reason).HasMaxLength(2000);
+            e.Property(x => x.CostNote).HasMaxLength(300);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.Property(x => x.ExternalRef).HasMaxLength(200);
+            e.HasOne<HhProspect>().WithMany().HasForeignKey(x => x.ProspectId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => x.ResumeId).IsUnique().HasFilter("\"Status\" IN ('Confirmed', 'Sending', 'Opened', 'Uncertain')")
+                .HasDatabaseName("IX_HhContactOpenings_ResumeId_Active");
+            e.HasIndex(x => x.CreatedAt);
+            e.HasIndex(x => x.ProspectId);
+        });
+
+        b.Entity<HhProspectEvent>(e =>
+        {
+            e.ToTable("HhProspectEvents", Schema);
+            e.Property(x => x.Id).UseIdentityAlwaysColumn();
+            e.Property(x => x.Kind).HasMaxLength(24);
+            e.Property(x => x.Text).HasMaxLength(2000);
+            e.Property(x => x.DataJson).HasColumnType("jsonb");
+            e.HasOne<HhProspect>().WithMany().HasForeignKey(x => x.ProspectId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ProspectId, x.At });
+        });
+
+        // AI-вопросы вакансии: настройки, версии наборов, вопросы; AI-интервью по откликам и отчёты.
+        b.Entity<VacancyQuestionSettings>(e =>
+        {
+            e.ToTable("VacancyQuestionSettings", Schema);
+            e.HasKey(x => x.VacancyId);
+            e.Property(x => x.Level).HasMaxLength(12);
+            e.Property(x => x.Difficulty).HasMaxLength(12);
+            e.Property(x => x.CountsJson).HasMaxLength(500);
+            e.Property(x => x.CategoriesJson).HasMaxLength(500);
+            e.HasOne<Vacancy>().WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<VacancyQuestionSet>(e =>
+        {
+            e.ToTable("VacancyQuestionSets", Schema);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
+            e.Property(x => x.Origin).HasMaxLength(8);
+            e.Property(x => x.SourceHash).HasMaxLength(64);
+            e.Property(x => x.SettingsJson).HasMaxLength(1000);
+            e.Property(x => x.ProfileJson).HasMaxLength(8000);
+            e.Property(x => x.Model).HasMaxLength(100);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasOne<Vacancy>().WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Questions).WithOne().HasForeignKey(q => q.SetId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.VacancyId, x.Version }).IsUnique();
+            e.HasIndex(x => x.VacancyId).IsUnique().HasFilter("\"Status\" = 'Active'").HasDatabaseName("IX_VacancyQuestionSets_VacancyId_Active");
+        });
+
+        b.Entity<VacancyQuestion>(e =>
+        {
+            e.ToTable("VacancyQuestions", Schema);
+            e.Property(x => x.Code).HasMaxLength(8);
+            e.Property(x => x.Category).HasMaxLength(16);
+            e.Property(x => x.Competency).HasMaxLength(200);
+            e.Property(x => x.Text).HasMaxLength(1000);
+            e.Property(x => x.Difficulty).HasMaxLength(12);
+            e.Property(x => x.Expected).HasMaxLength(1000);
+            e.Property(x => x.Origin).HasMaxLength(8);
+            e.HasIndex(x => new { x.SetId, x.Order });
+        });
+
+        b.Entity<AiInterviewItem>(e =>
+        {
+            e.ToTable("AiInterviewItems", Schema);
+            e.Property(x => x.QuestionCode).HasMaxLength(8);
+            e.Property(x => x.Category).HasMaxLength(16);
+            e.Property(x => x.Competency).HasMaxLength(200);
+            e.Property(x => x.QuestionText).HasMaxLength(1000);
+            e.Property(x => x.Status).HasMaxLength(12);
+            e.Property(x => x.AnswerText).HasMaxLength(2000);
+            e.Property(x => x.Rationale).HasMaxLength(1000);
+            e.Property(x => x.ConfirmedJson).HasMaxLength(2000);
+            e.Property(x => x.GapsJson).HasMaxLength(2000);
+            e.Property(x => x.Language).HasMaxLength(8);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ApplicationId, x.AskedAt });
+        });
+
+        b.Entity<AiInterviewReport>(e =>
+        {
+            e.ToTable("AiInterviewReports", Schema);
+            e.Property(x => x.Trigger).HasMaxLength(8);
+            e.Property(x => x.AverageScore).HasPrecision(4, 2);
+            e.Property(x => x.CategoryScoresJson).HasMaxLength(2000);
+            e.Property(x => x.StrongJson).HasMaxLength(2000);
+            e.Property(x => x.GapsJson).HasMaxLength(2000);
+            e.Property(x => x.ToVerifyJson).HasMaxLength(4000);
+            e.Property(x => x.SummaryJson).HasMaxLength(8000);
+            e.Property(x => x.Recommendation).HasMaxLength(24);
+            e.Property(x => x.Model).HasMaxLength(100);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ApplicationId, x.CreatedAt });
+        });
+
+        // Список запретов связи: не связан внешним ключом с кандидатом — переживает удаление его данных (CandidateId обнуляет служба хранения).
+        b.Entity<ContactSuppression>(e =>
+        {
+            e.ToTable("ContactSuppressions", Schema);
+            e.Property(x => x.Kind).HasMaxLength(40);
+            e.Property(x => x.ValueHash).HasMaxLength(64);
+            e.Property(x => x.Reason).HasMaxLength(32);
+            e.Property(x => x.Source).HasMaxLength(16);
+            e.Property(x => x.LiftBasis).HasMaxLength(1000);
+            e.HasIndex(x => new { x.Kind, x.ValueHash }).IsUnique().HasFilter("\"LiftedAt\" IS NULL");
+            e.HasIndex(x => x.CandidateId);
+        });
+
+        b.Entity<CandidateIntentEvent>(e =>
+        {
+            e.ToTable("IntentEvents", Schema);
+            e.Property(x => x.Text).HasMaxLength(2000);
+            e.Property(x => x.Intent).HasMaxLength(32);
+            e.Property(x => x.Language).HasMaxLength(8);
+            e.Property(x => x.Confidence).HasPrecision(3, 2);
+            e.Property(x => x.Detector).HasMaxLength(8);
+            e.Property(x => x.Action).HasMaxLength(24);
+            e.Property(x => x.StatusBefore).HasMaxLength(64);
+            e.Property(x => x.StatusAfter).HasMaxLength(64);
+            e.Property(x => x.Reason).HasMaxLength(1000);
+            e.Property(x => x.Result).HasMaxLength(16);
+            e.HasOne<Candidate>().WithMany().HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.CandidateId, x.CreatedAt });
         });
 
         b.Entity<RecruitmentException>(e =>

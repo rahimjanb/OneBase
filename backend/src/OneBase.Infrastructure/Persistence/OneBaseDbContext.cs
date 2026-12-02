@@ -268,6 +268,13 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
         public ValueTask DisposeAsync() => tx.DisposeAsync();
     }
     public DbSet<OneBase.Domain.Recruitment.CandidateApplication> CandidateApplications => Set<OneBase.Domain.Recruitment.CandidateApplication>();
+    public DbSet<OneBase.Domain.Recruitment.ContactSuppression> ContactSuppressions => Set<OneBase.Domain.Recruitment.ContactSuppression>();
+    public DbSet<OneBase.Domain.Recruitment.VacancyQuestionSettings> VacancyQuestionSettings => Set<OneBase.Domain.Recruitment.VacancyQuestionSettings>();
+    public DbSet<OneBase.Domain.Recruitment.VacancyQuestionSet> VacancyQuestionSets => Set<OneBase.Domain.Recruitment.VacancyQuestionSet>();
+    public DbSet<OneBase.Domain.Recruitment.VacancyQuestion> VacancyQuestions => Set<OneBase.Domain.Recruitment.VacancyQuestion>();
+    public DbSet<OneBase.Domain.Recruitment.AiInterviewItem> AiInterviewItems => Set<OneBase.Domain.Recruitment.AiInterviewItem>();
+    public DbSet<OneBase.Domain.Recruitment.AiInterviewReport> AiInterviewReports => Set<OneBase.Domain.Recruitment.AiInterviewReport>();
+    public DbSet<OneBase.Domain.Recruitment.CandidateIntentEvent> CandidateIntentEvents => Set<OneBase.Domain.Recruitment.CandidateIntentEvent>();
     public DbSet<OneBase.Domain.Recruitment.ApplicationEvent> ApplicationEvents => Set<OneBase.Domain.Recruitment.ApplicationEvent>();
     public DbSet<OneBase.Domain.Recruitment.CandidateConsent> CandidateConsents => Set<OneBase.Domain.Recruitment.CandidateConsent>();
     public DbSet<OneBase.Domain.Recruitment.CandidateDuplicate> CandidateDuplicates => Set<OneBase.Domain.Recruitment.CandidateDuplicate>();
@@ -284,6 +291,15 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<OneBase.Domain.Recruitment.CandidateSkill> CandidateSkills => Set<OneBase.Domain.Recruitment.CandidateSkill>();
     public DbSet<OneBase.Domain.Recruitment.CandidateComparison> CandidateComparisons => Set<OneBase.Domain.Recruitment.CandidateComparison>();
     public DbSet<OneBase.Domain.Recruitment.HhApiCall> HhApiCalls => Set<OneBase.Domain.Recruitment.HhApiCall>();
+    public DbSet<OneBase.Domain.Recruitment.HhSearchSettings> HhSearchSettings => Set<OneBase.Domain.Recruitment.HhSearchSettings>();
+    public DbSet<OneBase.Domain.Recruitment.HhVacancySearch> HhVacancySearches => Set<OneBase.Domain.Recruitment.HhVacancySearch>();
+    public DbSet<OneBase.Domain.Recruitment.HhSearchRun> HhSearchRuns => Set<OneBase.Domain.Recruitment.HhSearchRun>();
+    public DbSet<OneBase.Domain.Recruitment.HhProspect> HhProspects => Set<OneBase.Domain.Recruitment.HhProspect>();
+    public DbSet<OneBase.Domain.Recruitment.HhProspectResume> HhProspectResumes => Set<OneBase.Domain.Recruitment.HhProspectResume>();
+    public DbSet<OneBase.Domain.Recruitment.HhMatch> HhMatches => Set<OneBase.Domain.Recruitment.HhMatch>();
+    public DbSet<OneBase.Domain.Recruitment.HhMatchScore> HhMatchScores => Set<OneBase.Domain.Recruitment.HhMatchScore>();
+    public DbSet<OneBase.Domain.Recruitment.HhContactOpening> HhContactOpenings => Set<OneBase.Domain.Recruitment.HhContactOpening>();
+    public DbSet<OneBase.Domain.Recruitment.HhProspectEvent> HhProspectEvents => Set<OneBase.Domain.Recruitment.HhProspectEvent>();
     public DbSet<OneBase.Domain.Recruitment.VacancyInterviewer> VacancyInterviewers => Set<OneBase.Domain.Recruitment.VacancyInterviewer>();
     public DbSet<OneBase.Domain.Recruitment.Interview> Interviews => Set<OneBase.Domain.Recruitment.Interview>();
     public DbSet<OneBase.Domain.Recruitment.RecruitmentException> RecruitmentExceptions => Set<OneBase.Domain.Recruitment.RecruitmentException>();

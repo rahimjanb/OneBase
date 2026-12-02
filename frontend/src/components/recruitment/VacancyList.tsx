@@ -25,6 +25,7 @@ import { Sheet } from "@/components/field/Sheet";
 import { refreshRecruitingNav } from "@/components/recruitment/RecruitingNav";
 import { emptyInput, VacancyForm } from "@/components/recruitment/Vacancies";
 import { useT } from "@/i18n/client";
+import { hhIntegrationPath } from "@/lib/integrations";
 import { recruitmentApi, vacancyStatusLabel, type RecruitmentContext, type VacancyRow, type VacancyStatus } from "@/lib/recruitment";
 import {
   avatarTone,
@@ -224,7 +225,7 @@ function RowMenu({ at, row, onClose, onStatus }: { at: MenuAt; row: VacancyRow; 
     ...(row.status === "Draft" ? [{ label: "Сделать активной", run: () => onStatus(row, "Open") }] : []),
     ...(row.status === "Closed" ? [{ label: "Открыть снова", run: () => onStatus(row, "Open") }] : []),
     ...(row.status !== "Closed" ? [{ label: "Закрыть", run: () => onStatus(row, "Closed"), tone: "text-bad" }] : []),
-    ...(!row.onHh && row.status !== "Closed" ? [{ label: "Опубликовать на hh.uz", run: () => router.push("/hr/recruitment/hh") }] : []),
+    ...(!row.onHh && row.status !== "Closed" ? [{ label: "Опубликовать на hh.uz", run: () => router.push(hhIntegrationPath) }] : []),
   ];
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;

@@ -1,5 +1,6 @@
 import { LanguageToggle } from "@/components/shell/LanguageToggle";
 import { getT } from "@/i18n/server";
+import { previewLogin } from "@/lib/preview";
 import { LoginForm } from "./LoginForm";
 
 export async function generateMetadata() {
@@ -20,7 +21,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <div className="mb-6 flex justify-center">
           <img src="/icons/icon-192.png" alt="OneBase" width={64} height={64} className="size-16 rounded-2xl shadow-sm" />
         </div>
-        <LoginForm next={next ?? "/sales"} />
+        <LoginForm next={next ?? "/sales"} demo={previewLogin() ?? undefined} />
       </div>
     </main>
   );

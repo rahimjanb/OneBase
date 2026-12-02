@@ -23,6 +23,9 @@ public static class ProtectionPurposes
     public const string HhClientSecret = "OneBase.Recruitment.Hh.ClientSecret";
     public const string HhTokens = "OneBase.Recruitment.Hh.Tokens";
 
+    /// <summary>ФИО и контакты человека, найденного в базе резюме HH, — после платного открытия.</summary>
+    public const string HhContacts = "OneBase.Recruitment.Hh.Contacts";
+
     /// <summary>Ключ API провайдера моделей (openai, anthropic) — у каждого провайдера своё назначение.</summary>
     public static string AiProviderKey(string providerCode) => $"OneBase.AI.ProviderKey.{providerCode}";
 }

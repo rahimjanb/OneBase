@@ -11,6 +11,7 @@ import { themeInitScript } from "@/components/shell/ThemeToggle";
 import { I18nProvider } from "@/i18n/client";
 import { getLang, getT } from "@/i18n/server";
 import { isFieldHost, requestHost } from "@/lib/field/host";
+import { isPreview } from "@/lib/preview";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin", "cyrillic", "cyrillic-ext"], variable: "--font-inter" });
@@ -112,8 +113,16 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Язык интерфейса (кнопка RU/UZ): атрибут lang — для озвучки и переносов, провайдер — для клиентских компонентов.
   const lang = await getLang();
   const t = await getT();
+  // Тестовая система (deploy/preview): data-preview включает метку «preview» у логотипа (globals.css, .preview-tag).
+  const preview = isPreview();
   return (
-    <html lang={lang} className={`${inter.variable} ${manrope.variable} ${onest.variable}`} data-brand={field ? undefined : "onebase"} suppressHydrationWarning>
+    <html
+      lang={lang}
+      className={`${inter.variable} ${manrope.variable} ${onest.variable}`}
+      data-brand={field ? undefined : "onebase"}
+      data-preview={preview ? "" : undefined}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         {!field && <style dangerouslySetInnerHTML={{ __html: splashCss }} />}
@@ -131,10 +140,13 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           )}
           <PwaRegister />
         </I18nProvider>
-        {/* Копия для проверки (Recovery:Isolated) — своя граница Suspense: ответ API о режиме не задерживает страницу. */}
-        <Suspense fallback={null}>
-          <RecoveryBanner />
-        </Suspense>
+        {/* Копия для проверки (Recovery:Isolated) — своя граница Suspense: ответ API о режиме не задерживает страницу. В тестовой
+            системе API тоже изолирован, но плашки нет: там метка «preview» у логотипа. */}
+        {!preview && (
+          <Suspense fallback={null}>
+            <RecoveryBanner />
+          </Suspense>
+        )}
       </body>
     </html>
   );
