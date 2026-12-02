@@ -103,26 +103,37 @@ public class AgentFlagsTests
         Assert.Equal(expected, SeverityOf(Flags(Agent(tempo: (decimal)tempo)), FlagKind.TempoDrop));
 
     [Fact]
-    public void Orders_without_visits_do_not_lift_conversion()
+    public void Orders_over_visits_are_a_data_flag_not_a_conversion_grade()
     {
-        // 60 заказов, но заказ был только на 10 из 50 визитов: конверсия 20% — риск (< 25%), а не «120%, данные не сходятся».
+        // 60 заказов на 50 визитов — страйк 120%, как в «Полевом контроле»: визиты записаны не все. Флаг данных, а не «низкая конверсия».
         var flags = Flags(Agent(visits: 50, withOrder: 10, orders: 60));
 
-        Assert.Equal(FlagSeverity.Risk, SeverityOf(flags, FlagKind.LowConversion));
-        Assert.Contains("заказ на 10 из 50 визитов", flags.Single(f => f.Kind == FlagKind.LowConversion).Explanation);
+        Assert.Null(SeverityOf(flags, FlagKind.LowConversion));
+        var flag = flags.Single(f => f.Kind == FlagKind.OrdersOverVisits);
+        Assert.Equal(FlagSeverity.Info, flag.Severity);
+        Assert.Contains("60 заказов на 50 визитов", flag.Explanation);
     }
 
     [Fact]
-    public void Conversion_is_visits_with_order_over_done_visits()
+    public void Low_conversion_explains_orders_per_visits()
+    {
+        var flags = Flags(Agent(visits: 50, withOrder: 10, orders: 10));
+        Assert.Equal(FlagSeverity.Risk, SeverityOf(flags, FlagKind.LowConversion)); // 20% < 25%
+        Assert.Contains("10 заказов на 50 визитов", flags.Single(f => f.Kind == FlagKind.LowConversion).Explanation);
+    }
+
+    [Fact]
+    public void Conversion_is_orders_over_done_visits()
     {
         var summary = new VisitSummary(Done: 100, WithOrder: 30, Orders: 45);
-        Assert.Equal(0.30m, summary.Conversion); // визиты с заказом ÷ визиты, а не заказы ÷ визиты
-        Assert.Equal(70, summary.WithoutOrder);
+        Assert.Equal(0.45m, summary.Conversion); // заказы ÷ визиты, как «Полевой контроль» (03.12.2026)
+        Assert.Equal(55, summary.WithoutOrder); // визиты − заказы
 
-        // 1-е число: 30 визитов, а принято 300 заказов с визитов 31-го — было 1000% и «−270 визитов без заказа».
+        // 1-е число: 30 визитов, а принято 300 заказов с визитов 31-го — страйк 1000%, «без заказа» — 0, а не −270.
         var firstDay = new VisitSummary(Done: 30, WithOrder: 9, Orders: 300);
-        Assert.Equal(0.3m, firstDay.Conversion);
-        Assert.Equal(21, firstDay.WithoutOrder);
+        Assert.Equal(10m, firstDay.Conversion);
+        Assert.True(firstDay.OrdersOverVisits);
+        Assert.Equal(0, firstDay.WithoutOrder);
     }
 
     [Fact]
@@ -133,10 +144,10 @@ public class AgentFlagsTests
             Agent(withOrder: 20, orders: 20, id: 1), // 20%
             Agent(withOrder: 50, orders: 50, id: 2), // 50%
             Agent(withOrder: 90, orders: 90, vacancy: true, id: 3), // вакансия
-            Agent(visits: 50, withOrder: 35, orders: 70, id: 4), // 70%: заказов больше, чем визитов, — в медиане, по визитам с заказом
+            Agent(visits: 50, withOrder: 35, orders: 70, id: 4), // 140%: заказов больше, чем визитов, — в медиану не идёт (как «Полевой контроль»)
             Agent(visits: 19, withOrder: 19, orders: 19, id: 5), // меньше 20 визитов — не оценивается
         };
 
-        Assert.Equal(0.50m, RegionMedians.Of(agents, T.MinVisits).Conversion);
+        Assert.Equal(0.35m, RegionMedians.Of(agents, T.MinVisits).Conversion); // медиана 20% и 50%
     }
 }

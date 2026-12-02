@@ -9,7 +9,9 @@ export type FlagKind =
   | "SmallCheck"
   | "NarrowAssortment"
   | "TempoDrop"
-  | "LowData";
+  | "LowData"
+  /** Заказов больше, чем визитов (страйк выше 100%): визиты записаны не все. */
+  | "OrdersOverVisits";
 
 /** Вид плана вторички: «План РОП» (по умолчанию) или «План «Завод»» — параметр plan в адресе и в API. */
 export type PlanKind = "rop" | "factory";
@@ -54,7 +56,7 @@ export type KpiTiles = {
   conversion: TargetValue;
   revenuePerOutlet: TargetValue;
   akbPerAgent: TargetValue;
-  /** Визиты ТП без заказа: визиты − визиты с заказом (заказ этого ТП в этой точке в день визита). */
+  /** Визиты ТП без заказа: визиты − заказы, без минуса (ноль — по каждому региону), как в «Полевом контроле». */
   visitsWithoutOrder: number;
   /** Выполненные визиты ТП подразделения. */
   visitsDone: number;
@@ -291,6 +293,8 @@ export type GroupView = {
   sameDays: SameDaysRow[];
   notBought: NotBoughtRow[];
   categoryCards: CategoryCard[];
+  /** «Прочее / Сети»: факт, которого нет в карточках категорий (регионы-каналы, товары вне категорий). null — нет. */
+  categoryRest?: CategoryRest | null;
   akbMonths: AkbByMonth;
   quality: DataQuality;
   excluded: ExcludedSummary | null;
@@ -352,6 +356,9 @@ export type SkuRow = {
 };
 
 /** Карточка категории: «продаётся N из M SKU», факт, доля, АКБ, дистрибуция, прогноз, «молчат / пропало». */
+/** Плитка «Прочее / Сети» рядом с карточками категорий: карточки + она = итог охвата, как в «Полевом контроле». */
+export type CategoryRest = { factKg: number; revenue: number; parts: { name: string; kg: number }[] };
+
 export type CategoryCard = {
   id: string;
   name: string;
@@ -452,6 +459,7 @@ export type RegionView = {
   categoryPlanTotal: CategoryPlanFact | null;
   /** «Из чего складывается объём» по категориям; null — в регионе ни продаж, ни плана (старый ответ — нет поля). */
   volume?: VolumeTable | null;
+  categoryRest?: CategoryRest | null;
 };
 
 export type MedianValue = { value: number | null; regionMedian: number | null };
@@ -778,6 +786,7 @@ export type AssortmentView = {
   products: ProductRow[];
   /** Товаров вне категорий отчёта (бонус, подарки): в «Товары» не входят. */
   productsOutsideReport: number;
+  categoryRest?: CategoryRest | null;
   matrixRegions: { id: string; name: string }[];
   /** Матрица «товар × регион»: уровень цвета клетки считает сервер; averageDistribution — дистрибуция по всему охвату. */
   matrix: {

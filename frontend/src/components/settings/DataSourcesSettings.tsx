@@ -175,20 +175,24 @@ export function DataSourcesSettings({ initial }: { initial: DataSourcesOverview 
       <OwnershipSection rows={data.ownership} />
 
       <section>
-        {data.monthPlans.some((p) => p.regions > 0 || p.previousRegions > 0) && (
+        {data.monthPlans.some((p) => p.regions > 0 || p.lastRegions > 0) && (
           <div className="mb-4 rounded-xl border border-line bg-surface p-4">
             <div className="text-sm font-semibold text-ink">{t("Планы на {period}", { period: t(data.monthPlans[0]?.period ?? "").toLowerCase() })}</div>
             <p className="mt-0.5 text-xs text-ink-3">
               {t(
-                "Факт Linko в новом месяце появляется сам. Планы ведёт OneBase: если план был в прошлом месяце, а на текущий его нет, в первые 10 дней месяца приходит уведомление тем, кто загружает планы.",
+                "Факт Linko в новом месяце появляется сам. Планы ведёт OneBase: если план загружали (последний раз — не раньше чем 12 месяцев назад), а на текущий месяц его нет, в первые 10 дней месяца приходит уведомление тем, кто загружает планы.",
               )}
             </p>
             <div className="mt-2.5 flex flex-wrap gap-2">
               {data.monthPlans
-                .filter((p) => p.regions > 0 || p.previousRegions > 0)
+                .filter((p) => p.regions > 0 || p.lastRegions > 0)
                 .map((p) => (
                   <span key={p.field} className={`rounded-lg px-2.5 py-1 text-xs font-medium ${p.regions > 0 ? "bg-ok-soft text-ok" : "bg-bad-soft text-bad"}`}>
-                    {t(p.label)}: {p.regions > 0 ? t("загружен (регионов: {n})", { n: p.regions }) : t("ещё не загружен")}
+                    {t(p.label)}: {p.regions > 0
+                      ? t("загружен (регионов: {n})", { n: p.regions })
+                      : p.lastPeriod
+                        ? t("ещё не загружен · последний — {period}", { period: t(p.lastPeriod).toLowerCase() })
+                        : t("ещё не загружен")}
                   </span>
                 ))}
             </div>

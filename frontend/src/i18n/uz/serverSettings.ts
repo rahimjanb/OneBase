@@ -179,6 +179,8 @@ const dict: Dict = {
     "Linko ma'lumotlari {since} (Toshkent) dan beri yangilanmagan: {what}. OneBase sinxronizatsiyani har {n} daqiqada takrorlaydi. «Sozlamalar → Integratsiyalar» da token va Linko mavjudligini tekshiring.",
   "Данные Linko ещё ни разу не загрузились: {what}. OneBase повторяет синхронизацию каждые {n} мин. Проверьте токен и доступность Linko в «Настройки → Интеграции».":
     "Linko ma'lumotlari hali bir marta ham yuklanmagan: {what}. OneBase sinxronizatsiyani har {n} daqiqada takrorlaydi. «Sozlamalar → Integratsiyalar» da token va Linko mavjudligini tekshiring.",
+  "Последний загруженный план — {last}, по {n} регионам; на {period} его нет. Обновите таблицу Google Sheets (привязка с месяцем из столбца, из названия листа или «текущий месяц» подхватит его сама) или загрузите план через AI Data Manager.":
+    "Oxirgi yuklangan reja — {last}, {n} ta mintaqa bo'yicha; {period} uchun u yo'q. Google Sheets jadvalini yangilang (oy ustundan, varaq nomidan yoki «joriy oy» bo'lgan bog'lanish uni o'zi oladi) yoki rejani AI Data Manager orqali yuklang.",
   "В {previous} план был по {n} регионам, на {period} — нет. Обновите таблицу Google Sheets (привязка с месяцем из столбца, из названия листа или «текущий месяц» подхватит его сама) или загрузите план через AI Data Manager.":
     "{previous} oyida reja {n} ta mintaqa bo'yicha bor edi, {period} uchun — yo'q. Google Sheets jadvalini yangilang (oy ustundan, varaq nomidan yoki «joriy oy» bo'lgan bog'lanish uni o'zi oladi) yoki rejani AI Data Manager orqali yuklang.",
 

@@ -75,7 +75,12 @@ export default async function AssortmentPage({ searchParams }: { searchParams: P
           {t("точек с покупкой за месяц · только один SKU — {n}", { n: num(s.mono) })}
         </KpiTile>
       </div>
-      <CategoryCards cards={data.categories} scope={scopeLabel} query={queryWith(q, { direction: param(sp, "direction"), region: param(sp, "region") })} />
+      <CategoryCards
+        cards={data.categories}
+        scope={scopeLabel}
+        query={queryWith(q, { direction: param(sp, "direction"), region: param(sp, "region") })}
+        rest={data.categoryRest}
+      />
       <CollapsedSections>
         <AkbChart data={data.akbMonths} />
         {data.regions.length > 0 && <AssortmentRegionsTable rows={data.regions} query={q} />}

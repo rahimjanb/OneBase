@@ -314,7 +314,8 @@ public sealed class WeeklyReportBuilder(
         var total = kpi?.Cells.FirstOrDefault(c => c.Label == "Тотал") ?? kpi?.Cells.FirstOrDefault(c => c.Label == "Тотал (сумма)");
         var forecast = total is null ? null : WeeklyReportMath.Forecast(total.Fact, calendar.MonthWorkDaysDone, calendar.MonthWorkDays);
         return new WeeklyEmployeeMetrics(agent.Id, agent.Name, weekKg, own.Sum(l => l.Revenue), prevKg, WeeklyReportMath.Change(weekKg, prevKg), orders, SalesMath.Akb(own),
-            visits, visits > 0 ? (decimal)route!.WithOrder / visits : null, route?.Plan ?? 0, route?.DoneInPlan ?? 0,
+            // Конверсия недели — заказы ТП, принятые за неделю ÷ его выполненные визиты, как страйк вторички и «Полевого контроля» (03.12.2026).
+            visits, visits > 0 ? (decimal)orders / visits : null, route?.Plan ?? 0, route?.DoneInPlan ?? 0,
             route is { Plan: > 0 } r ? (decimal)r.DoneInPlan / r.Plan : null, monthKg, planKg, total?.Pct,
             total is { Plan: > 0 } ? WeeklyReportMath.Ratio(forecast, total.Plan) : null, SalesMath.Akb(ownMonth), plan?.PlanAkb, kpi?.PremiumNow, kpi?.PremiumMax,
             total?.Plan, total?.Fact, total?.Unit, route?.WithOrder ?? 0);

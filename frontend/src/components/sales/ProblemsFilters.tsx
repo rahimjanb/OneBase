@@ -11,6 +11,7 @@ const criteria: { key: FlagKind; label: string }[] = [
   { key: "NarrowAssortment", label: "Узкий ассортимент" },
   { key: "TempoDrop", label: "Падение темпа" },
   { key: "LowData", label: "Мало данных (< 20 визитов)" },
+  { key: "OrdersOverVisits", label: "Заказов больше визитов" },
 ];
 
 const control = "h-9 rounded-lg border border-line bg-surface px-3 text-sm text-ink shadow-sm max-lg:h-11";

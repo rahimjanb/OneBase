@@ -207,7 +207,8 @@ export type DataSourcesOverview = {
   /** Есть право «AI Data Manager»: без него привязки не сохранить и не запустить. */
   canApply: boolean;
   /** Планы на текущий месяц: сколько регионов с планом сейчас и было в прошлом месяце. */
-  monthPlans: { field: string; label: string; period: string; regions: number; previousRegions: number }[];
+  /** lastPeriod / lastRegions — последний месяц с этим планом за 12 месяцев («Сентябрь 2026»); null и 0 — план не ведётся. */
+  monthPlans: { field: string; label: string; period: string; regions: number; previousRegions: number; lastPeriod: string | null; lastRegions: number }[];
   /** Кто ведёт какие данные. */
   ownership: OwnershipRow[];
   /** Конфликтов, которые ждут исправления таблицы. */

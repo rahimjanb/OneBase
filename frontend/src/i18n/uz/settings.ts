@@ -286,9 +286,11 @@ const dict: Dict = {
   "Удалить": "O'chirish",
   "привязок: {n}": "bog'lanishlar: {n}",
   "Планы на {period}": "{period} rejalari",
-  "Факт Linko в новом месяце появляется сам. Планы ведёт OneBase: если план был в прошлом месяце, а на текущий его нет, в первые 10 дней месяца приходит уведомление тем, кто загружает планы.": "Yangi oyda Linko fakti o'zi paydo bo'ladi. Rejalarni OneBase yuritadi: agar reja o'tgan oyda bo'lib, joriy oyga bo'lmasa, oyning dastlabki 10 kunida rejalarni yuklovchilarga bildirishnoma keladi.",
+  "Факт Linko в новом месяце появляется сам. Планы ведёт OneBase: если план загружали (последний раз — не раньше чем 12 месяцев назад), а на текущий месяц его нет, в первые 10 дней месяца приходит уведомление тем, кто загружает планы.":
+    "Yangi oyda Linko fakti o'zi paydo bo'ladi. Rejalarni OneBase yuritadi: agar reja yuklangan bo'lsa (oxirgi marta — 12 oydan oldin emas), joriy oyga esa yo'q bo'lsa, oyning dastlabki 10 kunida rejalarni yuklovchilarga bildirishnoma keladi.",
   "загружен (регионов: {n})": "yuklangan (mintaqalar: {n})",
   "ещё не загружен": "hali yuklanmagan",
+  "ещё не загружен · последний — {period}": "hali yuklanmagan · oxirgisi — {period}",
   "Разделы": "Bo'limlar",
   "Для каждого раздела продаж: откуда факт и какие поля OneBase обновлять из Google Sheets. Обновляются только выбранные в привязке поля; каждая синхронизация — операция в журнале AI Data Manager (с проверкой и откатом).": "Savdoning har bir bo'limi uchun: fakt qayerdan olinadi va OneBase'ning qaysi maydonlari Google Sheets'dan yangilanadi. Faqat bog'lanishda tanlangan maydonlar yangilanadi; har bir sinxronlash — AI Data Manager jurnalidagi operatsiya (tekshiruv va bekor qilish imkoni bilan).",
   "Сначала добавьте таблицу Google Sheets": "Avval Google Sheets jadvalini qo'shing",

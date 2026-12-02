@@ -109,7 +109,8 @@ public sealed record AssortmentView(
     IReadOnlyList<MatrixRow> Matrix,
     DataQualityView Quality,
     AssortmentSummary Summary,
-    int ProductsOutsideReport = 0);
+    int ProductsOutsideReport = 0,
+    CategoryRest? CategoryRest = null);
 
 public sealed partial class SalesAnalytics
 {
@@ -256,8 +257,9 @@ public sealed partial class SalesAnalytics
             : direction is { } did ? DirectionGroups().FirstOrDefault(g => g.Id == did)?.Name ?? "Направление"
             : "Республика";
 
-        var lines = Lines(scope).ToList();
-        var previous = scope is null ? _d.Previous : scope.SelectMany(x => _previousByRegion[x]).ToList();
+        // Без регионов-каналов, как карточки категорий вторички (CategoryLines): их объём — в плитке «Прочее / Сети».
+        var lines = CategoryLines(scope).ToList();
+        var previous = CategoryPrevious(scope).ToList();
         // Категории — по каталогу: знаменатель «из M SKU» не зависит от охвата, категория без продаж в охвате — «0 из M».
         var categories = CatalogCardsFor(lines, previous, republic: scope is null);
         var products = ProductsOf(lines);
@@ -269,7 +271,7 @@ public sealed partial class SalesAnalytics
         var matrix = matrixRegions.Count >= 2 ? MatrixOf(products.Rows, matrixRegions) : [];
 
         return new AssortmentView(Period, scopeName, categories, AkbMonthsOf(scope, categories), regionRows, products.Rows,
-            matrix.Count > 0 ? matrixRegions : [], matrix, QualityOf(scope), summary, products.OutsideReport);
+            matrix.Count > 0 ? matrixRegions : [], matrix, QualityOf(scope), summary, products.OutsideReport, CategoryRestOf(scope, categories));
     }
 
     /// <summary>

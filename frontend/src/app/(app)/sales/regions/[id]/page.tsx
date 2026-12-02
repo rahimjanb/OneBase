@@ -62,7 +62,7 @@ export default async function RegionPage({
       {/* «Из чего складывается объём» — таблица по категориям (план, факт, АКБ, охват); старый ответ без неё — доли выручки полосой. */}
       {data.volume ? <VolumeTable volume={data.volume} closed={period.closed} /> : <VolumeMix categories={data.categories} />}
       {data.nextMonth && <NextMonthCard plan={data.nextMonth} rowsTitle={t("Категория")} />}
-      <CategoryCards cards={data.categoryCards} scope={t("регионе")} query={queryWith(q, { region: id })} plans={data.categoryPlans} />
+      <CategoryCards cards={data.categoryCards} scope={t("регионе")} query={queryWith(q, { region: id })} plans={data.categoryPlans} rest={data.categoryRest} />
 
       {/* План и факт по категориям и АКБ по месяцам — сразу под карточками, на широком экране рядом. */}
       <div key={`charts-${period.year}-${period.month}`} className={`grid items-start gap-x-6 ${data.categoryPlans.length > 0 ? "2xl:grid-cols-2" : ""}`}>

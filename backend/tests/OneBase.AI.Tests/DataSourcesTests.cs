@@ -467,6 +467,51 @@ public class DataSourceSyncTests(DataManagerDb fixture) : IClassFixture<DataMana
         Assert.Equal(1600m, await Month(12));
     }
 
+    /// <summary>
+    /// Пропущенный месяц не выключает напоминание (03.12.2026: план РОП загружен по сентябрь — в ноябре и декабре не было ни полосы, ни
+    /// уведомления, республика молча считалась по планам ТП из Linko). Последний месяц с планом ищется за 12 месяцев; старше — «не ведётся».
+    /// </summary>
+    [PostgresFact]
+    public async Task Month_plan_reminder_survives_a_missed_month()
+    {
+        await fixture.ResetAsync();
+        using var scope = fixture.Services.CreateScope();
+        var sources = scope.ServiceProvider.GetRequiredService<DataSourceService>();
+        var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
+        var region = await db.SalesRegions.FirstOrDefaultAsync();
+        if (region is null)
+        {
+            region = new SalesRegion { LinkoBranchId = 990_001, Name = "Хоразм" };
+            db.SalesRegions.Add(region);
+        }
+
+        foreach (var m in new[] { 8, 9 })
+        {
+            db.SalesRegionPlans.Add(new SalesRegionPlan { RegionId = region.Id, Kind = PlanKind.Rop, Year = 2026, Month = m, PlanKg = 100 });
+        }
+
+        db.SalesRegionPlans.Add(new SalesRegionPlan { RegionId = region.Id, Kind = PlanKind.Factory, Year = 2025, Month = 10, PlanKg = 100 }); // 14 месяцев назад
+        await db.SaveChangesAsync();
+
+        fixture.Clock.Now = new DateTimeOffset(2026, 12, 3, 4, 0, 0, TimeSpan.Zero);
+        var plans = (await sources.OverviewAsync(fixture.AdminId, CancellationToken.None)).MonthPlans;
+        var rop = plans.Single(p => p.Field == DataSourceCatalog.PlanRop);
+        Assert.Equal(("Декабрь 2026", 0, 0, "Сентябрь 2026", 1), (rop.Period, rop.Regions, rop.PreviousRegions, rop.LastPeriod, rop.LastRegions));
+        var factory = plans.Single(p => p.Field == DataSourceCatalog.PlanFactory);
+        Assert.Equal(((string?)null, 0), (factory.LastPeriod, factory.LastRegions));
+
+        await sources.CheckMonthPlansAsync(CancellationToken.None);
+        await sources.CheckMonthPlansAsync(CancellationToken.None);
+        var notice = Assert.Single(await db.UserNotifications.AsNoTracking().Where(n => n.RecipientId == fixture.AdminId).ToListAsync());
+        Assert.Equal("Декабрь 2026: «План РОП» ещё не загружен", notice.Title);
+        Assert.StartsWith("Последний загруженный план — сентябрь 2026, по 1 регионам; на декабрь 2026 его нет.", notice.Body);
+
+        // После 10-го числа не напоминает (одно уведомление на месяц уже есть).
+        fixture.Clock.Now = new DateTimeOffset(2026, 12, 12, 4, 0, 0, TimeSpan.Zero);
+        await sources.CheckMonthPlansAsync(CancellationToken.None);
+        Assert.Single(await db.UserNotifications.AsNoTracking().Where(n => n.RecipientId == fixture.AdminId).ToListAsync());
+    }
+
     [PostgresFact]
     public async Task One_field_has_one_source_and_the_schedule_runs_only_due_bindings()
     {

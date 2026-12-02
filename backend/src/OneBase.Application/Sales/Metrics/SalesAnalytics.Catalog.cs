@@ -93,7 +93,7 @@ public sealed partial class SalesAnalytics
     private HashSet<long>? _republicSold;
 
     /// <summary>Артикулы, которые продаются по республике в этом месяце, — база для «не возят».</summary>
-    private HashSet<long> RepublicSold => _republicSold ??= Sold(_d.Current);
+    private HashSet<long> RepublicSold => _republicSold ??= Sold(CategoryLines(null));
 
     public CategoryView? CachedCategory(string id, AssortmentScope scope) => View($"category:{id}:{scope.Key}", () => Category(id, scope));
 
@@ -201,7 +201,7 @@ public sealed partial class SalesAnalytics
             }
 
             var set = new HashSet<Guid> { region };
-            return new ScopeData(ScopeKinds.Region, info.Name, Lines(set).ToList(), _previousByRegion[region].ToList(), set);
+            return new ScopeData(ScopeKinds.Region, info.Name, CategoryLines(set).ToList(), CategoryPrevious(set).ToList(), set);
         }
 
         if (s.Regions is { } mine)
@@ -210,7 +210,7 @@ public sealed partial class SalesAnalytics
             var set = mine.Where(r => r != NoRegionId && _regions.ContainsKey(r)).ToHashSet();
             return set.Count == 0
                 ? null
-                : new ScopeData(ScopeKinds.Direction, "Мои регионы", Lines(set).ToList(), set.SelectMany(r => _previousByRegion[r]).ToList(), set);
+                : new ScopeData(ScopeKinds.Direction, "Мои регионы", CategoryLines(set).ToList(), CategoryPrevious(set).ToList(), set);
         }
 
         if (s.Direction is { } direction)
@@ -222,10 +222,12 @@ public sealed partial class SalesAnalytics
             }
 
             var set = group.Regions.ToHashSet();
-            return new ScopeData(ScopeKinds.Direction, group.Name, Lines(set).ToList(), set.SelectMany(r => _previousByRegion[r]).ToList(), set);
+            return new ScopeData(ScopeKinds.Direction, group.Name, CategoryLines(set).ToList(), CategoryPrevious(set).ToList(), set);
         }
 
-        return new ScopeData(ScopeKinds.Republic, "Республика", _d.Current, _d.Previous, null);
+        // Ассортимент республики и направлений — без регионов-каналов, как карточки категорий вторички (CategoryLines, 03.12.2026):
+        // в «Полевом контроле» вкладка «Ассортимент» собрана из разреза «ТП → точка», где «Урикзора» и «Сетей» нет.
+        return new ScopeData(ScopeKinds.Republic, "Республика", CategoryLines(null).ToList(), CategoryPrevious(null).ToList(), null);
     }
 
     /// <summary>

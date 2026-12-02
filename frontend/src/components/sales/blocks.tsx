@@ -107,7 +107,7 @@ export function KpiRow({ kpi, period }: { kpi: KpiTiles; period: Period }) {
         label={t("Конверсия визита")}
         value={pct(kpi.conversion.value)}
         tone={targetTone(kpi.conversion)}
-        title={t("{pct} от цели · визиты ТП с заказом ÷ их выполненные визиты", { pct: pct(kpi.conversion.ratio) })}
+        title={t("{pct} от цели · заказы ТП ÷ их выполненные визиты", { pct: pct(kpi.conversion.ratio) })}
       >
         {t("цель {value}", { value: pct(kpi.conversion.target) })}
       </KpiTile>

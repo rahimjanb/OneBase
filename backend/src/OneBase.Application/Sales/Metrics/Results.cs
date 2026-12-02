@@ -53,7 +53,8 @@ public static class PlanSources
 
 /// <summary>
 /// Плитки KPI. Прогнозы — null на закрытом месяце. Визиты, визиты без заказа и конверсия — по ТП подразделения (команда с вакансиями):
-/// конверсия = визиты ТП с заказом ÷ их выполненные визиты, без заказа = визиты − визиты с заказом. Выручка на ТТ и АКБ на агента в идущем
+/// конверсия = заказы ТП, принятые в месяце ÷ их выполненные визиты (как «Полевой контроль», 03.12.2026), без заказа = визиты − заказы без минуса
+/// (ноль — по каждому региону). Выручка на ТТ и АКБ на агента в идущем
 /// месяце сравниваются с целью по прогнозу на конец месяца (TargetValue.Projected). VisitsOutsideTeam — выполненные
 /// визиты остальных (операторы, супервайзеры, пользователи вне справочника): в конверсию не входят, но и не теряются.
 /// ActiveAgents — ТП месяца без вакансий (продажи, визиты или план) — знаменатель «АКБ на агента». PlanSource — откуда план (PlanSources):
@@ -249,7 +250,16 @@ public sealed record GroupView(
     NotBoughtRow NotBoughtTotal,
     CategoryPlanFact? CategoryPlanTotal,
     VisitCalendarRow? VisitCalendarTotal = null,
-    MonthCalendar? Calendar = null);
+    MonthCalendar? Calendar = null,
+    CategoryRest? CategoryRest = null);
+
+/// <summary>
+/// Плитка «Прочее / Сети» рядом с карточками категорий: факт охвата, которого нет в карточках, — регионы-каналы и товары вне категорий
+/// отчёта (Parts — из чего складывается, кг). Карточки + эта плитка = итог охвата, как в «Полевом контроле».
+/// </summary>
+public sealed record CategoryRest(decimal FactKg, decimal Revenue, IReadOnlyList<CategoryRestPart> Parts);
+
+public sealed record CategoryRestPart(string Name, decimal Kg);
 
 /// <summary>Тип товара Linko вне категорий отчёта (импорт, бонус, оборудование): не пропадает, а показывается отдельно.</summary>
 public sealed record UncategorizedType(string Id, string Name, decimal Kg, decimal Revenue, int Orders);
@@ -457,7 +467,8 @@ public sealed record RegionView(
     NotBoughtRow NotBoughtTotal,
     CategoryPlanFact? CategoryPlanTotal,
     bool IsChannel = false, // регион-канал (Sales:ChannelRegions): СВР и дилера у него нет и в «Настройках продаж» их не задать
-    VolumeTable? Volume = null);
+    VolumeTable? Volume = null,
+    CategoryRest? CategoryRest = null);
 
 /// <summary>
 /// Строка «Из чего складывается объём»: категория (CategoryId — группа категорий; null — «Без категории» или план на несколько категорий),

@@ -102,20 +102,22 @@ public class SalesMathTests
         Assert.Equal(3, summary.Done);
         Assert.Equal(2, summary.WithOrder);
         Assert.Equal(2, summary.Orders);
-        Assert.Equal(1, summary.WithoutOrder); // визиты − визиты с заказом
-        Assert.Equal(2m / 3m, summary.Conversion);
+        Assert.Equal(1, summary.WithoutOrder); // визиты − заказы (3 − 2)
+        Assert.Equal(2m / 3m, summary.Conversion); // заказы ÷ визиты, как «Полевой контроль»
     }
 
     [Fact]
-    public void Orders_beyond_visits_do_not_push_conversion_over_100_percent()
+    public void Orders_beyond_visits_give_strike_over_100_percent_and_no_negative_visits_without_order()
     {
         var visits = new[] { new VisitRecord(new DateOnly(2026, 9, 1), 1, 10, VisitStatus.Done, true) };
         var lines = new[] { Sale(1, 10, 100, order: 1), Sale(1, 11, 100, order: 2) }; // второй заказ — в точке без визита
 
         var summary = VisitSummary.Of(visits, lines, lines);
         Assert.Equal(2, summary.Orders);
-        Assert.Equal(1m, summary.Conversion); // визит один, и заказ на нём был — 100%, а не 200%
-        Assert.Equal(0, summary.WithoutOrder);
+        Assert.Equal(1, summary.WithOrder); // справочно: визит с заказом один
+        Assert.Equal(2m, summary.Conversion); // страйк «Полевого контроля»: 2 заказа ÷ 1 визит = 200%
+        Assert.True(summary.OrdersOverVisits);
+        Assert.Equal(0, summary.WithoutOrder); // не −1
     }
 
     [Fact]

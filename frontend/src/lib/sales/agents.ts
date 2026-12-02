@@ -27,7 +27,7 @@ export type AgentCardRow = {
   visits: number;
   visitsWithOrder: number;
   orders: number;
-  /** Страйк: визиты с заказом ÷ выполненные визиты. */
+  /** Страйк: заказы, принятые в месяце ÷ выполненные визиты (как в «Полевом контроле»); бывает выше 100%. */
   conversion: number | null;
   sumPerVisit: number | null;
   categories: number;

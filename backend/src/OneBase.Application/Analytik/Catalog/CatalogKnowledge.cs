@@ -42,7 +42,7 @@ public static class CatalogKnowledge
         new("linko.OrderReturnLines", "Строки возвратов", "Товары возврата: ReturnId → linko.OrderReturns, исходный заказ, товар, количество, цена, вес."),
         new("linko.Visits", "Визиты ТП",
             "Визиты торговых представителей в точки: день (Day), точка, ТП (UserId → linko.Users), статус (done — выполнен), по маршруту (IsInPlan). " +
-            "Страйк = визиты ТП с заказом ÷ выполненные визиты (инструмент get_visits).", "Day"),
+            "Страйк продаж = заказы ТП, принятые в месяце ÷ выполненные визиты (как «Полевой контроль»); визиты с заказом — инструмент get_visits.", "Day"),
         new("linko.Markets", "Торговые точки",
             "Магазины и другие точки продаж: название, тип (MarketTypeName), ответственный ТП (ResponsibleAgentId → linko.Users), филиал Linko, " +
             "адрес и координаты точки. АКБ — точки с чистым весом продаж больше нуля за период."),
@@ -199,7 +199,9 @@ public static class CatalogKnowledge
             "Факт ÷ план (план РОП региона по категориям; без него на месяц — сумма планов ТП). Прогноз на конец месяца = факт ÷ прошедшие дни × дни месяца.",
             "get_sales, get_kpi", "sales.RegionPlans, linko.KpiPlans, sales.StaffPlans"),
         new("sales.akb", "АКБ (активная клиентская база)", "sales", "Точки с чистым весом продаж больше нуля за период.", "get_sales, get_customers", "linko.Orders, linko.Markets"),
-        new("sales.strike", "Страйк (конверсия визитов)", "sales", "Визиты ТП с заказом ÷ выполненные визиты ТП, 0–100 %.", "get_visits", "linko.Visits, linko.Orders"),
+        new("sales.strike", "Страйк (конверсия визитов)", "sales",
+            "Заказы ТП, принятые в месяце ÷ выполненные визиты ТП, как «Полевой контроль» (03.12.2026); бывает выше 100 % — визиты записаны не все. " +
+            "Визиты с заказом (заказ ТП в точке в день визита) — справочно, get_visits.", "get_sales, get_visits", "linko.Visits, linko.Orders"),
         new("sales.primary", "Первичка", "sales", "Отгрузки завода дилерам (перемещения given/accepted со склада завода по дате доставки) и прямым клиентам завода, нетто возвратов.",
             "get_primary_shipments", "linko.StockTransfers, linko.StockTransferLines, linko.Orders"),
         new("sales.dealer_stock", "Остатки дилеров и дни покрытия", "sales", "Остаток − бронь; скорость продаж за 87 дней с поправкой на дни без товара; дефицит < 15 дней, излишек > 30.",

@@ -72,7 +72,7 @@ export async function GroupPage({
       <Cards title={directions.length > 0 ? t("Регионы без РМ") : t("Регионы")} cards={regions} query={query} />
 
       {data.nextMonth && <NextMonthCard plan={data.nextMonth} rowsTitle={t("Регион")} />}
-      <CategoryCards cards={data.categoryCards} scope={scopeName} query={categoryQuery} plans={data.categoryPlans} />
+      <CategoryCards cards={data.categoryCards} scope={scopeName} query={categoryQuery} plans={data.categoryPlans} rest={data.categoryRest} />
 
       {/* План и факт по категориям и АКБ по месяцам — сразу под карточками, на широком экране рядом. */}
       <div key={`charts-${period.year}-${period.month}`} className={`grid items-start gap-x-6 ${data.categoryPlans.length > 0 ? "2xl:grid-cols-2" : ""}`}>

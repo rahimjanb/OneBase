@@ -245,9 +245,10 @@ public partial class SalesAnalyticsTests
 
         var republic = analytics.Republic(new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 10));
         Assert.Equal(6, republic.Kpi.VisitsDone); // только ТП
-        // Визиты с заказом: ТП 1 — в ТТ 10 1-го, ТП 2 — в ТТ 11 2-го; заказ 5 у ТП 4 — без визита, конверсию не поднимает.
-        Assert.Equal(2m / 6m, republic.Kpi.Conversion.Value);
-        Assert.Equal(4, republic.Kpi.VisitsWithoutOrder); // визиты − визиты с заказом
+        // Конверсия — заказы ТП ÷ их визиты, как «Полевой контроль»: заказы 1, 2 и 5 (у ТП 4 без визитов) на 6 визитов.
+        Assert.Equal(3m / 6m, republic.Kpi.Conversion.Value);
+        // Визиты − заказы по каждому региону, без минуса: «Север» 6 − 2 = 4, «Без региона» 0 − 1 → 0.
+        Assert.Equal(4, republic.Kpi.VisitsWithoutOrder);
         Assert.Equal(3, republic.Kpi.VisitsOutsideTeam); // визиты оператора — отдельно, не теряются
 
         var north = analytics.Region(North, new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 10), "kg", null);
@@ -425,7 +426,7 @@ public partial class SalesAnalyticsTests
     }
 
     [Fact]
-    public void Conversion_matches_visit_with_order_by_creation_date()
+    public void Visits_with_order_match_by_creation_date_while_conversion_is_orders_over_visits()
     {
         // Агент был в ТТ 10-го и ввёл заказ; магазин принял товар 11-го — продажа 11-го, а визит «с заказом» — 10-го.
         var accepted = new SaleLine(new DateOnly(2026, 9, 11), 1, 10, 101, 1, 100, 50, 500, 7);
@@ -436,8 +437,9 @@ public partial class SalesAnalyticsTests
         var byAcceptance = new SalesAnalytics(Data(current: [accepted], visits: visits)).Agent(1);
 
         Assert.Equal((1, 1, 1m), (byCreation.Orders, byCreation.VisitsWithOrder, byCreation.Conversion.Value!.Value));
-        // Сшивка по дате приёмки теряет «визит с заказом» — поэтому заказы для конверсии берутся по дню ввода.
-        Assert.Equal((1, 0, 0m), (byAcceptance.Orders, byAcceptance.VisitsWithOrder, byAcceptance.Conversion.Value!.Value));
+        // Сшивка по дате приёмки теряет «визит с заказом» — поэтому «визиты с заказом» по дню ввода. Конверсия от сшивки не зависит:
+        // заказы, принятые в месяце ÷ визиты (как «Полевой контроль»).
+        Assert.Equal((1, 0, 1m), (byAcceptance.Orders, byAcceptance.VisitsWithOrder, byAcceptance.Conversion.Value!.Value));
         Assert.Equal(50m, byCreation.FactKg);
     }
 
@@ -737,6 +739,51 @@ public partial class SalesAnalyticsTests
             [103] = new(103, "Бамбук Г", "D", 1),
         },
         activeSkus: new HashSet<long> { 100, 101, 102, 103 });
+
+    /// <summary>
+    /// Карточки категорий — без регионов-каналов, как плитки «Полевого контроля» (03.12.2026: ноябрь, Бамбук 142 134 кг у нас против
+    /// 136 432 кг там — разница «Урикзор» и «Сети»): их объём и товары вне категорий — в плитке «Прочее / Сети», итог охвата тот же.
+    /// Страница самого канала показывает его категории целиком.
+    /// </summary>
+    [Fact]
+    public void Category_cards_leave_channel_regions_to_the_rest_tile()
+    {
+        var channel = Guid.NewGuid();
+        var data = Data(
+            current:
+            [
+                At(1, 101, 100, 10, 60), At(2, 101, 101, 11, 10), At(3, 102, 101, 20, 20),
+                At(9, SalesOptions.ChannelBranchId(0), 100, 30, 40), // заказ «Урикзора» (офис)
+                new SaleLine(new DateOnly(2026, 9, 2), 1, 10, 101, 5, 200, 3, 30, 7001), // бонус — вне категорий отчёта
+            ],
+            categories: new Dictionary<long, string> { [1] = "Бамбук", [5] = "бонус" },
+            reportCategories: new Dictionary<string, string> { ["Бамбук"] = "1" },
+            regions:
+            [
+                new RegionInfo(North, 101, "Север", Rm1, null, null), new RegionInfo(South, 102, "Юг", Rm1, null, null),
+                new RegionInfo(channel, SalesOptions.ChannelBranchId(0), "Урикзор", null, null, null),
+            ]);
+        var analytics = new SalesAnalytics(data);
+
+        var republic = analytics.Republic(new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 10));
+        Assert.Equal(133m, republic.Kpi.FactKg); // итог — с каналом
+        Assert.Equal(90m, republic.CategoryCards.Single().FactKg); // Бамбук без «Урикзора»
+        Assert.Equal(90m / 93m, republic.CategoryCards.Single().WeightShare); // доля — от веса без каналов, как в «Полевом контроле»
+        Assert.Equal(43m, republic.CategoryRest!.FactKg);
+        Assert.Equal([("Урикзор", 40m), ("вне категорий отчёта", 3m)], republic.CategoryRest.Parts.Select(p => (p.Name, p.Kg)));
+        Assert.Equal(republic.Kpi.FactKg, republic.CategoryCards.Sum(c => c.FactKg) + republic.CategoryRest.FactKg);
+
+        var assortment = analytics.Assortment(null, null);
+        Assert.Equal(90m, assortment.Categories.Single(c => c.Name == "Бамбук").FactKg);
+        Assert.Equal(43m, assortment.CategoryRest!.FactKg);
+
+        var own = analytics.Region(channel, new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 10), "kg", null);
+        Assert.Equal(40m, own.CategoryCards.Single().FactKg); // страница канала — его категории целиком
+        Assert.Null(own.CategoryRest);
+
+        var north = analytics.Region(North, new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 10), "kg", null);
+        Assert.Equal([("вне категорий отчёта", 3m)], north.CategoryRest!.Parts.Select(p => (p.Name, p.Kg)));
+    }
 
     [Fact]
     public void Category_page_in_a_region_marks_sku_sold_elsewhere_as_not_carried()

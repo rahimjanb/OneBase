@@ -33,8 +33,11 @@ public sealed record SectionView(string Key, string Name, string Href, string Fa
 
 public sealed record LinkoSourceView(bool Configured, bool Enabled, string? Host, DateTimeOffset? LastSyncAt);
 
-/// <summary>План вида на текущий месяц: сколько регионов с планом сейчас и сколько было в прошлом месяце (0 и 0 — план не ведётся).</summary>
-public sealed record MonthPlanView(string Field, string Label, string Period, int Regions, int PreviousRegions);
+/// <summary>
+/// План вида на текущий месяц: сколько регионов с планом сейчас, сколько было в прошлом месяце и последний месяц с этим планом за 12 месяцев
+/// (LastPeriod — «Сентябрь 2026», LastRegions — регионов в нём; null и 0 — план не ведётся).
+/// </summary>
+public sealed record MonthPlanView(string Field, string Label, string Period, int Regions, int PreviousRegions, string? LastPeriod = null, int LastRegions = 0);
 
 /// <summary>Ownership — кто ведёт какие данные (карта владения), OpenConflicts — конфликтов, которые ждут исправления таблицы.</summary>
 public sealed record DataSourcesOverview(LinkoSourceView Linko, IReadOnlyList<ConnectionView> Connections, IReadOnlyList<SectionView> Sections,
@@ -121,28 +124,46 @@ public sealed class DataSourceService(
             await ownershipMap.OpenCountAsync(ct));
     }
 
-    /// <summary>Планы на текущий месяц по видам: есть ли, и были ли в прошлом месяце.</summary>
+    /// <summary>
+    /// Сколько месяцев назад искать последний план вида. План, загруженный в этом окне, считается действующим: его отсутствие в текущем
+    /// месяце — пропуск, а не «план не ведётся». Раньше смотрели только прошлый месяц, и пропущенный месяц выключал напоминания навсегда
+    /// (РОП загрузили по сентябрь 2026 — в ноябре и декабре ни полосы, ни уведомления).
+    /// </summary>
+    private const int PlanLookbackMonths = 12;
+
+    /// <summary>Планы на текущий месяц по видам: есть ли, были ли в прошлом месяце и какой месяц с ним последний (за 12 месяцев).</summary>
     private async Task<IReadOnlyList<MonthPlanView>> MonthPlansAsync(CancellationToken ct)
     {
         var (year, month) = DataSourceRules.CurrentPeriod(clock.GetUtcNow());
-        var previous = new DateOnly(year, month, 1).AddMonths(-1);
-        var counts = await db.SalesRegionPlans.AsNoTracking()
-            .Where(p => (p.Year == year && p.Month == month) || (p.Year == previous.Year && p.Month == previous.Month))
-            .GroupBy(p => new { p.Kind, p.Year, p.Month })
-            .Select(g => new { g.Key.Kind, g.Key.Year, g.Key.Month, Regions = g.Select(p => p.RegionId).Distinct().Count() })
-            .ToListAsync(ct);
-        return DataSourceCatalog.Fields.Where(f => f.PlanKind is not null).Select(f => new MonthPlanView(
-                f.Key, f.Label, $"{MonthTitle(month)} {year}",
-                counts.Where(c => c.Kind == f.PlanKind && c.Year == year && c.Month == month).Sum(c => c.Regions),
-                counts.Where(c => c.Kind == f.PlanKind && c.Year == previous.Year && c.Month == previous.Month).Sum(c => c.Regions)))
+        var current = year * 12 + month - 1;
+        var from = current - PlanLookbackMonths;
+        var counts = (await db.SalesRegionPlans.AsNoTracking()
+                .Where(p => p.Year * 12 + p.Month - 1 >= from && p.Year * 12 + p.Month - 1 <= current)
+                .GroupBy(p => new { p.Kind, p.Year, p.Month })
+                .Select(g => new { g.Key.Kind, g.Key.Year, g.Key.Month, Regions = g.Select(p => p.RegionId).Distinct().Count() })
+                .ToListAsync(ct))
+            .Select(c => (c.Kind, Index: c.Year * 12 + c.Month - 1, c.Year, c.Month, c.Regions))
+            .ToList();
+        return DataSourceCatalog.Fields.Where(f => f.PlanKind is not null).Select(f =>
+            {
+                var kind = counts.Where(c => c.Kind == f.PlanKind).ToList();
+                var last = kind.Where(c => c.Index < current).OrderByDescending(c => c.Index).FirstOrDefault();
+                return new MonthPlanView(
+                    f.Key, f.Label, $"{MonthTitle(month)} {year}",
+                    kind.Where(c => c.Index == current).Sum(c => c.Regions),
+                    kind.Where(c => c.Index == current - 1).Sum(c => c.Regions),
+                    last.Regions > 0 ? $"{MonthTitle(last.Month)} {last.Year}" : null,
+                    last.Regions);
+            })
             .ToList();
     }
 
     private static string MonthTitle(int month) => char.ToUpperInvariant(DataValues.MonthNames[month - 1][0]) + DataValues.MonthNames[month - 1][1..];
 
     /// <summary>
-    /// Начало месяца (1–10-е число): план вида был в прошлом месяце, а на текущий его нет — уведомление (колокольчик и push) тем, кто
-    /// загружает планы (право «AI Data Manager»). Одно уведомление на вид и месяц.
+    /// Начало месяца (1–10-е число): план вида вёлся (последний — не старше 12 месяцев), а на текущий месяц его нет — уведомление
+    /// (колокольчик и push) тем, кто загружает планы (право «AI Data Manager»). Одно уведомление на вид и месяц. Пропущенный месяц
+    /// напоминания не выключает: в следующем месяце уведомление придёт снова, с последним загруженным месяцем.
     /// </summary>
     public async Task CheckMonthPlansAsync(CancellationToken ct)
     {
@@ -152,14 +173,13 @@ public sealed class DataSourceService(
             return;
         }
 
-        var missing = (await MonthPlansAsync(ct)).Where(p => p.Regions == 0 && p.PreviousRegions > 0).ToList();
+        var missing = (await MonthPlansAsync(ct)).Where(p => p.Regions == 0 && p.LastRegions > 0).ToList();
         if (missing.Count == 0)
         {
             return;
         }
 
         var recipients = await db.ActiveUsersWithAsync(Permissions.DataManage, ct);
-        var previous = MonthTitle(local.AddMonths(-1).Month).ToLowerInvariant();
         foreach (var plan in missing)
         {
             var title = $"{plan.Period}: «{plan.Label}» ещё не загружен";
@@ -174,7 +194,7 @@ public sealed class DataSourceService(
                     RecipientId = recipient,
                     Kind = OneBase.Domain.Work.UserNotificationKind.MonthPlanMissing,
                     Title = title,
-                    Body = $"В {previous} план был по {plan.PreviousRegions} регионам, на {plan.Period.ToLowerInvariant()} — нет. Обновите таблицу Google Sheets " +
+                    Body = $"Последний загруженный план — {plan.LastPeriod!.ToLowerInvariant()}, по {plan.LastRegions} регионам; на {plan.Period.ToLowerInvariant()} его нет. Обновите таблицу Google Sheets " +
                            "(привязка с месяцем из столбца, из названия листа или «текущий месяц» подхватит его сама) или загрузите план через AI Data Manager.",
                     Link = "/settings/data-sources",
                 });

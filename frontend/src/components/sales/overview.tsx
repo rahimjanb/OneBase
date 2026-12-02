@@ -473,7 +473,7 @@ export function KpiCards({ kpi, period, href }: { kpi: KpiTiles; period: Period;
         barLabel={barLabel(t("Конверсия визита"), conversion)}
         caption={t("цель {value}", { value: pct(kpi.conversion.target) })}
         href={href}
-        title={t("{pct} от цели · визиты ТП с заказом ÷ их выполненные визиты", { pct: pct(kpi.conversion.ratio) })}
+        title={t("{pct} от цели · заказы ТП ÷ их выполненные визиты", { pct: pct(kpi.conversion.ratio) })}
       />
       {/* Выручка на ТТ и АКБ на агента копятся весь месяц: цвет идущего месяца — по прогнозу на конец месяца (сервер). */}
       <KpiCard

@@ -244,7 +244,8 @@ public sealed partial class SalesAnalytics
             NotBoughtTotal(region.Name, notBought),
             CategoryPlanTotal(categoryPlans),
             SalesOptions.IsChannelBranch(region.BranchId),
-            VolumeOf(scope, categoryPlans, kpi));
+            VolumeOf(scope, categoryPlans, kpi),
+            CategoryRestOf(scope, categories));
     }
 
     public AgentView Agent(long id)
@@ -427,7 +428,8 @@ public sealed partial class SalesAnalytics
             NotBoughtTotal("Итого", notBought),
             CategoryPlanTotal(categoryPlans),
             Sum("total", "Итого", null, visitRows),
-            GroupCalendarOf(set, calendarRows, calendarMetric, calendarCategory));
+            GroupCalendarOf(set, calendarRows, calendarMetric, calendarCategory),
+            CategoryRestOf(set, categories));
     }
 
     /// <summary>
@@ -467,8 +469,14 @@ public sealed partial class SalesAnalytics
         // Визиты и заказы — по ТП подразделения (команда с вакансиями, как в таблице «Команда ТП»): сумма по агентам их выполненных
         // визитов и заказов, принятых в месяце. Визиты остальных (операторы, супервайзеры, пользователи вне справочника) — отдельно.
         var agents = AgentsIn(scope).ToList();
-        var team = agents.Where(InTeam).Select(a => StatsOf(a).Visits).ToList();
+        var teamAgents = agents.Where(InTeam).ToList();
+        var team = teamAgents.Select(a => StatsOf(a).Visits).ToList();
         var visits = new VisitSummary(team.Sum(v => v.Done), team.Sum(v => v.WithOrder), team.Sum(v => v.Orders));
+        // «Визиты без заказа» = визиты − заказы, ноль ставится по каждому региону (как «Полевой контроль»: регион, где заказов больше
+        // визитов, даёт 0, а не уменьшает республику).
+        var withoutOrder = teamAgents
+            .GroupBy(a => _agentRegion.GetValueOrDefault(a, NoRegionId))
+            .Sum(g => Math.Max(0, g.Sum(a => StatsOf(a).Visits.Done) - g.Sum(a => StatsOf(a).Visits.Orders)));
         var outsideTeam = agents.Where(a => !InTeam(a)).Sum(a => StatsOf(a).Visits.Done);
         var active = ActiveReps(scope);
         var execution = plan is null ? null : SalesMath.Ratio(coverage.Fact, plan);
@@ -489,7 +497,7 @@ public sealed partial class SalesAnalytics
             TargetValue.Projected(SalesMath.Ratio(revenue, akb), revenueForecast is { } rf && akbForecast is { } af ? SalesMath.Ratio(rf, af) : null,
                 _d.Targets.RevenuePerOutlet, !_d.Closed),
             TargetValue.Projected(SalesMath.Ratio(akb, active), akbForecast is { } a ? SalesMath.Ratio(a, active) : null, _d.Targets.AkbPerAgent, !_d.Closed),
-            visits.WithoutOrder,
+            withoutOrder,
             visits.Done,
             active,
             RevenuePlanOf(scope, lines),
@@ -975,7 +983,55 @@ public sealed partial class SalesAnalytics
     /// прошлого месяца; прогноз — только у идущего месяца. Типы вне настройки (импорт, бонус) сюда не входят — они в диагностике (QualityOf).
     /// </summary>
     private List<CategoryCard> CategoryCardsOf(IReadOnlySet<Guid>? scope) =>
-        CategoryCardsFor(Lines(scope).ToList(), scope is null ? _d.Previous : scope.SelectMany(r => _previousByRegion[r]).ToList(), republic: scope is null);
+        CategoryCardsFor(CategoryLines(scope).ToList(), CategoryPrevious(scope).ToList(), republic: scope is null);
+
+    /// <summary>
+    /// Строки карточек и плана категорий — без регионов-каналов («Урикзор», «Сети»), как плитки категорий «Полевого контроля» (03.12.2026):
+    /// там категории собраны из разреза «ТП → точка», где каналов нет, а их объём — в плитке «Прочее / Сети» (CategoryRestOf). Итог
+    /// подразделения (плитка выполнения, выручка, регионы) каналы по-прежнему включает. Страница самого канала — его строки целиком.
+    /// </summary>
+    private IEnumerable<SaleLine> CategoryLines(IReadOnlySet<Guid>? scope) =>
+        OnlyChannels(scope) ? Lines(scope) : Lines(scope).Where(l => !IsChannelRegion(RegionOf(l)));
+
+    /// <summary>Строки прошлого месяца для карточек категорий — с тем же правилом, что CategoryLines.</summary>
+    private IEnumerable<SaleLine> CategoryPrevious(IReadOnlySet<Guid>? scope)
+    {
+        var lines = scope is null ? _d.Previous : scope.SelectMany(r => _previousByRegion[r]);
+        return OnlyChannels(scope) ? lines : lines.Where(l => !IsChannelRegion(RegionOf(l)));
+    }
+
+    /// <summary>Охват — только регионы-каналы (страница «Урикзора» или «Сетей»).</summary>
+    private bool OnlyChannels(IReadOnlyCollection<Guid>? scope) => scope is { Count: > 0 } && scope.All(IsChannelRegion);
+
+    /// <summary>
+    /// Плитка «Прочее / Сети»: факт охвата, не попавший в карточки категорий, — регионы-каналы (каждый своим именем) и товары вне категорий
+    /// отчёта. Добивает сумму карточек до итога охвата, как в «Полевом контроле». Меньше 1 кг — плитки нет.
+    /// </summary>
+    private CategoryRest? CategoryRestOf(IReadOnlySet<Guid>? scope, IReadOnlyList<CategoryCard> cards)
+    {
+        var lines = Lines(scope).ToList();
+        var kg = lines.Sum(l => l.Kg) - cards.Sum(c => c.FactKg);
+        if (Math.Abs(kg) < 1)
+        {
+            return null;
+        }
+
+        var parts = OnlyChannels(scope)
+            ? []
+            : lines.Where(l => IsChannelRegion(RegionOf(l)))
+                .GroupBy(RegionOf)
+                .Select(g => new CategoryRestPart(_regions[g.Key].Name, g.Sum(l => l.Kg)))
+                .Where(p => Math.Abs(p.Kg) >= 1)
+                .OrderByDescending(p => p.Kg)
+                .ToList();
+        var other = kg - parts.Sum(p => p.Kg);
+        if (Math.Abs(other) >= 1)
+        {
+            parts.Add(new CategoryRestPart("вне категорий отчёта", other));
+        }
+
+        return new CategoryRest(kg, lines.Sum(l => l.Revenue) - cards.Sum(c => c.Revenue), parts);
+    }
 
     /// <summary>
     /// Карточки категорий по произвольному набору строк (подразделение, агент, экспорт).
@@ -1261,7 +1317,7 @@ public sealed partial class SalesAnalytics
 
         var agents = AgentsIn(scope).ToHashSet();
         var rows = CurrentCategoryPlans().Where(p => scope is null || agents.Contains(p.AgentId)).ToList();
-        return PlanFacts(rows, Lines(scope).ToList());
+        return PlanFacts(rows, CategoryLines(scope).ToList());
     }
 
     /// <summary>
@@ -1275,7 +1331,7 @@ public sealed partial class SalesAnalytics
             .Where(p => p.RegionId is { } r && p.CategoryId != null && (scope is null || scope.Contains(r)))
             .GroupBy(p => GroupOf(p.CategoryId)!.Value)
             .ToDictionary(g => g.Key, g => g.Sum(p => p.PlanKg));
-        var lines = Lines(scope).Where(l => GroupOf(l.CategoryId) != null).ToLookup(l => GroupOf(l.CategoryId)!.Value);
+        var lines = CategoryLines(scope).Where(l => GroupOf(l.CategoryId) != null).ToLookup(l => GroupOf(l.CategoryId)!.Value);
 
         return plans.Keys
             .Concat(lines.Select(g => g.Key).Where(c => InReport(c)))

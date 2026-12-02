@@ -10,6 +10,9 @@ public enum FlagKind
     NarrowAssortment,
     TempoDrop,
     LowData,
+
+    /// <summary>Заказов больше, чем визитов (страйк выше 100%): визиты записаны не все — конверсии ТП верить нельзя.</summary>
+    OrdersOverVisits,
 }
 
 public enum FlagSeverity
@@ -22,20 +25,28 @@ public enum FlagSeverity
 public sealed record AgentFlag(FlagKind Kind, FlagSeverity Severity, string Label, string Title, string Explanation);
 
 /// <summary>
-/// Визиты агента за месяц и его заказы. WithOrder — выполненные визиты, в день которых агент ввёл заказ в этой ТТ (по дню ввода,
-/// created_date): из них конверсия. Orders — заказы агента, принятые в месяце: те же, что дали факт (статусы вторички, приёмка не позже
-/// отчётного дня, без «Завода» и пропускаемых филиалов) — для среднего чека и счётчиков.
+/// Визиты агента за месяц и его заказы. Done — выполненные визиты (Linko visits, статус done). Orders — заказы агента, принятые в месяце:
+/// те же, что дали факт (статусы вторички, приёмка не позже отчётного дня, без «Завода» и пропускаемых филиалов). WithOrder — выполненные
+/// визиты, в день которых агент ввёл заказ в этой ТТ (по дню ввода, created_date): справочно, в конверсию не входит.
 /// </summary>
 public sealed record VisitSummary(int Done, int WithOrder, int Orders)
 {
-    /// <summary>Визиты без заказа = выполненные визиты − визиты с заказом (не меньше нуля).</summary>
-    public int WithoutOrder => Done - WithOrder;
+    /// <summary>
+    /// Визиты без заказа = визиты − заказы, не меньше нуля — как «Полевой контроль» (03.12.2026): заказов больше визитов — 0, а не минус.
+    /// У подразделения ноль ставится по каждому региону отдельно (SalesAnalytics.Kpi), здесь — у одного агента.
+    /// </summary>
+    public int WithoutOrder => Math.Max(0, Done - Orders);
 
     /// <summary>
-    /// Конверсия визита («Страйк») = визиты с заказом ÷ выполненные визиты, от 0 до 100%. Не «заказы, принятые в месяце ÷ визиты»:
-    /// приёмка и визит — разные дни, 1-го числа принимаются заказы с визитов 31-го, и конверсия выходила за 1000%.
+    /// Конверсия визита («Страйк») = заказы, принятые в месяце ÷ выполненные визиты — как «Полевой контроль» (03.12.2026; до этого —
+    /// визиты с заказом ÷ визиты, и республика расходилась с ним: ноябрь 2026 — 54% против 56,6%). Бывает выше 100%: приёмка и визит —
+    /// разные дни (1-го числа принимаются заказы с визитов 31-го) или визиты записаны не все; такой ТП помечается флагом
+    /// «Заказов больше визитов» и не входит в медиану конверсии региона.
     /// </summary>
-    public decimal? Conversion => SalesMath.Ratio(WithOrder, Done);
+    public decimal? Conversion => SalesMath.Ratio(Orders, Done);
+
+    /// <summary>Страйк выше 100%: заказов больше визитов.</summary>
+    public bool OrdersOverVisits => Done > 0 && Orders > Done;
 
     /// <summary>visitLines — заказы по дню ввода (сшивка визит ↔ заказ); orders — строки факта месяца агента (заказы по приёмке).</summary>
     public static VisitSummary Of(IEnumerable<VisitRecord> visits, IEnumerable<SaleLine> visitLines, IEnumerable<SaleLine> orders)
@@ -78,8 +89,10 @@ public sealed record RegionMedians(decimal? Conversion, decimal? SumPerVisit, de
     public static RegionMedians Of(IEnumerable<AgentStats> agents, int minVisits)
     {
         var eligible = agents.Where(a => !a.IsVacancy && a.Visits.Done >= minVisits).ToList();
+        // Страйк выше 100% (заказов больше визитов) в медиану конверсии не идёт — как «Полевой контроль»: задранная база сравнения
+        // помечала бы здоровых агентов.
         return new RegionMedians(
-            SalesMath.Median(eligible.Where(a => a.Conversion != null).Select(a => a.Conversion!.Value)),
+            SalesMath.Median(eligible.Where(a => a.Conversion != null && !a.Visits.OrdersOverVisits).Select(a => a.Conversion!.Value)),
             SalesMath.Median(eligible.Where(a => a.SumPerVisit != null).Select(a => a.SumPerVisit!.Value)),
             SalesMath.Median(eligible.Where(a => a.AvgCheck != null).Select(a => a.AvgCheck!.Value)));
     }
@@ -110,7 +123,13 @@ public static class AgentFlags
 
         var flags = new List<AgentFlag>();
 
-        if (a.Conversion is { } conv)
+        if (v.OrdersOverVisits)
+        {
+            flags.Add(new AgentFlag(FlagKind.OrdersOverVisits, FlagSeverity.Info, "Данные", "Заказов больше визитов",
+                $"{v.Orders} {SalesFormat.Plural(v.Orders, "заказ", "заказа", "заказов")} на {v.Done} {SalesFormat.Plural(v.Done, "визит", "визита", "визитов")} — " +
+                $"страйк {SalesFormat.Pct(a.Conversion!.Value)}: визиты записаны не все, конверсии этого ТП верить нельзя."));
+        }
+        else if (a.Conversion is { } conv)
         {
             var severity =
                 conv < t.ConversionCritical || Below(conv, m.Conversion, t.ConversionCriticalOfMedian) ? FlagSeverity.Critical
@@ -120,7 +139,7 @@ public static class AgentFlags
             {
                 flags.Add(new AgentFlag(FlagKind.LowConversion, s, "Конверсия", "Низкая конверсия",
                     $"Конверсия {SalesFormat.Pct(conv)}{VersusMedian(m.Conversion, SalesFormat.Pct)}: " +
-                    $"заказ на {v.WithOrder} из {v.Done} {SalesFormat.Plural(v.Done, "визита", "визитов", "визитов")}."));
+                    $"{v.Orders} {SalesFormat.Plural(v.Orders, "заказ", "заказа", "заказов")} на {v.Done} {SalesFormat.Plural(v.Done, "визит", "визита", "визитов")}."));
             }
         }
 

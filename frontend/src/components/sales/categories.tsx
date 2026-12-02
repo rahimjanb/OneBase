@@ -9,7 +9,7 @@ import { DataTable, NameCell, type Column } from "./DataTable";
 import { TopChip } from "./outstock";
 import { delta, kg, money, num, pct } from "@/lib/sales/format";
 import { withQuery } from "@/lib/sales/query";
-import type { AssortmentRegionRow, CategoryCard, CategoryPlanFact, ProductBreakdownRow, ProductView, SkuStatus, TargetLevel } from "@/lib/sales/types";
+import type { AssortmentRegionRow, CategoryCard, CategoryPlanFact, CategoryRest, ProductBreakdownRow, ProductView, SkuStatus, TargetLevel } from "@/lib/sales/types";
 
 const chip = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium";
 
@@ -74,6 +74,9 @@ function Trend({ value }: { value: number | null }) {
 function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact | undefined; href: string }) {
   const t = useT();
   const planned = plan?.planKg != null;
+  // План ТП из Linko (месяц без плана регионов): план есть только у части ТП, выполнение — факт этих ТП к их плану. Рядом с полным
+  // фактом категории «план 16 200 кг · 102%» читалось как ошибка — подписываем, чей это план и факт.
+  const partial = planned && plan!.scopeFactKg != null && plan!.factKg < plan!.scopeFactKg - 0.5;
   const bar = planned ? plan!.execution : card.weightShare;
   // Доля категории в общем весе подразделения (не выполнение плана). Меньше 10% — с десятыми: иначе 0,4% выглядит как «0%».
   const share = pct(card.weightShare, card.weightShare != null && Math.abs(card.weightShare) < 0.1 ? 1 : 0);
@@ -98,13 +101,18 @@ function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact
             {kg(card.factKg)} <span className="text-sm font-semibold text-ink-3">{t("кг")}</span>
           </div>
           <div className="mt-1.5 text-xs text-ink-3">
-            {planned ? <>{t("план {kg} кг", { kg: kg(plan!.planKg) })}</> : t("плана нет")} · {t("{share} от общего веса", { share })}
+            {partial
+              ? t("план ТП из Linko {kg} кг, их факт {fact} кг", { kg: kg(plan!.planKg), fact: kg(plan!.factKg) })
+              : planned
+                ? t("план {kg} кг", { kg: kg(plan!.planKg) })
+                : t("плана нет")}{" "}
+            · {t("{share} от общего веса", { share })}
           </div>
         </div>
         {planned && plan!.execution != null && (
           <span
             className={`shrink-0 rounded-full border border-transparent px-2.5 py-1 text-xs font-semibold tabular-nums ${plan!.executionLevel ? levelChip[plan!.executionLevel] : "bg-muted text-ink-2"}`}
-            title={t("Выполнение плана категории")}
+            title={partial ? t("Выполнение плана ТП из Linko: факт ТП с планом по категории к их плану") : t("Выполнение плана категории")}
           >
             {pct(plan!.execution)}
           </span>
@@ -147,7 +155,20 @@ function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact
  * query — период и охват («region=…», «agent=…»): категория открывается в том же охвате, что и карточка.
  * plans — «План и факт по категориям» того же охвата: план и выполнение в карточке (без строки плана — «плана нет»).
  */
-export function CategoryCards({ cards, scope, query, plans }: { cards: CategoryCard[]; scope: string; query: string; plans?: CategoryPlanFact[] }) {
+export function CategoryCards({
+  cards,
+  scope,
+  query,
+  plans,
+  rest,
+}: {
+  cards: CategoryCard[];
+  scope: string;
+  query: string;
+  plans?: CategoryPlanFact[];
+  /** «Прочее / Сети» — факт охвата вне карточек (регионы-каналы, товары вне категорий); карточки + плитка = итог охвата. */
+  rest?: CategoryRest | null;
+}) {
   const t = useT();
   const byCategory = new Map((plans ?? []).filter((p) => p.categoryId != null).map((p) => [String(p.categoryId), p]));
   return (
@@ -159,6 +180,7 @@ export function CategoryCards({ cards, scope, query, plans }: { cards: CategoryC
           {cards.map((c) => (
             <Card key={c.id} card={c} plan={byCategory.get(c.id)} href={withQuery(`/sales/assortment/category/${encodeURIComponent(c.id)}`, query)} />
           ))}
+          {rest && <RestCard rest={rest} />}
         </div>
       )}
       <Note>
@@ -166,8 +188,45 @@ export function CategoryCards({ cards, scope, query, plans }: { cards: CategoryC
           "SKU в категории — товары, которые продавались во вторичке с 1 января по конец выбранного месяца (признака «товар активен» в Linko нет; весь каталог Linko и товары, которые продавал только «Завод», сюда не входят). «Продаётся» — SKU, у которого в {scope} есть точка с положительной строкой (кг или сумма больше нуля); «молчат» — остальные, из них «пропало» — продавались в прошлом месяце. Доля по весу и дистрибуция (доля ТТ с покупкой, у которых чистый вес категории больше нуля) — от итога {scope}. Прогноз — по текущему темпу; «к прошлому мес.» — прогноз к факту всего прошлого месяца; у закрытого месяца их нет. Подтипы Linko («Помадка 0,5 кг» и т.п.) объединены с основной категорией.",
           { scope },
         )}
+        {rest && (
+          <>
+            {" "}
+            {t(
+              "Регионы-каналы («Урикзор», «Сети») и товары вне категорий в карточки не входят — они в плитке «Прочее / Сети», как в «Полевом контроле»: карточки вместе с ней дают итог.",
+            )}
+          </>
+        )}
       </Note>
     </Section>
+  );
+}
+
+/**
+ * Плитка «Прочее / Сети» (как в «Полевом контроле»): регионы-каналы — каждый своим именем — и товары вне категорий отчёта. Клика нет:
+ * это не категория, у неё нет артикулов.
+ */
+function RestCard({ rest }: { rest: CategoryRest }) {
+  const t = useT();
+  return (
+    <div className="flex h-full flex-col rounded-2xl border border-dashed border-line bg-surface p-5 text-left shadow-sm backdrop-blur-md">
+      <h3 className="truncate text-base font-semibold text-ink">{t("Прочее / Сети")}</h3>
+      <div className="mt-0.5 text-xs text-ink-3">{t("нет в карточках категорий — добивает их до итога")}</div>
+      <div className="mt-4 font-display text-[1.625rem] font-bold leading-none tracking-tight text-ink tabular-nums">
+        {kg(rest.factKg)} <span className="text-sm font-semibold text-ink-3">{t("кг")}</span>
+      </div>
+      <dl className="mt-4 grid grid-cols-3 gap-x-3 gap-y-3 border-t border-line pt-4 text-xs">
+        <Stat label={t("Выручка")} value={money(rest.revenue, t)} />
+      </dl>
+      {rest.parts.length > 0 && (
+        <div className="mt-auto flex flex-wrap gap-1.5 pt-4">
+          {rest.parts.map((p) => (
+            <span key={p.name} className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-ink-2 tabular-nums">
+              {t(p.name)} {kg(p.kg)} {t("кг")}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

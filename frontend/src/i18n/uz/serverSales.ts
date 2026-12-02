@@ -26,8 +26,11 @@ const dict: Dict = {
   "Мало данных": "Ma'lumot kam",
   "Мало с визита": "Tashrifdan kam",
   "{n} {visits} за месяц — меньше {min}, агент не оценивается.": "Oy davomida {n} {visits} — {min} tadan kam, agent baholanmaydi.",
-  "Конверсия {pct} против {median} у медианного агента региона: заказ на {withOrder} из {visits} {visitsWord}.": "Konversiya {pct}, mintaqaning median agentida — {median}: {visits} ta tashrifdan {withOrder} tasida buyurtma.",
-  "Конверсия {pct}: заказ на {withOrder} из {visits} {visitsWord}.": "Konversiya {pct}: {visits} ta tashrifdan {withOrder} tasida buyurtma.",
+  "Конверсия {pct} против {median} у медианного агента региона: {orders} {ordersWord} на {visits} {visitsWord}.": "Konversiya {pct}, mintaqaning median agentida — {median}: {visits} ta tashrifga {orders} ta buyurtma.",
+  "Конверсия {pct}: {orders} {ordersWord} на {visits} {visitsWord}.": "Konversiya {pct}: {visits} ta tashrifga {orders} ta buyurtma.",
+  "Заказов больше визитов": "Buyurtmalar tashriflardan ko'p",
+  "{orders} {ordersWord} на {visits} {visitsWord} — страйк {pct}: визиты записаны не все, конверсии этого ТП верить нельзя.":
+    "{visits} ta tashrifga {orders} ta buyurtma — strayk {pct}: tashriflar to'liq yozilmagan, bu TP konversiyasiga ishonib bo'lmaydi.",
   "{n} {visits} за месяц и ни одной продажи.": "Oy davomida {n} {visits} va birorta ham savdo yo'q.",
   // Суммы приходят как «229 тыс»: число и единица — отдельными подстановками, чтобы единица тоже перевелась.
   "{a} {aUnit} сум с визита против {b} {bUnit} у медианного агента региона.": "Tashrifdan {a} {aUnit} so'm, mintaqaning median agentida — {b} {bUnit}.",
