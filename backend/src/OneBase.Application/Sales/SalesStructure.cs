@@ -69,7 +69,7 @@ public static class SalesStructure
                 directionId = direction.Id;
             }
 
-            regionList.Add(new RegionInfo(StableId("sales-channel-region:" + name.ToLowerInvariant()), SalesOptions.ChannelBranchId(i), name, directionId, null, null));
+            regionList.Add(new RegionInfo(ChannelRegionId(name), SalesOptions.ChannelBranchId(i), name, directionId, null, null));
         }
 
         return new SalesStructureData(
@@ -80,6 +80,16 @@ public static class SalesStructure
     }
 
     /// <summary>Постоянный id из строки: у региона-канала нет строки в sales."Regions", а ссылки на его страницу не должны меняться.</summary>
+    /// <summary>Постоянный id региона-канала по названию (как в Build): по нему хранится план канала (sales."ChannelPlans").</summary>
+    public static Guid ChannelRegionId(string name) => StableId("sales-channel-region:" + name.Trim().ToLowerInvariant());
+
+    /// <summary>Регионы-каналы из Sales:ChannelRegions: id, название и виртуальный филиал (−1, −2 …); каналы без названия пропускаются.</summary>
+    public static IReadOnlyList<(Guid Id, string Name, long BranchId)> Channels(IReadOnlyList<SalesChannelRegion> channels) =>
+        channels.Select((c, i) => (c, i))
+            .Where(x => Clean(x.c.Name) is not null)
+            .Select(x => (ChannelRegionId(x.c.Name), x.c.Name.Trim(), SalesOptions.ChannelBranchId(x.i)))
+            .ToList();
+
     public static Guid StableId(string key) => new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

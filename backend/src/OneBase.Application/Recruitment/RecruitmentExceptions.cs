@@ -11,7 +11,8 @@ using OneBase.Domain.Work;
 namespace OneBase.Application.Recruitment;
 
 public sealed record ExceptionView(Guid Id, string Kind, string Message, Guid? CandidateId, string? CandidateName, Guid? VacancyId, string? VacancyCode,
-    Guid? ConversationId, string Status, DateTimeOffset CreatedAt, string? ResolvedBy, DateTimeOffset? ResolvedAt, string? Resolution);
+    Guid? ConversationId, string Status, DateTimeOffset CreatedAt, string? ResolvedBy, DateTimeOffset? ResolvedAt, string? Resolution,
+    string? VacancyTitle = null);
 
 public sealed record ResolveInput(string? Resolution, bool ReturnToAi);
 
@@ -109,12 +110,13 @@ public sealed class RecruitmentExceptions(IAppDbContext db, UserNotifier notifie
         var candidateIds = rows.Where(r => r.CandidateId != null).Select(r => r.CandidateId!.Value).Distinct().ToList();
         var names = await db.Candidates.AsNoTracking().Where(c => candidateIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.FullName, ct);
         var vacancyIds = rows.Where(r => r.VacancyId != null).Select(r => r.VacancyId!.Value).Distinct().ToList();
-        var codes = await db.Vacancies.AsNoTracking().Where(v => vacancyIds.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => "V" + v.Number, ct);
+        var codes = await db.Vacancies.AsNoTracking().Where(v => vacancyIds.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => new { Code = "V" + v.Number, v.Title }, ct);
         var resolvers = rows.Where(r => r.ResolvedById != null).Select(r => r.ResolvedById!.Value).Distinct().ToList();
         var users = await db.Users.AsNoTracking().Where(u => resolvers.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
         return rows.Select(e => new ExceptionView(e.Id, e.Kind, e.Message, e.CandidateId, e.CandidateId is { } c ? names.GetValueOrDefault(c) : null, e.VacancyId,
-            e.VacancyId is { } v ? codes.GetValueOrDefault(v) : null, e.ConversationId, e.Status.ToString(), e.CreatedAt,
-            e.ResolvedById is { } r ? users.GetValueOrDefault(r) : null, e.ResolvedAt, e.Resolution)).ToList();
+            e.VacancyId is { } v ? codes.GetValueOrDefault(v)?.Code : null, e.ConversationId, e.Status.ToString(), e.CreatedAt,
+            e.ResolvedById is { } r ? users.GetValueOrDefault(r) : null, e.ResolvedAt, e.Resolution,
+            e.VacancyId is { } vt ? codes.GetValueOrDefault(vt)?.Title : null)).ToList();
     }
 
     /// <summary>

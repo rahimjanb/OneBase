@@ -16,11 +16,18 @@ test("вся организация и без охвата — все вклад
   }
 });
 
-test("РМ и СВР: своя вторичка, агенты, ассортимент, планы, KPI, проблемные; страны — нет", () => {
+test("РМ и СВР: своя вторичка, агенты, ассортимент, планы, KPI, проблемные; страны — нет; РМ — ещё остаток, аутсток, акции, ДМП, «Система»", () => {
   for (const scope of [rm, sv]) {
     assert.deepEqual(["analytics", "agents", "assortment", "plans", "kpi", "problems"].map((t) => salesTabAllowed(t, scope)), [true, true, true, true, true, true]);
-    for (const tab of ["primary", "stock", "outstock", "promo", "dmp", "system", "skuSales", "pnl", "akt", "dso"]) assert.equal(salesTabAllowed(tab, scope), false, tab);
+    for (const tab of ["primary", "skuSales", "pnl", "akt", "dso"]) assert.equal(salesTabAllowed(tab, scope), false, tab);
   }
+  // Как сборка РМ «Полевого контроля»: свои регионы (сервер отдаёт только их); СВР — нет.
+  for (const tab of ["stock", "outstock", "promo", "dmp", "system"]) {
+    assert.equal(salesTabAllowed(tab, rm), true, tab);
+    assert.equal(salesTabAllowed(tab, sv), false, tab);
+  }
+  assert.equal(salesPathAllowed("/sales/stock", rm), true);
+  assert.equal(salesPathAllowed("/sales/outstock", sv), false);
   assert.equal(salesTabHref("analytics", "/sales", rm), "/sales/directions/d1");
   assert.equal(salesTabHref("analytics", "/sales", sv), "/sales/regions/r1");
   assert.equal(salesTabHref("kpi", "/sales/kpi", rm), "/sales/kpi");

@@ -49,7 +49,8 @@ public partial class SalesAnalyticsTests
         DateOnly? today = null,
         IReadOnlyList<StaffIndicator>? indicators = null,
         IReadOnlyDictionary<long, Guid>? kpiRegions = null,
-        IReadOnlyList<AkbPlanRow>? akbPlans = null) => new()
+        IReadOnlyList<AkbPlanRow>? akbPlans = null,
+        FlagThresholds? thresholds = null) => new()
     {
         Today = today ?? DateOnly.MaxValue,
         AkbPlans = akbPlans ?? [],
@@ -103,7 +104,7 @@ public partial class SalesAnalyticsTests
         Categories = categories ?? new Dictionary<long, string> { [1] = "Печенье" },
         MarketAssignments = [],
         Targets = new SalesTargets(0.7m, 1_439_000m, 125m, 4m),
-        Thresholds = new FlagThresholds(),
+        Thresholds = thresholds ?? new FlagThresholds(),
     };
 
     [Fact]
@@ -659,6 +660,41 @@ public partial class SalesAnalyticsTests
         Assert.Equal(300m, north.SilentPrevRevenue);
         Assert.Equal(2, north.New); // ТТ 11 и 12 — новые
         Assert.Equal(north.Base + republic.NotBought.Where(r => r.Id != North.ToString()).Sum(r => r.Base), republic.NotBoughtTotal!.Base);
+    }
+
+    /// <summary>
+    /// Раскрытие «Ещё не купили» до магазинов: молчащие точки региона, крупные по выручке сверху, с ТП (кто продал точке больше) и «что брал» —
+    /// товары по убыванию кг; с agent — только точки этого ТП (как строка ТП на странице региона).
+    /// </summary>
+    [Fact]
+    public void Silent_stores_of_a_region_show_the_agent_and_what_they_bought()
+    {
+        var previous = new[]
+        {
+            Line(5, 1, 10, branch: 101, kg: 1, revenue: 100, order: 90, month: 8), // купила и в сентябре
+            Line(6, 1, 20, branch: 101, kg: 1, revenue: 300, order: 91, month: 8), // молчит: ТП 1 (300 > 50)
+            new SaleLine(new DateOnly(2026, 8, 7), 2, 20, 101, 1, 200, 5, 50, 92), // та же точка, товар 200 — 5 кг у ТП 2
+            Line(8, 2, 30, branch: 101, kg: 2, revenue: 400, order: 93, month: 8), // молчит: ТП 2
+        };
+        var analytics = new SalesAnalytics(Data(previous));
+
+        var all = analytics.SilentStores(North);
+        Assert.Equal((3, 2), (all.Base, all.Silent));
+        Assert.Equal([30L, 20L], all.Markets.Select(m => m.MarketId));
+        var twenty = all.Markets[1];
+        Assert.Equal((6m, 350m, 2), (twenty.PrevKg, twenty.PrevRevenue, twenty.Sku));
+        Assert.Equal([200L, 100L], twenty.Items!.Select(i => i.ProductId)); // по кг: 5 кг, потом 1 кг
+        Assert.Equal(new[] { 100L, 200L }, all.Products.Keys.Order()); // названия — один раз на товар
+        Assert.False(all.Truncated);
+        Assert.NotNull(twenty.Agent);
+        Assert.NotEqual(twenty.Agent, all.Markets[0].Agent);
+
+        // Строка ТП 2: его база — точка 30 (точка 20 за ТП 1, он продал ей больше).
+        var agent = analytics.SilentStores(North, 2);
+        Assert.Equal((1, 1), (agent.Base, agent.Silent));
+        Assert.Equal(30L, Assert.Single(agent.Markets).MarketId);
+        var row = analytics.Region(North, new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 10), "kg", null).NotBought.Single(r => r.Id == "2");
+        Assert.Equal((row.Base, row.Silent), (agent.Base, agent.Silent));
     }
 
     [Fact]
@@ -1440,7 +1476,10 @@ public partial class SalesAnalyticsTests
             .ToList();
         var categories = new Dictionary<long, string> { [1] = "Бамбук", [2] = "Кекс", [3] = "Печенье" };
 
-        var problems = new SalesAnalytics(Data(current: current, visits: visits, agents: agents, categories: categories)).Problems(null, null, false);
+        // У каждого ТП регион из него одного — «категорий региона» (их продают хотя бы двое ТП) нет; условие региона здесь не проверяется.
+        var thresholds = new FlagThresholds { NarrowAssortmentRegionMin = 0 };
+        var problems = new SalesAnalytics(Data(current: current, visits: visits, agents: agents, categories: categories, thresholds: thresholds))
+            .Problems(null, null, false);
 
         Assert.Equal([1L, 2L], problems.Agents.Select(a => a.AgentId));
         Assert.Equal([1, 2], problems.Agents.Select(a => a.Rank!.Value));

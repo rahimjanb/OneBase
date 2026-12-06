@@ -293,8 +293,8 @@ public sealed partial class RecruitmentService
         return vacancy.Status is VacancyStatus.Open or VacancyStatus.Paused
             ? vacancy
             : throw new FieldValidationException(vacancy.Status == VacancyStatus.Draft
-                ? $"Вакансия {vacancy.Code} ещё черновик — откройте её, чтобы добавлять кандидатов."
-                : $"Вакансия {vacancy.Code} закрыта.");
+                ? $"Вакансия «{vacancy.Title}» ещё черновик — откройте её, чтобы добавлять кандидатов."
+                : $"Вакансия «{vacancy.Title}» закрыта.");
     }
 
     private void AddApplication(Guid candidateId, Guid vacancyId, string source, Guid? actorId, DateTimeOffset now)
@@ -452,7 +452,8 @@ public sealed partial class RecruitmentService
                 && x.Status != DocumentStatus.Received && x.Status != DocumentStatus.Rejected,
                 x.Status.ToString(), x.OcrStatus.ToString(), x.AnalysisStatus.ToString(), x.DetectedType, x.ContentType, x.PageCount, x.ProcessingError, x.Summary,
                 Documents.ResumeProfiles.Parse(x.Profile), applications.FirstOrDefault(a => a.Id == x.ApplicationId)?.Vacancy?.Code,
-                x.Sha256 is not null && SafeTypes.Contains(x.ContentType), x.ProcessedAt)).ToList(),
+                x.Sha256 is not null && SafeTypes.Contains(x.ContentType), x.ProcessedAt,
+                applications.FirstOrDefault(a => a.Id == x.ApplicationId)?.Vacancy?.Title)).ToList(),
             applications.Select(a => new ApplicationView(a.Id, a.VacancyId, a.Vacancy?.Code ?? "—", a.Vacancy?.Title ?? "—", a.Vacancy?.Status.ToString() ?? "—",
                 a.Stage.ToString(), a.Source, a.RejectReason, a.StageChangedAt,
                 events.Where(e => e.ApplicationId == a.Id).Select(e => new ApplicationEventView(e.FromStage?.ToString(), e.ToStage.ToString(), e.Comment,
@@ -747,7 +748,7 @@ public sealed partial class RecruitmentService
         var vacancy = await OpenVacancyAsync(input.VacancyId, ct);
         if (await db.CandidateApplications.AnyAsync(a => a.CandidateId == id && a.VacancyId == vacancy.Id, ct))
         {
-            throw new FieldConflictException($"Кандидат уже рассматривается на вакансию {vacancy.Code}.");
+            throw new FieldConflictException($"Кандидат уже рассматривается на вакансию «{vacancy.Title}».");
         }
 
         AddApplication(id, vacancy.Id, "manual", ctx.UserId, clock.GetUtcNow());

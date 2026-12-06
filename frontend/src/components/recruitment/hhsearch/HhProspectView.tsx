@@ -3,51 +3,50 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Ban, CheckCircle2, CircleHelp, Download, EyeOff, FileText, Loader2, Lock, MapPin, RotateCcw, Sparkles, ThumbsDown, ThumbsUp, UserPlus, XCircle } from "lucide-react";
+import {
+  Ban, CheckCircle2, ChevronDown, CircleHelp, Download, EyeOff, FileText, Loader2, Lock, Mail, Phone, RotateCcw, Sparkles, ThumbsUp, UserPlus, UserRound,
+  XCircle,
+} from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { ErrorText, textarea, useAction } from "@/components/recruitment/ui";
-import { useT } from "@/i18n/client";
+import { useLocale, useT } from "@/i18n/client";
 import {
   analysisLabel,
-  duration,
   eventLabel,
-  experienceText,
   hhSearchApi,
   money,
-  monthYear,
   prospectStatusLabel,
   recommendationLabel,
   recommendationTone,
   requirementStatusLabel,
   requirementTone,
   reviewLabel,
+  reviewReasonLabel,
   skillGroupLabel,
   openingStatusLabel,
+  eligibilityLabel,
+  eligibilityTone,
+  groupHint,
+  groupTone,
   type ContactQuote,
   type MatchView,
   type ProspectView,
   type ResumeEntry,
 } from "@/lib/hh-search";
-import { when } from "@/lib/recruitment";
-import { Breakdown, Bullets, CategoryPill, Fact, MatchRing, Pill } from "./parts";
+import { experienceLong, languageParts, monthsBetween, monthYearLong, placeLine, rawName } from "@/lib/hh-resume";
+import { day, when } from "@/lib/recruitment";
+import { IndustryAnalysis, MatchSummary } from "./MatchAnalysis";
+import { Breakdown, Bullets, CategoryPill, Fact, MatchRing, Pill, toneSoftOf } from "./parts";
 
-const TABS: [string, string][] = [
-  ["overview", "Обзор"],
-  ["personal", "Личная информация"],
-  ["experience", "Опыт работы"],
-  ["education", "Образование"],
-  ["skills", "Навыки"],
-  ["analysis", "AI-анализ"],
-  ["salary", "Зарплата и условия"],
-  ["original", "Оригинальное резюме"],
-  ["history", "История"],
-];
+/** Разделы под резюме; старые ссылки «?tab=…» открывают и прокручивают к нужному. */
+const SECTION_OF_TAB: Record<string, string> = { industry: "industry", analysis: "analysis", skills: "analysis", original: "original", history: "history" };
 
 /**
- * Подробная карточка найденного в базе HH: шапка (крупный процент соответствия выбранной вакансии, категория, полнота, рекомендация AI, факты)
- * и действия HR (полное резюме — с подтверждением расхода, AI-анализ, решение, в базу OneBase, скрыть), переключатель вакансий (оценка
- * относительно выбранной; «Оценить для другой вакансии»), девять вкладок. Недоступные данные не показываются как настоящие. Платные
- * контакты при открытии карточки не открываются.
+ * Карточка кандидата из базы HH — одной страницей, как резюме на hh.uz: шапка (имя после открытия контактов, город, переезд, командировки,
+ * отметки, контакты) и резюме (должность, ожидания, специализации, опыт работы по местам, навыки, о себе, языки, образование, дополнительно).
+ * Справа — оценка OneBase для выбранной вакансии (процент, группа, допуск, рекомендация AI, зарплата против вилки) и действия HR. Ниже резюме —
+ * отраслевой анализ и раскрывающиеся разделы: Match Score по критериям, AI-разбор, история, ответ API HH. Пол, возраст, фото и гражданство
+ * OneBase не загружает. Недоступные данные не показываются как настоящие; платные контакты при открытии карточки не открываются.
  */
 export function HhProspectView({ id }: { id: string }) {
   const t = useT();
@@ -59,12 +58,17 @@ export function HhProspectView({ id }: { id: string }) {
   const [quote, setQuote] = useState<ContactQuote | null>(null);
   const [confirmCheck, setConfirmCheck] = useState(false);
   const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
+  const [section] = useState(() => SECTION_OF_TAB[params.get("tab") ?? ""] ?? null);
   const { busy, error, run } = useAction();
-  const tab = params.get("tab") ?? "overview";
+  const loaded = v != null;
 
   useEffect(() => {
     run("load", async () => setV(await hhSearchApi.prospect(id)));
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (loaded && section) document.getElementById(`hh-${section}`)?.scrollIntoView({ block: "start" });
+  }, [loaded, section]);
 
   // AI-анализ в очереди — обновлять, пока не будет готов.
   const pending = v?.matches.some((m) => m.analysisStatus === "Pending" && m.analysisNote?.startsWith("В очереди"));
@@ -78,6 +82,7 @@ export function HhProspectView({ id }: { id: string }) {
     const next = new URLSearchParams(params);
     if (value) next.set(k, value);
     else next.delete(k);
+    next.delete("tab");
     router.replace(`${pathname}?${next.toString()}`, { scroll: false });
   };
 
@@ -85,15 +90,16 @@ export function HhProspectView({ id }: { id: string }) {
 
   const match = v.matches.find((m) => m.vacancyId === params.get("vacancy")) ?? v.matches[0] ?? null;
   const entry = (match && v.resumes.find((r) => r.id === match.resumeRowId)) ?? v.resumes[0];
-  const r = entry.data;
-  const name = v.contacts?.fullName ?? null;
   const act = (key: string, fn: () => Promise<ProspectView | void>) => run(key, async () => {
     const next = await fn();
     setV(next ?? (await hhSearchApi.prospect(id)));
   });
 
   const uncertain = v.opening?.status === "Uncertain" || (v.opening?.status === "Sending" && Date.now() - new Date(v.opening.at).getTime() > 120_000);
-  const canAskContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain;
+  // Активное «Открыть контакт» — только у кандидата, допущенного отраслевым анализом (или HR после ручной проверки).
+  const eligible = match?.eligibility === "eligible";
+  const canAskContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain && eligible;
+  const lockedContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain && !eligible && !!match?.eligibility;
   const askContacts = () => run("quote", async () => setQuote(await hhSearchApi.contactsQuote(id, match?.vacancyId ?? null)));
   const openContacts = () => {
     const vacancyId = quote?.vacancyId ?? null;
@@ -115,202 +121,125 @@ export function HhProspectView({ id }: { id: string }) {
 
   return (
     <div className="space-y-4">
-      {/* Шапка */}
-      <section className="rounded-[14px] border border-line bg-surface p-5 max-md:p-4">
-        <div className="flex flex-wrap gap-5">
-          <div className="flex flex-col items-center gap-1.5">
-            <MatchRing score={match?.score ?? null} size={96} preliminary={match?.basis === "short"} />
-            {match?.score != null && <CategoryPill score={match.score} />}
-          </div>
-          <div className="min-w-[240px] flex-1">
-            <h2 className="text-[20px] font-semibold text-ink">{name ?? r.title ?? t("Резюме без названия")}</h2>
-            {name && r.title && <p className="text-[14px] text-ink-2">{r.title}</p>}
-            <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
-              {r.area && (
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="size-3.5 text-ink-4" />
-                  {r.area}
-                </span>
-              )}
-              <span>{t("опыт {x}", { x: experienceText(r.experienceMonths) })}</span>
-              <span>{t("ожидания: {x}", { x: r.salaryAmount != null ? money(r.salaryAmount, r.salaryCurrency) : t("не указаны") })}</span>
-            </p>
-            <p className="mt-2 flex flex-wrap gap-1">
-              <Pill tone={v.status === "New" ? "accent" : "neutral"}>{t(prospectStatusLabel[v.status])}</Pill>
-              {match && <Pill tone={match.review === "Rejected" ? "bad" : match.review === "New" ? "neutral" : "ok"}>{t(reviewLabel[match.review])}</Pill>}
-              {match?.basis === "short" && <Pill tone="warn">{t("предварительно — по краткому резюме")}</Pill>}
-              {match?.completeness != null && (
-                <Pill tone={match.completeness >= 50 ? "ok" : match.completeness >= 40 ? "warn" : "bad"}>
-                  {t("полнота анализа {n}%", { n: match.completeness })}
-                </Pill>
-              )}
-              {match?.unconfirmed != null && match.unconfirmed > 0 && <Pill tone="warn">{t("неподтверждённых критериев: {n}", { n: match.unconfirmed })}</Pill>}
-              {v.doNotContact && (
-                <Pill tone="bad">
-                  <Ban className="size-3" />
-                  {t("запрет связи")}
-                </Pill>
-              )}
-              {v.candidateId && (
-                <Link href={`/hr/recruitment/candidates/${v.candidateId}`} className="inline-flex">
-                  <Pill tone="ok">{t("в базе OneBase — открыть карточку")}</Pill>
-                </Link>
-              )}
-            </p>
-            {match?.recommendation && (
-              <p className="mt-2 text-[13px] text-ink">
-                <span className="text-ink-3">{t("Рекомендация AI")}: </span>
-                <Pill tone={recommendationTone[match.recommendation]}>{t(recommendationLabel[match.recommendation])}</Pill>
-                {match.details?.recommendationText && <span className="ml-1.5 text-ink-2">{match.details.recommendationText}</span>}
-              </p>
-            )}
-            {match && match.analysisStatus !== "Done" && (
-              <p className={`mt-2 text-[13px] ${match.analysisStatus === "Failed" ? "text-bad" : "text-ink-3"}`}>
-                {t(analysisLabel[match.analysisStatus])}
-                {match.analysisNote && `: ${match.analysisNote}`}
-              </p>
-            )}
-          </div>
-        </div>
+      <ResumeHeader v={v} entry={entry}>
+        <Contacts v={v} m={match} busy={busy} onAsk={canAskContacts ? askContacts : undefined} locked={lockedContacts}
+          onCheck={uncertain && v.canOpenContacts ? () => setConfirmCheck(true) : undefined} uncertain={uncertain} />
+      </ResumeHeader>
 
-        {/* Действия */}
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
-          {canAskContacts && (
-            <button type="button" className={primary} disabled={!!busy} onClick={askContacts}>
-              {busy === "quote" || busy === "contacts" ? <Loader2 className="size-4 animate-spin" /> : <Lock className="size-4" />}
-              {t("Открыть контакты HeadHunter")}
-            </button>
-          )}
-          {r.siteUrl && (
-            <a href={r.siteUrl} target="_blank" rel="noopener noreferrer" className={button}>
-              <FileText className="size-4" />
-              {t("Резюме на hh.uz")}
-            </a>
-          )}
-          {v.canManage && !entry.full && (
-            <button type="button" className={button} disabled={!!busy || v.fullLeftToday <= 0} onClick={() => setConfirmFull(true)}
-              title={v.fullLeftToday <= 0 ? t("Суточное число полных резюме исчерпано") : undefined}>
-              <Download className="size-4" />
-              {t("Загрузить полное резюме")}
-            </button>
-          )}
-          {v.canManage && match && v.aiAllowed && (
-            <button type="button" className={button} disabled={!!busy} onClick={() => act("analyze", () => hhSearchApi.analyze(match.id))}>
-              {busy === "analyze" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-              {match.analysisStatus === "Done" ? t("Пересчитать AI-оценку") : t("Проанализировать")}
-            </button>
-          )}
-          {v.canManage && match && match.review !== "Added" && (
-            <>
-              {match.review !== "Shortlisted" && (
-                <button type="button" className={button} disabled={!!busy} onClick={() => act("review", () => hhSearchApi.review(id, match.id, "shortlisted", null))}>
-                  <ThumbsUp className="size-4" />
-                  {t("Отобрать для проверки")}
-                </button>
-              )}
-              {match.review !== "Rejected" && (
-                <button type="button" className={button} disabled={!!busy} onClick={() => act("review", () => hhSearchApi.review(id, match.id, "rejected", null))}>
-                  <ThumbsDown className="size-4" />
-                  {t("Не подходит")}
-                </button>
-              )}
-              {match.review !== "New" && (
-                <button type="button" className={button} disabled={!!busy} onClick={() => act("review", () => hhSearchApi.review(id, match.id, "new", null))}>
-                  <RotateCcw className="size-4" />
-                  {t("Снять решение")}
-                </button>
-              )}
-            </>
-          )}
-          {v.canManage && (!v.candidateId || (match && match.review !== "Added")) && (
-            <button type="button" className={primary} disabled={!!busy || v.doNotContact}
-              title={v.doNotContact ? t("По этому человеку действует запрет связи") : undefined}
-              onClick={() => run("base", async () => {
-                const res = await hhSearchApi.addToBase(id, match?.vacancyId ?? null);
-                router.push(`/hr/recruitment/candidates/${res.candidateId}`);
-              })}>
-              {busy === "base" ? <Loader2 className="size-4 animate-spin" /> : <UserPlus className="size-4" />}
-              {match ? t("В базу OneBase и к вакансии {code}", { code: match.vacancyCode }) : t("Добавить в базу OneBase")}
-            </button>
-          )}
-          {v.canManage && (
-            <button type="button" className={button} disabled={!!busy} onClick={() => act("dismiss", () => hhSearchApi.dismiss(id, v.status !== "Dismissed"))}>
-              <EyeOff className="size-4" />
-              {v.status === "Dismissed" ? t("Вернуть в список") : t("Скрыть")}
-            </button>
-          )}
-        </div>
-        {uncertain && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
-            <span>
-              {t("Открытие контактов осталось без ответа HH ({when}) — контакт мог быть списан. Повторно вслепую не открываем.", { when: when(v.opening!.at) })}
-            </span>
-            {v.canOpenContacts && (
-              <button type="button" className={button} disabled={!!busy} onClick={() => setConfirmCheck(true)}>
-                {busy === "check" ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />}
-                {t("Проверить, открылись ли контакты")}
-              </button>
-            )}
-          </div>
-        )}
-        {notice && (
-          <p className={`mt-3 rounded-xl px-3 py-2 text-[13px] ${notice.tone === "ok" ? "bg-ok-soft text-ok" : notice.tone === "warn" ? "bg-warn-soft text-warn" : "bg-bad-soft text-bad"}`} role="status">
-            {notice.text}
-          </p>
-        )}
-        <ErrorText error={error} />
-      </section>
-
-      {/* Вакансии */}
-      <section className="flex flex-wrap items-center gap-2" aria-label={t("Вакансии")}>
-        <span className="text-[13px] text-ink-3">{t("Соответствие вакансии")}:</span>
-        {v.matches.map((m) => (
-          <button key={m.id} type="button" onClick={() => setParam("vacancy", m.vacancyId)} aria-pressed={m.id === match?.id}
-            className={`inline-flex items-center gap-2 rounded-[10px] border px-3 py-1.5 text-[13px] ${m.id === match?.id ? "border-accent bg-accent-soft text-ink" : "border-line bg-surface text-ink-2 hover:border-accent/60"}`}>
-            <span className="font-medium">{m.vacancyCode}</span>
-            <span className="max-w-[220px] truncate">{m.vacancyTitle}</span>
-            <b className="tabular-nums">{m.score != null ? `${m.score}%` : "—"}</b>
-          </button>
-        ))}
-        {v.canManage && (
-          <span className="w-full sm:w-[320px]">
-          <select className={field} value="" disabled={!!busy}
-            onChange={(e) => e.target.value && act("vacancy", async () => {
-              const vacancyId = e.target.value;
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {/* Оценка OneBase и действия HR — справа; на телефоне — сразу под шапкой */}
+        <aside className="space-y-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1" aria-label={t("Оценка OneBase")}>
+          <Evaluation v={v} m={match} busy={busy} onVacancy={(vacancyId) => setParam("vacancy", vacancyId)}
+            onAddVacancy={(vacancyId) => act("vacancy", async () => {
               await hhSearchApi.addVacancy(id, vacancyId);
               setParam("vacancy", vacancyId);
-            })}>
-            <option value="">{t("Оценить для другой вакансии…")}</option>
-            {v.openVacancies.filter((o) => !v.matches.some((m) => m.vacancyId === o.id)).map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.code} · {o.title}
-              </option>
-            ))}
-          </select>
-          </span>
-        )}
-      </section>
+            })} />
+          <section className="space-y-2 rounded-[14px] border border-line bg-surface p-4" aria-label={t("Действия")}>
+            {v.canManage && (!v.candidateId || (match && match.review !== "Added")) && (
+              <button type="button" className={`${primary} w-full justify-center`} disabled={!!busy || v.doNotContact}
+                title={v.doNotContact ? t("По этому человеку действует запрет связи") : undefined}
+                onClick={() => run("base", async () => {
+                  const res = await hhSearchApi.addToBase(id, match?.vacancyId ?? null);
+                  router.push(`/hr/recruitment/candidates/${res.candidateId}`);
+                })}>
+                {busy === "base" ? <Loader2 className="size-4 animate-spin" /> : <UserPlus className="size-4" />}
+                <span className="truncate">{match ? t("В базу OneBase и к этой вакансии") : t("Добавить в базу OneBase")}</span>
+              </button>
+            )}
+            {v.canManage && match && match.review !== "Added" && (
+              <>
+                {match.review !== "Shortlisted" && (
+                  <button type="button" className={`${button} w-full`} disabled={!!busy} onClick={() => act("review", () => hhSearchApi.review(id, match.id, "shortlisted", null))}>
+                    <ThumbsUp className="size-4" />
+                    {t("Отобрать для проверки")}
+                  </button>
+                )}
+                {match.review !== "Rejected" && (
+                  <label className="block">
+                    <span className="sr-only">{t("Не подходит — причина")}</span>
+                    <select className={`${button} w-full pr-8`} value="" disabled={!!busy} aria-label={t("Не подходит — причина")}
+                      onChange={(e) => e.target.value && act("review", () => hhSearchApi.review(id, match.id, "rejected", null, e.target.value))}>
+                      <option value="">{t("Не подходит — причина…")}</option>
+                      {Object.entries(reviewReasonLabel).map(([k, l]) => (
+                        <option key={k} value={k}>
+                          {t(l)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {match.review !== "New" && (
+                  <button type="button" className={`${button} w-full`} disabled={!!busy} onClick={() => act("review", () => hhSearchApi.review(id, match.id, "new", null))}>
+                    <RotateCcw className="size-4" />
+                    {t("Снять решение")}
+                  </button>
+                )}
+              </>
+            )}
+            {v.canManage && match && v.aiAllowed && (
+              <button type="button" className={`${button} w-full`} disabled={!!busy} onClick={() => act("analyze", () => hhSearchApi.analyze(match.id))}>
+                {busy === "analyze" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                {match.analysisStatus === "Done" ? t("Пересчитать AI-оценку") : t("Проанализировать")}
+              </button>
+            )}
+            {v.canManage && !entry.full && (
+              <button type="button" className={`${button} w-full`} disabled={!!busy || v.fullLeftToday <= 0} onClick={() => setConfirmFull(true)}
+                title={v.fullLeftToday <= 0 ? t("Суточное число полных резюме исчерпано") : undefined}>
+                <Download className="size-4" />
+                {t("Загрузить полное резюме")}
+              </button>
+            )}
+            {entry.data.siteUrl && (
+              <a href={entry.data.siteUrl} target="_blank" rel="noopener noreferrer" className={`${button} w-full`}>
+                <FileText className="size-4" />
+                {t("Резюме на hh.uz")}
+              </a>
+            )}
+            {v.canManage && (
+              <button type="button" className={`${button} w-full`} disabled={!!busy} onClick={() => act("dismiss", () => hhSearchApi.dismiss(id, v.status !== "Dismissed"))}>
+                <EyeOff className="size-4" />
+                {v.status === "Dismissed" ? t("Вернуть в список") : t("Скрыть")}
+              </button>
+            )}
+            {notice && (
+              <p className={`rounded-xl px-3 py-2 text-[13px] ${notice.tone === "ok" ? "bg-ok-soft text-ok" : notice.tone === "warn" ? "bg-warn-soft text-warn" : "bg-bad-soft text-bad"}`} role="status">
+                {notice.text}
+              </p>
+            )}
+            <ErrorText error={error} />
+          </section>
+        </aside>
 
-      {/* Вкладки */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible" role="tablist">
-        {TABS.map(([key, label]) => (
-          <button key={key} role="tab" aria-selected={tab === key} className={`${tab === key ? primary : button} shrink-0`} onClick={() => setParam("tab", key === "overview" ? null : key)}>
-            {t(label)}
-          </button>
-        ))}
+        <div className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-1">
+          <ResumeBody entry={entry} m={match} />
+
+          {/* Отраслевой анализ выбранной вакансии: группа, допуск, «почему», ручная проверка HR */}
+          <div id="hh-summary" className="scroll-mt-4">
+            <MatchSummary m={match} canManage={v.canManage} busy={busy} hasFull={entry.full}
+              onDecide={(decision, note) => match && act("eligibility", async () => {
+                await hhSearchApi.eligibility(match.id, decision, note);
+              })}
+              onFull={v.fullLeftToday > 0 ? () => setConfirmFull(true) : undefined} />
+          </div>
+
+          {match?.breakdown && (
+            <Section id="hh-industry" title="Match Score по критериям и отраслевой профиль" open={section === "industry"}
+              hint={t("Match Score {n}% · группа {g}", { n: match.breakdown.score, g: match.breakdown.group })}>
+              <IndustryAnalysis m={match} />
+            </Section>
+          )}
+          <Section id="hh-analysis" title="AI-разбор резюме" open={section === "analysis"}
+            hint={!match ? undefined : match.details ? t("AI Match Score {n}% · оценка v{v}", { n: match.score ?? 0, v: match.version }) : t(analysisLabel[match.analysisStatus])}>
+            <Analysis m={match} entry={entry} />
+          </Section>
+          <Section id="hh-history" title="История и комментарии" open hint={t("записей: {n}", { n: v.events.length })}>
+            <History v={v} onComment={(text) => act("comment", () => hhSearchApi.comment(id, text))} busy={!!busy} />
+          </Section>
+          <Section id="hh-original" title="Ответ API HH" open={section === "original"} hint={`ID ${entry.resumeId}`}>
+            <Original entry={entry} />
+          </Section>
+        </div>
       </div>
-
-      <section className="rounded-[14px] border border-line bg-surface p-5 max-md:p-4" role="tabpanel">
-        {tab === "overview" && <Overview v={v} m={match} entry={entry} name={name} />}
-        {tab === "personal" && <Personal v={v} entry={entry} onOpen={canAskContacts ? askContacts : undefined} />}
-        {tab === "experience" && <Experience entry={entry} m={match} />}
-        {tab === "education" && <EducationTab entry={entry} />}
-        {tab === "skills" && <Skills entry={entry} m={match} />}
-        {tab === "analysis" && <Analysis m={match} />}
-        {tab === "salary" && <Salary entry={entry} m={match} />}
-        {tab === "original" && <Original entry={entry} />}
-        {tab === "history" && <History v={v} onComment={(text) => act("comment", () => hhSearchApi.comment(id, text))} busy={!!busy} />}
-      </section>
 
       {confirmFull && (
         <Confirm
@@ -332,7 +261,10 @@ export function HhProspectView({ id }: { id: string }) {
           onCancel={() => setQuote(null)} onConfirm={quote.canOpen ? openContacts : () => setQuote(null)}>
           <dl className="space-y-1.5">
             <div><dt className="inline text-ink-3">{t("Кандидат")}: </dt><dd className="inline text-ink">{[quote.title, quote.area].filter(Boolean).join(", ") || "—"}</dd></div>
-            <div><dt className="inline text-ink-3">{t("Вакансия")}: </dt><dd className="inline text-ink">{quote.vacancyCode ? `${quote.vacancyCode} · ${quote.vacancyTitle}` : "—"}{quote.score != null && ` · ${quote.score}%`}</dd></div>
+            <div><dt className="inline text-ink-3">{t("Вакансия")}: </dt><dd className="inline text-ink">{quote.vacancyTitle ?? "—"}{quote.score != null && ` · ${quote.score}%`}</dd></div>
+            {quote.eligibility && (
+              <div><dt className="inline text-ink-3">{t("Допуск по отраслевому анализу")}: </dt><dd className="inline text-ink">{t(eligibilityLabel[quote.eligibility])}{quote.group && ` · ${t("группа {g}", { g: quote.group })}`}{quote.confidence != null && ` · ${t("достоверность {n}%", { n: quote.confidence })}`}</dd></div>
+            )}
             {(quote.recommendation || quote.reason) && (
               <div><dt className="inline text-ink-3">{t("Причина рекомендации AI")}: </dt><dd className="inline text-ink">{[quote.recommendation, quote.reason].filter(Boolean).join(" — ")}</dd></div>
             )}
@@ -361,256 +293,471 @@ export function HhProspectView({ id }: { id: string }) {
   );
 }
 
-function Overview({ v, m, entry, name }: { v: ProspectView; m: MatchView | null; entry: ResumeEntry; name: string | null }) {
+/** Шапка как на hh.uz: заглушка вместо фото, имя (после открытия контактов), город и готовность к переезду, отметки, контакты. */
+function ResumeHeader({ v, entry, children }: { v: ProspectView; entry: ResumeEntry; children: React.ReactNode }) {
   const t = useT();
   const r = entry.data;
-  const d = m?.details;
+  const name = v.contacts?.fullName ?? null;
+  const place = placeLine([r.area, r.relocation, r.businessTrips]);
+  const searchStatus = rawName(entry.raw, "job_search_status");
+  const phoneVerified = v.contacts?.contacts.some((c) => c.kind !== "email" && c.verified) ?? false;
   return (
-    <div className="space-y-5">
-      {m && (
-        <div className="rounded-xl bg-muted/40 p-4">
-          <p className="text-[13px] font-semibold text-ink">{t("Заключение AI")}</p>
-          <dl className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <Fact label="Кандидат">{name ?? t("ФИО скрыто до открытия контактов")}</Fact>
-            <Fact label="Вакансия">
-              {m.vacancyCode} · {m.vacancyTitle}
-            </Fact>
-            <Fact label="Опыт">{experienceText(r.experienceMonths)}</Fact>
-            <Fact label="AI Match Score">{m.score != null ? `${m.score}%` : t("не оценено")}</Fact>
-          </dl>
-          {m.summary ? <p className="mt-3 text-[14px] leading-relaxed text-ink">{m.summary}</p> : <p className="mt-3 text-[13px] text-ink-3">{t("AI-оценки пока нет.")}</p>}
-          {d && (
-            <div className="mt-3 grid gap-4 sm:grid-cols-2">
-              <Bullets title="Сильные стороны" items={d.strengths} tone="ok" />
-              <Bullets title="Что проверить" items={d.toVerify} tone="warn" />
-            </div>
-          )}
-          {m.recommendation && (
-            <p className="mt-3 text-[13px]">
-              <span className="text-ink-3">{t("Рекомендация AI")}: </span>
-              <b className="text-ink">{t(recommendationLabel[m.recommendation])}</b>
-              {d?.recommendationText && <span className="text-ink-2"> — {d.recommendationText}</span>}
-              <span className="block text-[12px] text-ink-4">{t("Решение о кандидате принимает HR.")}</span>
-            </p>
-          )}
+    <section className="rounded-[14px] border border-line bg-surface p-6 max-md:p-4" aria-label={t("Кандидат")}>
+      <div className="flex gap-5 max-sm:flex-col max-sm:gap-3">
+        <span className="grid size-24 shrink-0 place-items-center rounded-2xl bg-muted text-ink-4 max-sm:size-16" aria-hidden>
+          <UserRound className="size-12 max-sm:size-9" strokeWidth={1.25} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[24px] font-semibold leading-tight text-ink max-sm:text-[20px]">{name ?? t("Кандидат")}</h2>
+          {place && <p className="mt-1.5 text-[15px] text-ink">{place}</p>}
+          <p className="mt-3 flex flex-wrap gap-2">
+            {r.updatedAt && <Tag>{t("Обновлено {d}", { d: day(r.updatedAt) })}</Tag>}
+            {searchStatus && <Tag tone="warn">{searchStatus}</Tag>}
+            {phoneVerified && (
+              <Tag tone="ok">
+                <CheckCircle2 className="size-3.5" />
+                {t("Телефон подтверждён")}
+              </Tag>
+            )}
+            <Tag>{entry.full ? t("Полное резюме") : t("Краткое резюме из выдачи поиска")}</Tag>
+            <Tag>{t("Найден в OneBase {d}", { d: day(v.firstFoundAt) })}</Tag>
+          </p>
+          {children}
         </div>
-      )}
-      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Fact label="Название резюме">{r.title ?? "—"}</Fact>
-        <Fact label="Желаемая должность">{r.title ?? "—"}</Fact>
-        <Fact label="Город">{r.area ?? "—"}</Fact>
-        <Fact label="Опыт">{experienceText(r.experienceMonths)}</Fact>
-        <Fact label="Зарплатные ожидания">{r.salaryAmount != null ? money(r.salaryAmount, r.salaryCurrency) : t("не указаны")}</Fact>
-        <Fact label="Подходящая вакансия OneBase">{m ? `${m.vacancyCode} · ${m.vacancyTitle}` : "—"}</Fact>
-        <Fact label="Резюме опубликовано">{r.createdAt ? when(r.createdAt) : "—"}</Fact>
-        <Fact label="Резюме обновлено">{r.updatedAt ? when(r.updatedAt) : "—"}</Fact>
-        <Fact label="Найден в OneBase">{when(v.firstFoundAt)}</Fact>
-        <Fact label="Оригинальное резюме">
-          {r.siteUrl ? (
-            <a className="text-accent-strong hover:underline" href={r.siteUrl} target="_blank" rel="noopener noreferrer">
-              {t("открыть на hh.uz")}
-            </a>
-          ) : (
-            "—"
-          )}
-        </Fact>
-        <Fact label="Данные">{entry.full ? t("полное резюме") : t("краткое резюме из выдачи поиска")}</Fact>
-      </dl>
-    </div>
+      </div>
+    </section>
   );
 }
 
-function Personal({ v, entry, onOpen }: { v: ProspectView; entry: ResumeEntry; onOpen?: () => void }) {
+function Tag({ tone, children }: { tone?: "ok" | "warn"; children: React.ReactNode }) {
+  const color = tone === "ok" ? "bg-ok-soft text-ok" : tone === "warn" ? "bg-warn-soft text-warn" : "bg-muted text-ink-2";
+  return <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] ${color}`}>{children}</span>;
+}
+
+/** Контакты в шапке: открытые — телефоны и почта; закрытые — почему и кнопка платного открытия (только допущенному кандидату). */
+function Contacts({ v, m, busy, onAsk, locked, onCheck, uncertain }: {
+  v: ProspectView;
+  m: MatchView | null;
+  busy: string | null;
+  onAsk?: () => void;
+  locked: boolean;
+  onCheck?: () => void;
+  uncertain: boolean;
+}) {
   const t = useT();
-  const r = entry.data;
-  const list = (items: string[]) => (items.length > 0 ? items.join(", ") : t("не указано"));
+  if (v.contacts) {
+    return (
+      <div className="mt-4 border-t border-line pt-4">
+        <ul className="space-y-1.5 text-[15px] text-ink">
+          {v.contacts.contacts.map((c) => (
+            <li key={`${c.kind}-${c.value}`} className="flex flex-wrap items-center gap-2">
+              {c.kind === "email" ? <Mail className="size-4 text-ink-3" /> : <Phone className="size-4 text-ink-3" />}
+              <a className="hover:underline" href={c.kind === "email" ? `mailto:${c.value}` : `tel:${(c.value ?? "").replace(/[^\d+]/g, "")}`}>{c.value}</a>
+              {c.verified && <span className="inline-flex items-center gap-1 text-[12px] text-ok"><CheckCircle2 className="size-3.5" />{t("подтверждён")}</span>}
+            </li>
+          ))}
+          {v.contacts.sites.map((s) => (
+            <li key={s} className="text-[14px] text-ink-2">{s}</li>
+          ))}
+        </ul>
+        <p className="mt-2 text-[12px] text-ink-3">{t("Контакты открыты {when}{by}", { when: v.contactsOpenedAt ? when(v.contactsOpenedAt) : "—", by: v.contactsOpenedBy ? ` · ${v.contactsOpenedBy}` : "" })}</p>
+      </div>
+    );
+  }
   return (
-    <div className="space-y-4">
-      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Fact label="ФИО">{v.contacts?.fullName ?? <span className="text-ink-3">{t("скрыто до открытия контактов")}</span>}</Fact>
-        <Fact label="Город">{r.area ?? t("не указан")}</Fact>
-        <Fact label="Желаемая должность">{r.title ?? t("не указана")}</Fact>
-        <Fact label="Зарплатные ожидания">{r.salaryAmount != null ? money(r.salaryAmount, r.salaryCurrency) : t("не указаны")}</Fact>
-        <Fact label="Тип занятости">{list(r.employments)}</Fact>
-        <Fact label="График">{list(r.schedules)}</Fact>
-        <Fact label="Формат работы">{list(r.workFormats)}</Fact>
-        <Fact label="Готовность к переезду">{r.relocation ? `${r.relocation}${r.relocationAreas.length ? `: ${r.relocationAreas.join(", ")}` : ""}` : t("не указана")}</Fact>
-        <Fact label="Командировки">{r.businessTrips ?? t("не указано")}</Fact>
-      </dl>
-      <div className="rounded-xl border border-line p-4">
-        <p className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-          <Lock className="size-4 text-ink-3" />
-          {t("Контакты")}
+    <div className="mt-4 space-y-2 border-t border-line pt-4 text-[13px] text-ink-2">
+      <p className="flex items-start gap-2">
+        <Lock className="mt-0.5 size-4 shrink-0 text-ink-3" />
+        <span>
+          {v.doNotContact
+            ? t("По этому человеку действует запрет связи — контакты не открываются.")
+            : v.contactsHidden
+              ? t("Соискатель скрыл телефоны и почту — открывать контакты бессмысленно (HH всё равно спишет оплату).")
+              : t("ФИО, телефон и почта скрыты. Открытие контактов в HH платное — только кнопкой HR с подтверждением.")}
+        </span>
+      </p>
+      {v.opening && (
+        <p className="text-ink-3">
+          {t("Последнее открытие: {status} · {when}{by}", { status: t(openingStatusLabel[v.opening.status]), when: when(v.opening.at), by: v.opening.user ? ` · ${v.opening.user}` : "" })}
+          {v.opening.error && <span className="block">{v.opening.error}</span>}
         </p>
-        {v.contacts ? (
-          <ul className="mt-2 space-y-1 text-[14px] text-ink">
-            {v.contacts.contacts.map((c) => (
-              <li key={`${c.kind}-${c.value}`}>
-                {c.value} <span className="text-[12px] text-ink-3">({c.kind}{c.verified ? `, ${t("подтверждён")}` : ""})</span>
-              </li>
-            ))}
-            {v.contacts.sites.map((s) => (
-              <li key={s} className="text-ink-2">{s}</li>
-            ))}
-            <li className="text-[12px] text-ink-3">{t("Открыты {when}{by}", { when: v.contactsOpenedAt ? when(v.contactsOpenedAt) : "—", by: v.contactsOpenedBy ? ` · ${v.contactsOpenedBy}` : "" })}</li>
-          </ul>
-        ) : (
-          <div className="mt-1 space-y-2 text-[13px] text-ink-3">
-            <p>
-              {v.contactsHidden
-                ? t("Соискатель скрыл телефоны и почту — открывать контакты бессмысленно (HH всё равно спишет оплату).")
-                : t("Контакты не открыты. Открытие контактов в HH платное и выполняется только кнопкой HR с подтверждением.")}
-            </p>
-            {v.opening && (
-              <p>
-                {t("Последнее открытие: {status} · {when}{by}", { status: t(openingStatusLabel[v.opening.status]), when: when(v.opening.at), by: v.opening.user ? ` · ${v.opening.user}` : "" })}
-                {v.opening.error && <span className="block">{v.opening.error}</span>}
-              </p>
-            )}
-            {!v.canOpenContacts && !v.contactsHidden && <p>{t("Открывать платные контакты может сотрудник с правом «Подбор персонала: открытие платных контактов HH».")}</p>}
-            {onOpen && (
-              <button type="button" className={primary} onClick={onOpen}>
-                <Lock className="size-4" />
-                {t("Открыть контакты HeadHunter")}
-              </button>
-            )}
-          </div>
+      )}
+      {uncertain && (
+        <p className="rounded-xl border border-warn/40 bg-warn-soft px-3 py-2 text-warn">
+          {t("Открытие контактов осталось без ответа HH ({when}) — контакт мог быть списан. Повторно вслепую не открываем.", { when: when(v.opening!.at) })}
+        </p>
+      )}
+      {!v.canOpenContacts && !v.contactsHidden && !v.doNotContact && (
+        <p className="text-ink-3">{t("Открывать платные контакты может сотрудник с правом «Подбор персонала: открытие платных контактов HH».")}</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {onAsk && (
+          <button type="button" className={primary} disabled={!!busy} onClick={onAsk}>
+            {busy === "quote" || busy === "contacts" ? <Loader2 className="size-4 animate-spin" /> : <Lock className="size-4" />}
+            {t("Открыть контакты HeadHunter")}
+          </button>
+        )}
+        {locked && m?.eligibility && (
+          <a href="#hh-summary" className={`inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-[13px] ${toneSoftOf(eligibilityTone[m.eligibility])}`}
+            title={m.eligibilityReason ?? undefined}>
+            <Lock className="size-4" />
+            {t("Платные контакты: {x}", { x: t(eligibilityLabel[m.eligibility]) })}
+          </a>
+        )}
+        {onCheck && (
+          <button type="button" className={button} disabled={!!busy} onClick={onCheck}>
+            {busy === "check" ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />}
+            {t("Проверить, открылись ли контакты")}
+          </button>
         )}
       </div>
     </div>
   );
 }
 
-function Experience({ entry, m }: { entry: ResumeEntry; m: MatchView | null }) {
+/** Резюме как на hh.uz: должность и ожидания, специализации и условия, опыт работы по местам, навыки, о себе, языки, образование, дополнительно. */
+function ResumeBody({ entry, m }: { entry: ResumeEntry; m: MatchView | null }) {
   const t = useT();
+  const locale = useLocale();
   const r = entry.data;
+  const total = experienceLong(r.experienceMonths, t);
+  const relevant = m?.details?.relevantExperienceMonths != null ? experienceLong(m.details.relevantExperienceMonths, t) : null;
+  const travel = rawName(entry.raw, "travel_time");
+  const schools = r.education.filter((e) => e.kind === "primary" || e.kind === "elementary");
+  const courses = r.education.filter((e) => e.kind === "additional");
+  const tests = r.education.filter((e) => e.kind === "attestation");
+  const relocation = r.relocation ? `${r.relocation}${r.relocationAreas.length ? `: ${r.relocationAreas.join(", ")}` : ""}` : null;
   return (
-    <div className="space-y-4">
-      <dl className="grid gap-3 sm:grid-cols-2">
-        <Fact label="Общий стаж">{experienceText(r.experienceMonths)}</Fact>
-        <Fact label="Стаж по профилю вакансии">
-          {m?.details?.relevantExperienceMonths != null ? experienceText(m.details.relevantExperienceMonths) : <span className="text-ink-3">{t("будет после AI-оценки")}</span>}
-        </Fact>
+    <article className="rounded-[14px] border border-line bg-surface p-6 max-md:p-4">
+      <h2 className="text-[24px] font-semibold leading-tight text-ink max-sm:text-[20px]">{r.title ?? t("Резюме без названия")}</h2>
+      {r.salaryAmount != null && <p className="mt-1 text-[18px] font-semibold tabular-nums text-ink">{money(r.salaryAmount, r.salaryCurrency)}</p>}
+      <dl className="mt-4 space-y-1 text-[15px]">
+        <Line label="Специализации" value={r.professionalRoles.join(", ")} />
+        <Line label="Тип занятости" value={r.employments.join(", ")} />
+        <Line label="График работы" value={r.schedules.join(", ")} />
+        <Line label="Формат работы" value={r.workFormats.join(", ")} />
       </dl>
-      {!entry.full && <p className="rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{t("В кратком резюме из выдачи поиска нет обязанностей и достижений — они есть в полном резюме.")}</p>}
-      {r.jobs.length === 0 ? (
-        <p className="text-[13px] text-ink-3">{t("Опыт работы в резюме не указан.")}</p>
-      ) : (
-        <ol className="space-y-3">
-          {r.jobs.map((j, i) => (
-            <li key={i} className="rounded-xl border border-line p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-[15px] font-semibold text-ink">{j.position ?? "—"}</p>
-                <p className="text-[12px] tabular-nums text-ink-3">
-                  {monthYear(j.start) ?? "—"} — {j.end ? monthYear(j.end) : t("по настоящее время")}
-                  {duration(j.start, j.end) && ` · ${duration(j.start, j.end)}`}
-                </p>
-              </div>
-              <p className="text-[13px] text-ink-2">
-                {j.company ?? "—"}
-                {j.industry && ` · ${j.industry}`}
-                {j.area && ` · ${j.area}`}
-              </p>
-              {j.description ? <p className="mt-2 whitespace-pre-line text-[14px] leading-relaxed text-ink">{j.description}</p> : null}
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
-  );
-}
 
-function EducationTab({ entry }: { entry: ResumeEntry }) {
-  const t = useT();
-  const r = entry.data;
-  const groups: [string, string][] = [
-    ["primary", "Учебные заведения"],
-    ["additional", "Дополнительные курсы"],
-    ["attestation", "Тесты и экзамены"],
-    ["elementary", "Среднее образование"],
-  ];
-  return (
-    <div className="space-y-4">
-      <Fact label="Уровень образования">{r.educationLevel ?? t("не указан")}</Fact>
-      {groups.map(([kind, label]) => {
-        const items = r.education.filter((e) => e.kind === kind);
-        return items.length === 0 ? null : (
-          <div key={kind}>
-            <p className="text-[13px] font-semibold text-ink">{t(label)}</p>
-            <ul className="mt-1 space-y-1.5">
-              {items.map((e, i) => (
-                <li key={i} className="text-[14px] text-ink">
-                  {e.name ?? "—"}
-                  <span className="text-ink-2">{[e.organization, e.result].filter(Boolean).map((x) => ` · ${x}`).join("")}</span>
-                  {e.year && <span className="tabular-nums text-ink-3"> · {e.year}</span>}
+      <Block title={total ? t("Опыт работы: {x}", { x: total }) : t("Опыт работы")}>
+        {relevant && <p className="-mt-2 mb-3 text-[13px] text-ink-3">{t("по профилю вакансии — {x} (по AI-оценке)", { x: relevant })}</p>}
+        {!entry.full && r.jobs.length > 0 && (
+          <p className="mb-4 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-warn">{t("В кратком резюме из выдачи поиска нет обязанностей и достижений — они есть в полном резюме.")}</p>
+        )}
+        {r.jobs.length === 0 ? (
+          <p className="text-[14px] text-ink-3">{t("Опыт работы в резюме не указан.")}</p>
+        ) : (
+          <ol className="space-y-6">
+            {r.jobs.map((j, i) => {
+              const months = monthsBetween(j.start, j.end);
+              return (
+                <li key={i} className="grid gap-x-6 gap-y-1 sm:grid-cols-[150px_minmax(0,1fr)]">
+                  <div className="text-[14px] leading-snug text-ink">
+                    <p>
+                      {monthYearLong(j.start, locale) ?? "—"} —{" "}
+                      <span className="whitespace-nowrap">{j.end ? monthYearLong(j.end, locale) : t("сейчас")}</span>
+                    </p>
+                    {months && <p className="mt-1 text-ink-3">{experienceLong(months, t)}</p>}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[16px] font-semibold text-ink">{j.company ?? t("Компания не указана")}</p>
+                    {(j.area || j.industry) && <p className="text-[13px] text-ink-3">{[j.area, j.industry].filter(Boolean).join(" · ")}</p>}
+                    <p className="mt-2 text-[15px] font-semibold text-ink">{j.position ?? "—"}</p>
+                    {j.description && <p className="mt-1 whitespace-pre-line text-[15px] leading-relaxed text-ink">{j.description}</p>}
+                  </div>
                 </li>
+              );
+            })}
+          </ol>
+        )}
+      </Block>
+
+      {r.skills.length > 0 ? (
+        <Block title={t("Навыки")}>
+          <p className="flex flex-wrap gap-2">
+            {r.skills.map((s) => (
+              <span key={s} className="max-w-full truncate rounded-lg bg-muted px-3 py-1.5 text-[14px] text-ink" title={s}>
+                {s}
+              </span>
+            ))}
+          </p>
+        </Block>
+      ) : (
+        !entry.full && (
+          <Block title={t("Навыки")}>
+            <p className="text-[14px] text-ink-3">{t("В кратком резюме навыков нет — они есть в полном резюме.")}</p>
+          </Block>
+        )
+      )}
+
+      {r.about && (
+        <Block title={t("Обо мне")}>
+          <p className="whitespace-pre-line text-[15px] leading-relaxed text-ink">{r.about}</p>
+        </Block>
+      )}
+
+      {r.languages.length > 0 && (
+        <Block title={t("Языки")}>
+          <p className="flex flex-wrap gap-2">
+            {r.languages.map((x) => {
+              const l = languageParts(x);
+              return (
+                <span key={x} className="rounded-lg bg-muted px-3 py-1.5 text-[14px] text-ink">
+                  {l.name}
+                  {l.level && <span className="text-ink-3"> · {l.level}</span>}
+                </span>
+              );
+            })}
+          </p>
+        </Block>
+      )}
+
+      <Block title={t("Образование")}>
+        {r.educationLevel && <Labeled label="Уровень">{r.educationLevel}</Labeled>}
+        <EducationList items={schools} />
+        {courses.length > 0 && (
+          <Labeled label="Повышение квалификации, курсы">
+            <EducationList items={courses} />
+          </Labeled>
+        )}
+        {tests.length > 0 && (
+          <Labeled label="Тесты, экзамены">
+            <EducationList items={tests} />
+          </Labeled>
+        )}
+        {r.certificates.length > 0 && (
+          <Labeled label="Сертификаты">
+            <ul className="space-y-1 text-[15px] text-ink">
+              {r.certificates.map((c) => (
+                <li key={c}>{c}</li>
               ))}
             </ul>
-          </div>
-        );
-      })}
-      {r.certificates.length > 0 && <Bullets title="Сертификаты" items={r.certificates} />}
-      {r.education.length === 0 && r.certificates.length === 0 && <p className="text-[13px] text-ink-3">{t("Образование в резюме не указано.")}</p>}
+          </Labeled>
+        )}
+        {!r.educationLevel && r.education.length === 0 && r.certificates.length === 0 && <p className="text-[14px] text-ink-3">{t("Образование в резюме не указано.")}</p>}
+      </Block>
+
+      {(relocation || r.businessTrips || travel || r.driverLicenses.length > 0) && (
+        <Block title={t("Дополнительно")}>
+          <dl className="space-y-1 text-[15px]">
+            <Line label="Переезд" value={relocation} />
+            <Line label="Командировки" value={r.businessTrips} />
+            <Line label="Желательное время в пути до работы" value={travel} />
+            <Line label="Водительские права" value={r.driverLicenses.length ? t("категории {x}", { x: r.driverLicenses.join(", ") }) : null} />
+          </dl>
+        </Block>
+      )}
+
+      <p className="mt-8 border-t border-line pt-4 text-[12px] text-ink-3">
+        {t("Пол, возраст, дату рождения, фото и гражданство OneBase не загружает — они не должны влиять на отбор.")}
+        {r.createdAt && ` ${t("Резюме опубликовано {d}.", { d: day(r.createdAt) })}`}
+      </p>
+    </article>
+  );
+}
+
+function Block({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="mt-8">
+      <h3 className="mb-4 text-[20px] font-semibold leading-tight text-ink">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Line({ label, value }: { label: string; value: string | null | undefined }) {
+  const t = useT();
+  if (!value) return null;
+  return (
+    <div>
+      <dt className="inline text-ink-3">{t(label)}: </dt>
+      <dd className="inline text-ink">{value}</dd>
     </div>
   );
 }
 
-function Skills({ entry, m }: { entry: ResumeEntry; m: MatchView | null }) {
+function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
   const t = useT();
-  const r = entry.data;
-  const checked = m?.details?.skills ?? [];
-  const groups = ["professional", "technical", "tools", "languages", "other"];
   return (
-    <div className="space-y-4">
-      {checked.length > 0 ? (
-        <>
-          <p className="text-[12px] text-ink-3">
-            <CheckCircle2 className="mr-1 inline size-3.5 text-ok" />
-            {t("подтверждён опытом")} · <CircleHelp className="mx-1 inline size-3.5 text-ink-4" />
-            {t("только перечислен в резюме")}
-          </p>
-          {groups.map((g) => {
-            const items = checked.filter((s) => s.group === g);
-            return items.length === 0 ? null : (
-              <div key={g}>
-                <p className="text-[13px] font-semibold text-ink">{t(skillGroupLabel[g])}</p>
-                <p className="mt-1 flex flex-wrap gap-1.5">
-                  {items.map((s) => (
-                    <span key={s.name} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] ${s.confirmed ? "bg-ok-soft text-ink" : "bg-muted text-ink-2"}`}>
-                      {s.confirmed ? <CheckCircle2 className="size-3.5 text-ok" /> : <CircleHelp className="size-3.5 text-ink-4" />}
-                      {s.name}
-                    </span>
-                  ))}
-                </p>
-              </div>
-            );
-          })}
-        </>
+    <div className="mb-4 last:mb-0">
+      <p className="mb-1 text-[14px] text-ink-3">{t(label)}</p>
+      <div className="text-[15px] text-ink">{children}</div>
+    </div>
+  );
+}
+
+function EducationList({ items }: { items: ResumeEntry["data"]["education"] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="mb-4 space-y-3 last:mb-0">
+      {items.map((e, i) => (
+        <li key={i}>
+          <p className="text-[15px] text-ink">{e.name ?? "—"}</p>
+          {(e.organization || e.result || e.year) && (
+            <p className="text-[14px] text-ink-3">{[e.organization, e.result, e.year].filter(Boolean).join(" • ")}</p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Оценка OneBase для выбранной вакансии: переключатель вакансий, процент соответствия, группа и допуск к контактам, статусы, рекомендация AI,
+ * ожидания кандидата против вилки вакансии.
+ */
+function Evaluation({ v, m, busy, onVacancy, onAddVacancy }: {
+  v: ProspectView;
+  m: MatchView | null;
+  busy: string | null;
+  onVacancy: (vacancyId: string) => void;
+  onAddVacancy: (vacancyId: string) => void;
+}) {
+  const t = useT();
+  const r = (m && v.resumes.find((x) => x.id === m.resumeRowId)?.data) ?? v.resumes[0].data;
+  const others = v.openVacancies.filter((o) => !v.matches.some((x) => x.vacancyId === o.id));
+  const s = m?.details?.salary;
+  // «8 000 000 — 12 000 000 сум»: валюта один раз, чтобы вилка помещалась в строку панели.
+  const num = (x: number | null) => (x != null ? x.toLocaleString("ru-RU") : "…");
+  const range = m && (m.salaryFrom != null || m.salaryTo != null) ? `${num(m.salaryFrom)} — ${num(m.salaryTo)} сум` : null;
+  const verdict = !s || s.status === "unknown"
+    ? null
+    : s.status === "within" ? t("в пределах вилки")
+    : s.status === "above" ? t("выше вилки на {d}", { d: money(s.difference) })
+    : t("ниже вилки на {d}", { d: money(Math.abs(s.difference ?? 0)) });
+  return (
+    <section className="rounded-[14px] border border-line bg-surface p-4" aria-label={t("Соответствие вакансии")}>
+      <p className="text-[12px] font-medium text-ink-3">{t("Соответствие вакансии")}</p>
+      {v.matches.length > 1 ? (
+        <div className="mt-2 space-y-1">
+          {v.matches.map((x) => (
+            <button key={x.id} type="button" onClick={() => onVacancy(x.vacancyId)} aria-pressed={x.id === m?.id}
+              className={`flex w-full items-center gap-2 rounded-[10px] border px-3 py-1.5 text-left text-[13px] ${x.id === m?.id ? "border-accent bg-accent-soft text-ink" : "border-line text-ink-2 hover:border-accent/60"}`}>
+              <span className="min-w-0 flex-1 truncate">{x.vacancyTitle}</span>
+              <b className="shrink-0 tabular-nums">{x.score != null ? `${x.score}%` : "—"}</b>
+            </button>
+          ))}
+        </div>
+      ) : m ? (
+        <p className="mt-1 text-[14px] font-medium text-ink">
+          {m.vacancyTitle}
+        </p>
       ) : (
-        <p className="text-[13px] text-ink-3">{t("Разбор навыков по группам появится после AI-оценки. Ниже — навыки, как они указаны в резюме.")}</p>
+        <p className="mt-1 text-[13px] text-ink-3">{t("Нет соответствия вакансии.")}</p>
       )}
-      <Bullets title="Навыки из резюме" items={r.skills} />
-      <Bullets title="Языки" items={r.languages} />
-      {r.driverLicenses.length > 0 && <Bullets title="Водительские права" items={[r.driverLicenses.join(", ")]} />}
-      {r.about && (
-        <div>
-          <p className="text-[12px] font-semibold text-ink-3">{t("О себе")}</p>
-          <p className="mt-1 whitespace-pre-line text-[14px] text-ink">{r.about}</p>
+      {v.canManage && others.length > 0 && (
+        <select className={`${field} mt-2`} value="" disabled={!!busy} aria-label={t("Оценить для другой вакансии…")}
+          onChange={(e) => e.target.value && onAddVacancy(e.target.value)}>
+          <option value="">{t("Оценить для другой вакансии…")}</option>
+          {others.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.title}
+            </option>
+          ))}
+        </select>
+      )}
+
+      {m && (
+        <div className="mt-4 flex items-center gap-4">
+          <MatchRing score={m.score} size={96} preliminary={m.basis === "short"} />
+          <div className="min-w-0 space-y-1.5">
+            {m.group ? (
+              <a href="#hh-summary" title={t(groupHint[m.group])} className={`inline-flex rounded-md px-2 py-0.5 text-[12px] font-bold ${toneSoftOf(groupTone[m.group])}`}>
+                {t("Группа {g}", { g: m.group })}
+              </a>
+            ) : (
+              m.score != null && <CategoryPill score={m.score} />
+            )}
+            {m.confidence != null && <p className="text-[12px] tabular-nums text-ink-3">{t("достоверность {n}%", { n: m.confidence })}</p>}
+            {m.eligibility && (
+              <a href="#hh-summary" title={m.eligibilityReason ?? undefined}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-semibold ${toneSoftOf(eligibilityTone[m.eligibility])}`}>
+                {t(eligibilityLabel[m.eligibility])}
+              </a>
+            )}
+          </div>
         </div>
       )}
-      {r.skills.length === 0 && checked.length === 0 && !entry.full && <p className="text-[13px] text-ink-3">{t("В кратком резюме навыков нет — они есть в полном резюме.")}</p>}
-    </div>
+
+      <p className="mt-3 flex flex-wrap gap-1">
+        <Pill tone={v.status === "New" ? "accent" : "neutral"}>{t(prospectStatusLabel[v.status])}</Pill>
+        {m && <Pill tone={m.review === "Rejected" ? "bad" : m.review === "New" ? "neutral" : "ok"}>{t(reviewLabel[m.review])}</Pill>}
+        {m?.basis === "short" && <Pill tone="warn">{t("предварительно — по краткому резюме")}</Pill>}
+        {m?.completeness != null && (
+          <Pill tone={m.completeness >= 50 ? "ok" : m.completeness >= 40 ? "warn" : "bad"}>{t("полнота анализа {n}%", { n: m.completeness })}</Pill>
+        )}
+        {m?.unconfirmed != null && m.unconfirmed > 0 && <Pill tone="warn">{t("неподтверждённых критериев: {n}", { n: m.unconfirmed })}</Pill>}
+        {v.doNotContact && (
+          <Pill tone="bad">
+            <Ban className="size-3" />
+            {t("запрет связи")}
+          </Pill>
+        )}
+        {v.candidateId && (
+          <Link href={`/hr/recruitment/candidates/${v.candidateId}`} className="inline-flex">
+            <Pill tone="ok">{t("в базе OneBase — открыть карточку")}</Pill>
+          </Link>
+        )}
+      </p>
+
+      {m?.recommendation && (
+        <p className="mt-3 text-[13px] text-ink">
+          <span className="text-ink-3">{t("Рекомендация AI")}: </span>
+          <Pill tone={recommendationTone[m.recommendation]}>{t(recommendationLabel[m.recommendation])}</Pill>
+          {m.details?.recommendationText && <span className="mt-1 block text-ink-2">{m.details.recommendationText}</span>}
+        </p>
+      )}
+      {m && m.analysisStatus !== "Done" && (
+        <p className={`mt-2 text-[13px] ${m.analysisStatus === "Failed" ? "text-bad" : "text-ink-3"}`}>
+          {t(analysisLabel[m.analysisStatus])}
+          {m.analysisNote && `: ${m.analysisNote}`}
+        </p>
+      )}
+
+      {m && (
+        <dl className="mt-3 space-y-1 border-t border-line pt-3 text-[13px]">
+          <div className="flex flex-wrap justify-between gap-x-3">
+            <dt className="shrink-0 text-ink-3">{t("Ожидания кандидата")}</dt>
+            <dd className="ml-auto whitespace-nowrap text-right tabular-nums text-ink">{r.salaryAmount != null ? money(r.salaryAmount, r.salaryCurrency) : t("не указаны")}</dd>
+          </div>
+          <div className="flex flex-wrap justify-between gap-x-3">
+            <dt className="shrink-0 text-ink-3">{t("Вилка вакансии")}</dt>
+            <dd className="ml-auto whitespace-nowrap text-right tabular-nums text-ink">{range ?? t("не указана")}</dd>
+          </div>
+          {verdict && <dd className={`text-right ${s?.status === "above" ? "text-warn" : "text-ink-2"}`}>{verdict}</dd>}
+        </dl>
+      )}
+    </section>
   );
 }
 
-function Analysis({ m }: { m: MatchView | null }) {
+/** Раскрывающийся раздел под резюме (вместо прежних вкладок). */
+function Section({ id, title, hint, open, children }: { id: string; title: string; hint?: string; open?: boolean; children: React.ReactNode }) {
+  const t = useT();
+  return (
+    <details id={id} open={open} className="group scroll-mt-4 rounded-[14px] border border-line bg-surface">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-[14px] px-5 py-4 hover:bg-muted/40 max-md:px-4 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <span className="block text-[16px] font-semibold text-ink">{t(title)}</span>
+          {hint && <span className="block truncate text-[12px] text-ink-3">{hint}</span>}
+        </span>
+        <ChevronDown className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="@container border-t border-line px-5 py-5 max-md:px-4">{children}</div>
+    </details>
+  );
+}
+
+function Analysis({ m, entry }: { m: MatchView | null; entry: ResumeEntry }) {
   const t = useT();
   if (!m) return <p className="text-[13px] text-ink-3">{t("Нет соответствия вакансии.")}</p>;
   const d = m.details;
   if (!d) return <p className="text-[13px] text-ink-3">{t(analysisLabel[m.analysisStatus])}{m.analysisNote ? `: ${m.analysisNote}` : ""}</p>;
+  const checked = d.skills ?? [];
+  const groups = ["professional", "technical", "tools", "languages", "other"];
   return (
     <div className="space-y-5">
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,360px)_1fr]">
+      {m.summary && <p className="text-[14px] leading-relaxed text-ink">{m.summary}</p>}
+      <div className="grid gap-5 @min-[760px]:grid-cols-[minmax(0,320px)_1fr]">
         <div>
           <p className="mb-2 text-[13px] font-semibold text-ink">{t("Расчёт AI Match Score")}</p>
           <Breakdown criteria={d.criteria} total={m.score} />
@@ -619,7 +766,7 @@ function Analysis({ m }: { m: MatchView | null }) {
             {m.basis === "short" && ` ${t("Оценка предварительная — по краткому резюме из выдачи поиска.")}`}
           </p>
         </div>
-        <ul className="space-y-3">
+        <ul className="min-w-0 space-y-3">
           {d.criteria.map((c) => (
             <li key={c.code} className="rounded-xl border border-line p-3">
               <p className="flex flex-wrap items-baseline justify-between gap-2 text-[14px] font-semibold text-ink">
@@ -678,7 +825,34 @@ function Analysis({ m }: { m: MatchView | null }) {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {checked.length > 0 && (
+        <div className="space-y-3">
+          <p className="text-[13px] font-semibold text-ink">{t("Навыки по группам")}</p>
+          <p className="text-[12px] text-ink-3">
+            <CheckCircle2 className="mr-1 inline size-3.5 text-ok" />
+            {t("подтверждён опытом")} · <CircleHelp className="mx-1 inline size-3.5 text-ink-4" />
+            {t("только перечислен в резюме")}
+          </p>
+          {groups.map((g) => {
+            const items = checked.filter((s) => s.group === g);
+            return items.length === 0 ? null : (
+              <div key={g}>
+                <p className="text-[12px] font-semibold text-ink-3">{t(skillGroupLabel[g])}</p>
+                <p className="mt-1 flex flex-wrap gap-1.5">
+                  {items.map((s) => (
+                    <span key={s.name} className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] ${s.confirmed ? "bg-ok-soft text-ink" : "bg-muted text-ink-2"}`}>
+                      {s.confirmed ? <CheckCircle2 className="size-3.5 text-ok" /> : <CircleHelp className="size-3.5 text-ink-4" />}
+                      {s.name}
+                    </span>
+                  ))}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="grid gap-4 @min-[480px]:grid-cols-2 @min-[760px]:grid-cols-3">
         <Bullets title="Сильные стороны" items={d.strengths} tone="ok" />
         <Bullets title="Слабые стороны" items={d.weaknesses} tone="bad" />
         <Bullets title="Недостающие навыки" items={d.missing} tone="warn" />
@@ -691,6 +865,7 @@ function Analysis({ m }: { m: MatchView | null }) {
         {t("Оценка v{v} · {when} · модель {model}", { v: m.version, when: m.analyzedAt ? when(m.analyzedAt) : "—", model: m.model ?? "—" })}
         {d.confidence != null && ` · ${t("уверенность модели {n}%", { n: Math.round(d.confidence * 100) })}`}
         {d.hiddenProtected > 0 && ` · ${t("скрыто строк с личными признаками: {n}", { n: d.hiddenProtected })}`}
+        {` · ${entry.full ? t("по полному резюме") : t("по краткому резюме")}`}
       </p>
       {m.history.length > 1 && (
         <div>
@@ -705,32 +880,6 @@ function Analysis({ m }: { m: MatchView | null }) {
           </ul>
         </div>
       )}
-    </div>
-  );
-}
-
-function Salary({ entry, m }: { entry: ResumeEntry; m: MatchView | null }) {
-  const t = useT();
-  const r = entry.data;
-  const s = m?.details?.salary;
-  const range = m ? [m.salaryFrom, m.salaryTo].some((x) => x != null) ? `${m.salaryFrom != null ? money(m.salaryFrom) : "…"} — ${m.salaryTo != null ? money(m.salaryTo) : "…"}` : t("не указана") : "—";
-  const verdict = !s || s.status === "unknown"
-    ? t("Сравнить нельзя: нет данных или ожидания в другой валюте — выводов не делаем.")
-    : s.status === "within" ? t("Ожидания в пределах вилки вакансии.")
-    : s.status === "above" ? t("Ожидания выше вилки на {d}.", { d: money(s.difference) })
-    : t("Ожидания ниже вилки на {d}.", { d: money(Math.abs(s.difference ?? 0)) });
-  return (
-    <div className="space-y-4">
-      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Fact label="Ожидания кандидата">{r.salaryAmount != null ? money(r.salaryAmount, r.salaryCurrency) : t("не указаны")}</Fact>
-        <Fact label="Вилка вакансии">{range}</Fact>
-        <Fact label="Разница">{verdict}</Fact>
-        <Fact label="Желаемый график">{r.schedules.length ? r.schedules.join(", ") : t("не указан")}</Fact>
-        <Fact label="Формат работы">{r.workFormats.length ? r.workFormats.join(", ") : t("не указан")}</Fact>
-        <Fact label="Тип занятости">{r.employments.length ? r.employments.join(", ") : t("не указан")}</Fact>
-        <Fact label="Условия вакансии">{m?.conditions ?? m?.employment ?? t("не указаны")}</Fact>
-        <Fact label="Выход на работу">{t("в резюме HH не указывается")}</Fact>
-      </dl>
     </div>
   );
 }
@@ -779,11 +928,11 @@ function History({ v, onComment, busy }: { v: ProspectView; onComment: (text: st
       )}
       <ol className="space-y-2">
         {v.events.map((e, i) => (
-          <li key={i} className="flex gap-3 border-b border-line pb-2 text-[13px] last:border-0">
-            <span className="w-[120px] shrink-0 tabular-nums text-ink-3">{when(e.at)}</span>
+          <li key={i} className="flex gap-3 border-b border-line pb-2 text-[13px] last:border-0 max-sm:flex-col max-sm:gap-0.5">
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-ink-3 sm:w-[120px] sm:whitespace-normal">{when(e.at)}</span>
             <span className="min-w-0">
               <b className="text-ink">{t(eventLabel[e.kind] ?? e.kind)}</b>
-              {e.vacancyCode && <span className="text-ink-3"> · {e.vacancyCode}</span>}
+              {e.vacancyTitle && <span className="text-ink-3"> · {e.vacancyTitle}</span>}
               {e.actor && <span className="text-ink-3"> · {e.actor}</span>}
               {e.text && <span className="block text-ink-2">{e.text}</span>}
             </span>

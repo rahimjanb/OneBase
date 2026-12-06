@@ -310,6 +310,16 @@ public static partial class StockMath
     public static decimal? TopStartKg(decimal kgPerDay, decimal stockKg, decimal? boxKg) =>
         stockKg <= 0 && kgPerDay <= 0 && boxKg is > 0 ? TopStartBoxes * boxKg.Value : null;
 
+    /// <summary>
+    /// Новинка (товар впервые пошёл с завода или в продажу внутри окна базы скорости — истории ещё нет), которую регион не продавал: заказ —
+    /// довести доступный остаток до <see cref="TopStartBoxes"/> коробок, целыми коробками вверх, не меньше нуля (как «Полевой контроль» с
+    /// 21.11.2026: «по новым позициям, по которым нет истории, — по 10 кор.»). null — правило не применяется (регион продаёт или коробки нет).
+    /// </summary>
+    public static decimal? NewStartKg(decimal kgPerDay, decimal freeKg, decimal? boxKg) =>
+        kgPerDay <= 0 && boxKg is > 0 and var bw
+            ? Math.Max(0, Math.Ceiling((TopStartBoxes * bw - freeKg) / bw - 0.000000001m)) * bw
+            : null;
+
     public static decimal OrderKg(decimal kgPerDay, decimal stockKg, decimal? boxKg, int coverDays = OrderCoverDays)
     {
         var need = kgPerDay * coverDays - stockKg;

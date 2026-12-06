@@ -125,7 +125,7 @@ function DocumentRow({
     d.pageCount ? t("{n} стр.", { n: d.pageCount }) : null,
     t(sourceLabel[d.source] ?? d.source),
     when(d.createdAt),
-    d.vacancyCode ? t("отклик {code}", { code: d.vacancyCode }) : null,
+    d.vacancyTitle ? t("отклик на «{title}»", { title: d.vacancyTitle }) : null,
   ].filter(Boolean);
 
   return (

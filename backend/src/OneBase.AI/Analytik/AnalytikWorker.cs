@@ -45,9 +45,9 @@ internal sealed class AnalytikWorker(IServiceScopeFactory scopes, AnalytikOption
                 await KeepAsync(stoppingToken);
                 foreach (var job in Due(clock.GetUtcNow(), options.DailyAt))
                 {
-                    if (job.Name == "daily" && await HoldDailyAsync(stoppingToken))
+                    if (job.Name is "daily" or "pulse" && await HoldDailyAsync(stoppingToken))
                     {
-                        continue; // вчерашние продажи ещё догружаются — отчёт на следующем тике (не позже DailyAt + 2 часа)
+                        continue; // вчерашние продажи ещё догружаются — отчёт и пульс на следующем тике (не позже DailyAt + 2 часа)
                     }
 
                     await RunAsync(job, stoppingToken);
@@ -75,6 +75,8 @@ internal sealed class AnalytikWorker(IServiceScopeFactory scopes, AnalytikOption
         {
             var day = DateOnly.FromDateTime(local.DateTime);
             jobs.Add(new AnalytikJob("daily", day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            // «Пульс компании» — события дня по всем отделам: каждый день, сразу после ежедневного отчёта.
+            jobs.Add(new AnalytikJob("pulse", day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
             if (day.DayOfWeek == DayOfWeek.Monday)
             {
                 jobs.Add(new AnalytikJob("weekly", $"{ISOWeek.GetYear(local.DateTime)}-W{ISOWeek.GetWeekOfYear(local.DateTime):00}"));
@@ -144,11 +146,12 @@ public sealed class AnalytikJobs(
     SupplyPlanner supply,
     TimeProvider clock,
     ILogger<AnalytikJobs> logger,
-    OneBase.Application.Analytik.Decisions.DecisionService? decisions = null)
+    OneBase.Application.Analytik.Decisions.DecisionService? decisions = null,
+    Pulse.PulseService? pulse = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public static readonly string[] Names = ["refresh", "hourly", "daily", "weekly", "monthly"];
+    public static readonly string[] Names = ["refresh", "hourly", "daily", "pulse", "weekly", "monthly"];
 
     /// <summary>Выполнить задачу периода, если она ещё не выполнялась (или упала больше часа назад). false — уже выполнена или выполняется.</summary>
     public async Task<bool> RunAsync(AnalytikJob job, CancellationToken ct, bool force = false)
@@ -166,6 +169,7 @@ public sealed class AnalytikJobs(
                 "refresh" => await RefreshAsync(ct),
                 "hourly" => await HourlyAsync(ct),
                 "daily" => await DailyAsync(run.Id, ct),
+                "pulse" => await PulseAsync(run, ct),
                 "weekly" => await ReportAsync("weekly", Range(7), run.Id, ct),
                 "monthly" => await ReportAsync("monthly", PreviousMonth(), run.Id, ct),
                 _ => throw new ArgumentException(job.Name),
@@ -306,7 +310,33 @@ public sealed class AnalytikJobs(
     private async Task<object> HourlyAsync(CancellationToken ct)
     {
         var result = await risks.RunAsync(notify: true, ct);
-        return new { result.Insights, result.Rules, result.Errors, result.DurationMs };
+        // Новые критичные риски — сразу в сегодняшний «Пульс компании» (срочные события, первыми в карусели).
+        var urgent = 0;
+        if (pulse is not null)
+        {
+            try
+            {
+                urgent = await pulse.AppendUrgentAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Аналитик: срочные события пульса не добавлены");
+            }
+        }
+
+        return new { result.Insights, result.Rules, result.Errors, result.DurationMs, PulseUrgent = urgent };
+    }
+
+    /// <summary>«Пульс компании» дня: события всех отделов с новизной против прошлых 7 дней (тексты — модель с проверкой чисел или код).</summary>
+    private async Task<object> PulseAsync(AnalytikJobRun run, CancellationToken ct)
+    {
+        if (pulse is null)
+        {
+            return new { Skipped = "пульс не подключён" };
+        }
+
+        var report = await pulse.BuildAsync(run.PeriodKey.StartsWith("manual", StringComparison.Ordinal) ? "manual" : "schedule", null, run.Id, ct);
+        return new { ReportId = report.Id };
     }
 
     private async Task<object> DailyAsync(Guid runId, CancellationToken ct)

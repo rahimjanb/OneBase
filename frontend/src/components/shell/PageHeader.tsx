@@ -20,6 +20,7 @@ export function PageHeader({
   breadcrumbs,
   actions,
   back,
+  backLabel,
   variant,
 }: {
   title: React.ReactNode;
@@ -28,6 +29,8 @@ export function PageHeader({
   actions?: React.ReactNode;
   /** Куда ведёт «← Назад» — кнопка стоит слева, перед крошками. */
   back?: string;
+  /** Подпись «назад» на телефоне вместо «Назад» (там крошек нет): «← Первичка». */
+  backLabel?: string;
   variant?: "display";
 }) {
   const t = useT();
@@ -46,7 +49,14 @@ export function PageHeader({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-sm hover:bg-muted max-lg:h-10 max-lg:px-3 max-lg:text-sm"
                 >
                   <ArrowLeft className="size-3.5" />
-                  {t("Назад")}
+                  {backLabel ? (
+                    <>
+                      <span className="lg:hidden">{t(backLabel)}</span>
+                      <span className="max-lg:hidden">{t("Назад")}</span>
+                    </>
+                  ) : (
+                    t("Назад")
+                  )}
                 </Link>
               )}
               {breadcrumbs && (

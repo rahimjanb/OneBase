@@ -38,7 +38,7 @@ public sealed record SettlementsBase(
 /// опорный остаток — акт сверки бухгалтерии (или «Ostatka»), норма оплаты — «Ostatka». Контрагенты сводятся по имени (дилер региона
 /// OneBase = контрагент таблиц).
 /// </summary>
-public sealed class SettlementsService(IAppDbContext db, PrimaryService primary, IMemoryCache cache, SalesCacheSignal signal, TimeProvider time)
+public sealed class SettlementsService(IAppDbContext db, PrimaryService primary, IMemoryCache cache, SalesCacheSignal signal, TimeProvider time, SalesOptions options)
 {
     public Task<SettlementsBase> BaseAsync(CancellationToken ct = default) =>
         SalesViewCache.GetAsync(cache, signal, "sales:settlements:base", () => BuildAsync(ct));
@@ -137,6 +137,8 @@ public sealed class SettlementsService(IAppDbContext db, PrimaryService primary,
             Amount: g.Sum(b => b.Amount),
             Group: g.Aggregate((best, b) => Math.Abs(b.Amount) >= Math.Abs(best.Amount) ? b : best).Category ?? ""));
 
+        // Программа «2% кешбэк» — ключи имён из Sales:CashbackDealers (пусто — все контрагенты).
+        var cashbackKeys = options.CashbackDealers.Where(n => !string.IsNullOrWhiteSpace(n)).Select(PnlMath.DealerKey).ToHashSet();
         var books = names.Select(x =>
             {
                 var key = x.Key;
@@ -158,7 +160,8 @@ public sealed class SettlementsService(IAppDbContext db, PrimaryService primary,
                         .Select(p => new SettlementPayment(p.Date, p.Amount, SettlementMath.IsCash(p.Kind), p.Comment ?? p.Kind)).ToList(),
                     expenses.Where(p => p.DealerKey == key).OrderBy(p => p.Date)
                         .Select(p => new SettlementExpense(p.Date, p.Amount, SettlementMath.CodeOf(p.Kind), SettlementMath.ArtOf(SettlementMath.CodeOf(p.Kind)), p.Comment)).ToList(),
-                    balance?.Group);
+                    balance?.Group,
+                    SettlementMath.InCashbackProgram(key, cashbackKeys));
             })
             .ToList();
 

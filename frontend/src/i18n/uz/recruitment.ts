@@ -321,7 +321,7 @@ const dict: Dict = {
   "не удался": "bo'lmadi",
   "без AI — только контакты": "AI'siz — faqat kontaktlar",
   "{n} стр.": "{n} bet",
-  "отклик {code}": "javob {code}",
+  "отклик на «{title}»": "«{title}» vakansiyasiga javob",
   "версия {n} из {of}": "{of} tadan {n}-versiya",
   "Скачать оригинал": "Asl nusxani yuklab olish",
   "Обработать заново": "Qayta ishlash",

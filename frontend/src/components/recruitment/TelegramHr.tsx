@@ -110,7 +110,7 @@ export function PublicationsView({ ctx }: { ctx: RecruitmentContext }) {
                   <option value="">—</option>
                   {vacancies.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.code} · {v.title}
+                      {v.title}
                     </option>
                   ))}
                 </select>
@@ -192,7 +192,7 @@ export function PublicationsView({ ctx }: { ctx: RecruitmentContext }) {
             {publications.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span>
-                  <b>{p.vacancyCode}</b> → {p.chatTitle} · {when(p.scheduledAt)}
+                  <b>{p.vacancyTitle ?? t("вакансия")}</b> → {p.chatTitle} · {when(p.scheduledAt)}
                   {p.error && <span className="text-bad"> · {t(p.error)}</span>}
                 </span>
                 <span className="flex items-center gap-2">

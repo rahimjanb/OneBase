@@ -248,7 +248,7 @@ public sealed partial class SalesAnalytics
 
         bool Keep(long? linkoType) => category is null ? InReport(GroupOf(linkoType)) : CategoryIdOf(linkoType) == category;
 
-        var universe = Sold(_d.Current.Where(l => Keep(l.CategoryId)));
+        var universe = Sold(_d.Current.Where(l => Keep(l.CategoryId))).Where(Live).ToHashSet(); // без выведенных SKU
         return ids
             .Select(id =>
             {
@@ -261,7 +261,7 @@ public sealed partial class SalesAnalytics
                 }
 
                 var selling = Sold(now);
-                var lost = Sold(_previousByRegion[id].Where(l => Keep(l.CategoryId))).Count(p => !selling.Contains(p));
+                var lost = Sold(_previousByRegion[id].Where(l => Keep(l.CategoryId))).Count(p => !selling.Contains(p) && Live(p));
                 return new AssortmentRegionRow(id.ToString(), _regions[id].Name, now.Sum(l => l.Kg), now.Sum(l => l.Revenue),
                     selling.Count(universe.Contains), universe.Count(p => !selling.Contains(p)), lost, outlets);
             })
@@ -432,7 +432,7 @@ public sealed partial class SalesAnalytics
     {
         var soldNow = Sold(now);
         var soldBefore = Sold(before);
-        var universe = assortment.Concat(soldNow).Concat(soldBefore).ToHashSet();
+        var universe = assortment.Concat(soldNow).Concat(soldBefore).Where(Live).ToHashSet(); // без выведенных SKU
         var fact = now.Sum(l => l.Kg);
         var revenue = now.Sum(l => l.Revenue);
         var nowByProduct = now.Where(l => l.ProductId != null).ToLookup(l => l.ProductId!.Value);
@@ -462,7 +462,7 @@ public sealed partial class SalesAnalytics
         return new CategoryCard(
             category?.ToString() ?? "none",
             _cats.NameOf(category),
-            soldNow.Count,
+            soldNow.Count(universe.Contains),
             universe.Count,
             fact,
             SalesMath.Ratio(fact, totalKg),
@@ -473,8 +473,11 @@ public sealed partial class SalesAnalytics
             ForecastOf(revenue),
             prevKg,
             SalesMath.VsPreviousMonth(prevKg, fact, forecast, _d.Closed),
-            universe.Count - soldNow.Count,
-            soldBefore.Count(p => !soldNow.Contains(p)),
+            universe.Count(p => !soldNow.Contains(p)),
+            soldBefore.Count(p => !soldNow.Contains(p) && universe.Contains(p)),
             skus);
     }
+
+    /// <summary>SKU в каталоге ассортимента: не выведен из ассортимента (Sales:RetiredProducts, <see cref="RetiredProductSet"/>).</summary>
+    private bool Live(long productId) => !_d.Retired.Contains(_d.Products.GetValueOrDefault(productId)?.Code);
 }

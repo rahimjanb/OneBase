@@ -59,7 +59,10 @@ function markSeen(userId: string, version: string) {
 /** Карточки, открытые пользователю (те же права, что у меню). */
 function useSteps(me: Me | null, permissions: readonly string[] | null): WhatsNewStep[] {
   return useMemo(
-    () => (me && permissions ? visibleSteps(CURRENT_RELEASE, { permissions, agentDepartments: me.agentDepartments }) : []),
+    () =>
+      me && permissions
+        ? visibleSteps(CURRENT_RELEASE, { permissions, agentDepartments: me.agentDepartments, salesLevel: me.salesScope?.level ?? null })
+        : [],
     [me, permissions],
   );
 }
@@ -312,7 +315,8 @@ function WhatsNewDialog({ release, steps, onClose }: { release: WhatsNewRelease;
                     role="tab"
                     aria-selected={state === "current"}
                     onClick={() => go(i)}
-                    className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    // Больше восьми шагов — пункты плотнее, чтобы список и подсказка внизу поместились в окно высотой 820 px.
+                    className={`flex w-full items-center gap-3 rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${steps.length > 8 ? "px-2.5 py-2" : "p-2.5"} ${
                       state === "current" ? "border-line-strong bg-muted" : "border-transparent hover:bg-muted/60"
                     }`}
                   >

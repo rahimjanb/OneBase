@@ -128,6 +128,29 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         return analytics.HasRegion(id) ? OwnQuality(analytics.CachedRegion(id, from, to, metric, metric == "akb" ? category : null), scope) : NotFound();
     }
 
+    /// <summary>
+    /// «Ещё не купили» — молчащие магазины региона с ТП и «что брал» (раскрытие строки региона на уровнях республики и РМ, строки ТП —
+    /// с agent). Доступ — как к странице региона.
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("regions/{id:guid}/silent")]
+    public async Task<ActionResult<SilentStoresView>> Silent(
+        Guid id,
+        [FromQuery] PeriodQuery q,
+        [FromQuery] long? agent,
+        [FromQuery] bool all = false,
+        CancellationToken ct = default)
+    {
+        var scope = await ScopeAsync(ct);
+        if (!scope.CanSeeRegion(id))
+        {
+            return NotFound();
+        }
+
+        var analytics = await Load(q, ct);
+        return analytics.HasRegion(id) ? analytics.SilentStores(id, agent, all) : NotFound();
+    }
+
     /// <summary>«Агенты»: все ТП месяца — выполнение плана, прогноз, выручка, АКБ, визиты, страйк и замечания; фильтры и поиск — на странице.</summary>
     [SalesScoped]
     [HttpGet("agents")]
@@ -224,8 +247,10 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromServices] OneBase.AI.Security.IUserPermissions permissions,
         CancellationToken ct)
     {
-        var money = (await permissions.GetAsync(User.GetUserId(), ct)).Contains(Permissions.FinanceRead);
-        return (await LoadDefaultPlan(q, ct)).CachedKpi(money, (await ScopeAsync(ct)).Visibility);
+        // Оклады и премии — с правом «Финансы» или РМ (только ТП его регионов: видимость ниже), как сборка РМ «Полевого контроля».
+        var scope = await ScopeAsync(ct);
+        var money = (await permissions.GetAsync(User.GetUserId(), ct)).Contains(Permissions.FinanceRead) || scope.IsRm;
+        return (await LoadDefaultPlan(q, ct)).CachedKpi(money, scope.Visibility);
     }
 
     public sealed record KpiRegionInput(long LinkoUserId, Guid? RegionId);
@@ -406,7 +431,7 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     /// «Акции»: скидки и бонусы вторички по акциям Linko за месяц года (month=2026-9), РМ (rm) и отмеченные акции (promos=12,-1,-1000 —
     /// id акций, -1 — ручная скидка, меньше -1 — группа неразличимых акций). Нет строк со скидкой за год — 404.
     /// </summary>
-    [SalesOrganizationOnly]
+    [SalesScoped]
     [HttpGet("promo")]
     public async Task<ActionResult<OneBase.Application.Sales.Promo.PromoView>> Promo(
         [FromServices] OneBase.Application.Sales.Promo.PromoService promo,
@@ -421,7 +446,13 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
             .Select(x => x!.Value)
             .Take(200)
             .ToList();
-        return await promo.GetAsync(month, rm, ids, ct) is { } view ? view : NotFound(new { error = "Строк со скидками за год нет." });
+        var (denied, area) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        return await promo.GetAsync(month, rm, ids, ct, area) is { } view ? view : NotFound(new { error = "Строк со скидками за год нет." });
     }
 
     /// <summary>
@@ -432,27 +463,48 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     /// «Система» за месяц (year, month): маршрут — заказы от плана визитов Linko, качество дистрибуции — ядро ассортимента и верхние точки,
     /// деньги и запас дилеров — только с правом «Финансы» (без него Money = null, MoneyHidden = true).
     /// </summary>
-    [SalesOrganizationOnly]
+    [SalesScoped]
     [HttpGet("system")]
-    public async Task<OneBase.Application.Sales.Health.SystemView> SystemHealth(
+    public async Task<ActionResult<OneBase.Application.Sales.Health.SystemView>> SystemHealth(
         [FromQuery] PeriodQuery q,
         [FromServices] OneBase.Application.Sales.Health.SystemService system,
         [FromServices] OneBase.AI.Security.IUserPermissions permissions,
         CancellationToken ct)
     {
+        var (denied, area) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
         var money = (await permissions.GetAsync(User.GetUserId(), ct)).Contains(Permissions.FinanceRead);
-        return await system.GetAsync(q.Year, q.Month, money, ct);
+        return await system.GetAsync(q.Year, q.Month, money, ct, area);
     }
 
-    [SalesOrganizationOnly]
+    /// <summary>«ДМП»: period — месяц ДМП «ГГГГ-ММ» (с 5-го по 4-е следующего), пусто — всё время.</summary>
+    [SalesScoped]
     [HttpGet("dmp")]
-    public async Task<ActionResult<OneBase.Application.Sales.Dmp.DmpView>> Dmp([FromServices] OneBase.Application.Sales.Dmp.DmpService dmp, CancellationToken ct) =>
-        await dmp.GetAsync(ct) is { } view ? view : NotFound(new { error = "Стеллажей в Linko нет: товаров типа «Оборудование» не найдено." });
+    public async Task<ActionResult<OneBase.Application.Sales.Dmp.DmpView>> Dmp(
+        [FromServices] OneBase.Application.Sales.Dmp.DmpService dmp,
+        [FromQuery] string? period,
+        CancellationToken ct)
+    {
+        var (denied, area) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        return await (area is null ? dmp.GetAsync(period, ct) : dmp.GetAsync(area, period, ct)) is { } view
+            ? view
+            : NotFound(new { error = "Стеллажей в Linko нет: товаров типа «Оборудование» не найдено." });
+    }
 
     /// <summary>
     /// «Продажи по SKU» за отрезок месяцев: from, to — «ГГГГ-ММ» (по умолчанию — с января года последних данных по их месяц; не длиннее
     /// 24 месяцев, from не позже to), region — id региона (пусто — вся страна), top=all|only|not, abc=all|A|B|C, cat — категории отчёта
-    /// через запятую («Кекс,Помадка»). Ошибка в параметрах — 400 с текстом для пользователя.
+    /// через запятую («Кекс,Помадка»), sku — выбранные товары (id Linko через запятую). Строки — с «к прошлому периоду» (тот же отрезок перед
+    /// выбранным, кг в день) и суммой по месяцам. Ошибка в параметрах — 400 с текстом для пользователя.
     /// </summary>
     [SalesOrganizationOnly]
     [HttpGet("sku-sales")]
@@ -465,9 +517,10 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] string? top,
         [FromQuery] string? abc,
         [FromQuery] string? cat,
+        [FromQuery] string? sku,
         CancellationToken ct)
     {
-        var result = await skuSales.GetAsync(from, to, region, top, abc, cat, ct);
+        var result = await skuSales.GetAsync(from, to, region, top, abc, cat, ct, sku);
         return result.View is { } view ? view : BadRequest(new { error = result.Error });
     }
 
@@ -477,9 +530,9 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     /// q — поиск (цифры — точный код без нулей слева, иначе точный код, затем подстрока); cat — категории через запятую; pack — фасовки, кг,
     /// через запятую; top=all|only|not; status=all|deficit|overstock|dead. Итоги и плитки — по отфильтрованным строкам.
     /// </summary>
-    [SalesOrganizationOnly]
+    [SalesScoped]
     [HttpGet("stock")]
-    public Task<StockView> Stock(
+    public async Task<ActionResult<StockView>> Stock(
         [FromServices] StockService stock,
         [FromQuery] string? region,
         [FromQuery] string? scope,
@@ -488,14 +541,23 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] string? pack,
         [FromQuery] string? top,
         [FromQuery] string? status,
-        CancellationToken ct) =>
-        stock.QueryAsync(new StockQuery(
+        CancellationToken ct)
+    {
+        var (denied, area) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        return await stock.QueryAsync(new StockQuery(
             string.IsNullOrEmpty(scope) ? (string.IsNullOrEmpty(region) ? null : $"{StockScopes.Region}:{region}") : scope,
             q,
             OutstockService.ParseCategories(cat),
             StockService.ParsePacks(pack),
             top,
-            status), ct);
+            status,
+            Ids(area)), ct);
+    }
 
     /// <summary>
     /// «Собрать в Excel» на «Рек. остатке»: те же охват и фильтры, что у /stock, колонки — columns (ключи StockExport.Columns через запятую,
@@ -531,14 +593,35 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         return File(writer.Write(content, DateTimeOffset.UtcNow), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
     }
 
-    /// <summary>Автозаказ региона на «Рек. остатке»: товары с коробкой и рекомендация в коробках (без фильтров страницы).</summary>
-    [SalesOrganizationOnly]
+    /// <summary>
+    /// Автозаказ региона на «Рек. остатке»: товары с коробкой и рекомендация в коробках (без фильтров страницы) — «по продажам»; Trip —
+    /// ближайший рейс региона по графику отгрузок и его состав («по графику»).
+    /// </summary>
+    [SalesScoped]
     [HttpGet("stock/autoorder")]
-    public async Task<ActionResult<AutoOrderView>> AutoOrder([FromServices] StockService stock, [FromQuery] string? region, CancellationToken ct)
+    public async Task<ActionResult<AutoOrderView>> AutoOrder([FromServices] ShipmentScheduleService schedule, [FromQuery] string? region, CancellationToken ct)
     {
+        var (denied, area) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
         try
         {
-            return await stock.AutoOrderAsync(region, ct);
+            if (Ids(area) is not { } own)
+            {
+                return await schedule.AutoOrderAsync(region, ct);
+            }
+
+            // РМ — только свои регионы: чужой или не заданный — первый свой; в выборе региона — только свои.
+            if (own.Count == 0)
+            {
+                return NotFound(new { error = "За вами не закреплено ни одного региона." });
+            }
+
+            var allowedView = await schedule.AutoOrderAsync(region is not null && own.Contains(region) ? region : own.Order().First(), ct);
+            return allowedView with { Regions = allowedView.Regions.Where(r => own.Contains(r.Id)).ToList() };
         }
         catch (KeyNotFoundException e)
         {
@@ -580,9 +663,9 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     /// Аутсток: дни без товара у дилеров за месяц и упущенные продажи — по восстановленному назад от снимка остатку. Без year/month —
     /// последний закрытый месяц; region — область страницы, calendar — регион календаря по дням (итоги при этом по всей области).
     /// </summary>
-    [SalesOrganizationOnly]
+    [SalesScoped]
     [HttpGet("outstock")]
-    public Task<OutstockView> Outstock(
+    public async Task<ActionResult<OutstockView>> Outstock(
         [FromServices] OutstockService outstock,
         [FromQuery] int? year,
         [FromQuery] int? month,
@@ -590,9 +673,17 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] string? scope,
         [FromQuery] string? cat,
         [FromQuery] string? calendar,
-        CancellationToken ct) =>
-        outstock.GetAsync(new OutstockQuery(year, month, string.IsNullOrEmpty(region) ? null : region, scope, OutstockService.ParseCategories(cat),
-            string.IsNullOrEmpty(calendar) ? null : calendar), ct);
+        CancellationToken ct)
+    {
+        var (denied, area) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        return await outstock.GetAsync(new OutstockQuery(year, month, string.IsNullOrEmpty(region) ? null : region, scope, OutstockService.ParseCategories(cat),
+            string.IsNullOrEmpty(calendar) ? null : calendar, Ids(area)), ct);
+    }
 
     /// <summary>
     /// Первичка: отгрузки завода дилерам (перемещения со склада завода) и точкам завода (заказы базаров, сетей, фирменного магазина) за месяц
@@ -611,6 +702,47 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] string? dealer,
         CancellationToken ct) =>
         primary.GetAsync(year, month, new PrimaryCalendarQuery(from, to, day, string.IsNullOrEmpty(dealer) ? null : dealer), ct);
+
+    /// <summary>
+    /// График отгрузок постоянным дилерам за месяц (year, month — текущий, прошлый или следующий; по умолчанию текущий): календарь факт / рейсы
+    /// по графику / не состоялся, таблица дилеров (план, факт, остаток, рейсы, вес рейса), ближайшие дни и «Производству» — что нужно на рейсы
+    /// окна против доступного на заводе.
+    /// </summary>
+    [SalesOrganizationOnly]
+    [HttpGet("primary/schedule")]
+    public Task<ShipmentScheduleView> PrimarySchedule([FromServices] ShipmentScheduleService schedule, [FromQuery] int? year, [FromQuery] int? month, CancellationToken ct) =>
+        schedule.GetAsync(year, month, ct);
+
+    /// <summary>Состав рейса дилера графика на день (dealer — строка графика, date — yyyy-MM-dd): факт первички или рекомендация по товарам.</summary>
+    [SalesOrganizationOnly]
+    [HttpGet("primary/schedule/trip")]
+    public async Task<ActionResult<ShipmentTripView>> PrimaryScheduleTrip(
+        [FromServices] ShipmentScheduleService schedule,
+        [FromQuery] Guid dealer,
+        [FromQuery] DateOnly date,
+        CancellationToken ct) =>
+        await schedule.TripAsync(dealer, date, ct) is { } trip ? trip : NotFound(new { error = "В этот день у дилера рейса нет." });
+
+    /// <summary>Настройка графика отгрузок: строки (дилер, контрагент первички, дни цикла, машина) и контрагенты для выбора.</summary>
+    [SalesOrganizationOnly]
+    [HttpGet("primary/schedule/setup")]
+    public Task<ShipmentScheduleSetup> PrimaryScheduleSetup([FromServices] ShipmentScheduleService schedule, CancellationToken ct) => schedule.SetupAsync(ct);
+
+    /// <summary>Сохранить график отгрузок целиком (строки без Id — новые, пропавшие — удаляются).</summary>
+    [SalesOrganizationOnly]
+    [HttpPut("primary/schedule/setup")]
+    [HasPermission(Permissions.SalesManage)]
+    public async Task<ActionResult<ShipmentScheduleSetup>> SavePrimarySchedule([FromServices] ShipmentScheduleService schedule, [FromBody] ShipmentScheduleSave input, CancellationToken ct)
+    {
+        try
+        {
+            return await schedule.SaveAsync(input, ct);
+        }
+        catch (ArgumentException e)
+        {
+            return BadRequest(new { error = e.Message });
+        }
+    }
 
     /// <summary>
     /// Первичка → Экспорт: заказы филиала «Завод» экспортным точкам (тип EXPORT) за месяц и год, по странам и дням; from/to/day/dealer —
@@ -690,6 +822,27 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
 
     /// <summary>Охват текущего пользователя (из назначения и оргструктуры, не из запроса) — один раз на запрос.</summary>
     private async Task<SalesScope> ScopeAsync(CancellationToken ct) => _scope ??= await access.ScopeAsync(User.GetUserId(), ct);
+
+    /// <summary>
+    /// Разделы, открытые РМ в пределах его регионов, как сборка РМ «Полевого контроля» («Рек. остаток» с автозаказом, аутсток, акции, ДМП,
+    /// «Система»): вся организация — без ограничения (Regions = null), РМ — его регионы, СВР и ТП — 403, как «только вся организация».
+    /// </summary>
+    private async Task<(ActionResult? Denied, IReadOnlySet<Guid>? Regions)> RmAreaAsync(CancellationToken ct)
+    {
+        var scope = await ScopeAsync(ct);
+        if (scope.IsOrganization)
+        {
+            return (null, null);
+        }
+
+        return scope.IsRm
+            ? (null, scope.RegionIds)
+            : (new ObjectResult(new { error = SalesOrganizationOnlyAttribute.Message }) { StatusCode = StatusCodes.Status403Forbidden }, null);
+    }
+
+    /// <summary>Id регионов строкой (как у складов и аутстока); null — без ограничения.</summary>
+    private static IReadOnlySet<string>? Ids(IReadOnlySet<Guid>? regions) =>
+        regions?.Select(r => r.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static Guid? GuidOf(string? id) => Guid.TryParse(id, out var g) ? g : null;
 

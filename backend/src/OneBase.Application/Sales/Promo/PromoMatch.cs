@@ -46,7 +46,8 @@ public sealed record PromoLine(
 /// <summary>
 /// Акция строки заказа. Linko External API её не отдаёт (в отчёте «Промо продукты заказов» она есть), поэтому она восстанавливается: акция,
 /// действующая в день создания заказа, где этот товар — бонусный (у бонусной строки) или со скидкой того же процента (у скидочной), с
-/// учётом региона в названии акции («… Фергана», «Сырдарье …»). Не нашлось — «Без акции (ручная скидка)», Id = -1.
+/// учётом региона в названии акции («… Фергана», «Сырдарье …»); скидочная акция «для одного клиента» (promotion_one) — только в регионе из
+/// своего названия (клиентов акции API не отдаёт). Не нашлось — «Без акции (ручная скидка)», Id = -1.
 /// </summary>
 public static partial class PromoMatch
 {
@@ -65,12 +66,28 @@ public static partial class PromoMatch
     public static IReadOnlyList<long> Match(PromoLine line, IReadOnlyList<PromoInfo> promos, Func<string, string, bool> regionInName, bool strict = false)
     {
         // Действует в день создания заказа или в день приёмки (заказ оформлен до старта, а принят уже в акции — Linko даёт скидку акции).
-        var candidates = Candidates(line, promos, line.Created).Concat(Candidates(line, promos, line.Accepted)).DistinctBy(p => p.Id).ToList();
+        var onCreated = Candidates(line, promos, line.Created).ToList();
+        var onAccepted = Candidates(line, promos, line.Accepted).ToList();
+        var candidates = onCreated.Concat(onAccepted).DistinctBy(p => p.Id).ToList();
+        if (onCreated.Count > 0 && onAccepted.Count > 0 && !onCreated.Any(c => onAccepted.Any(a => a.Id == c.Id)))
+        {
+            // Оформлен в одной акции, принят уже в другой (30.09 → 01.10, сентябрьский и октябрьский «Могул 10%»): это не одновременные акции,
+            // склеивать их в группу нельзя (группа начиналась 08.09, и эффект октябрьской считался «давней акцией»). Берутся акции дня приёмки;
+            // если товар назван явно только в акциях дня оформления — они.
+            bool Named(PromoInfo p) => p.Conditional.ContainsKey(line.ProductId) || p.Bonus.Contains(line.ProductId);
+            candidates = onAccepted.Any(Named) || !onCreated.Any(Named) ? onAccepted : onCreated;
+        }
         if (candidates.Count == 0)
         {
             // Заказ создан чуть позже конца акции, а скидка в нём та же — тоже её (Linko применил действующую при оформлении).
             candidates = Candidates(line, promos, line.Created.AddDays(-Grace)).ToList();
         }
+
+        // 0) Скидочная акция «для одного клиента» (promotion_one): её клиентов Linko External API не отдаёт, а ручные скидки того же процента
+        //    бывают во всех регионах — без региона строки в названии она не подходит, скидка остаётся ручной. В «Полевом контроле» (отчёт
+        //    Linko «Промо продукты заказов») такие акции ложатся на один регион: «Сырдарье Скидка 2% Завод» — Сырдарья, а «Скидки Для
+        //    Клиента 3% (4 млн)» — только Ташкент (0,27 млн скидок за ноябрь 2026), у нас же забирала ручные 3% пяти регионов (19,5 млн).
+        candidates = candidates.Where(p => !(p.Type == "discount" && p.PromotionType == "promotion_one" && !regionInName(p.Name, line.Region))).ToList();
 
         // 1) Акция с чужим регионом в названии уступает остальным («Buxoro 2 %» не для Сырдарьи, где есть «Сырдарье Скидка 2%»); если других
         //    нет — остаётся: «Бамбук Коканд 002_10%» действует и на заказы филиала «Фаргона».

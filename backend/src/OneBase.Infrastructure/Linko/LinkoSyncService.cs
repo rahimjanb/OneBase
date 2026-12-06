@@ -127,6 +127,10 @@ public sealed class LinkoSyncService(
         // Склад и деньги: остатки (штуки), перемещения (завод → склады регионов — первичка), платежи.
         results.Add(await RunStepAsync("product_balances", phase, accumulate: false, state =>
             SyncProductBalancesAsync(full || state.LastTm is null, state.LastTm, ct), ct));
+        if (results[^1].Error is null)
+        {
+            await RecordStockMorningAsync(ct);
+        }
         results.Add(await RunStepAsync("stock_transfers", phase, accumulate: false, state =>
             SyncStockTransfersAsync(full || state.LastTm is null, state.LastTm, ct), ct));
         // Бронь — снимок целиком при каждой загрузке, рядом с остатками: только подтверждённые (ещё не отданные) перемещения.
@@ -396,6 +400,28 @@ public sealed class LinkoSyncService(
             logger.LogError(ex, "Linko {Entity}: ошибка синхронизации", entity);
             await SetErrorAsync(entity, ex.Message, ct);
             return new LinkoEntityResult(entity, 0, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Утренний снимок остатков для своей истории (StockMornings): первая удачная загрузка остатков за день до Sales:StockMorningUntilHour.
+    /// Ошибка снимка загрузку не останавливает — день просто останется без опоры, и аутсток восстановит его, как раньше.
+    /// </summary>
+    private async Task RecordStockMorningAsync(CancellationToken ct)
+    {
+        try
+        {
+            db.ChangeTracker.Clear();
+            var rows = await OneBase.Application.Sales.Stock.StockMornings.RecordAsync(db, options, time.GetUtcNow(), ct);
+            if (rows > 0)
+            {
+                logger.LogInformation("Утренний снимок остатков: {Rows} строк", rows);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            db.ChangeTracker.Clear();
+            logger.LogWarning(ex, "Утренний снимок остатков не записан");
         }
     }
 
@@ -1053,25 +1079,57 @@ public sealed class LinkoSyncService(
 
     private async Task<(int, decimal?)> SyncVisitRangeAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
-        var rows = await client.ReadAllAsync<LinkoVisitDto>("visits", Window(from, to), page => UpsertAsync(
-            page, d => d.Id, db.LinkoVisits,
-            d => new LinkoVisit { Id = d.Id, Status = "" },
-            (d, e) =>
-            {
-                e.Date = d.Date;
-                e.Day = DateOnly.FromDateTime(d.Date);
-                e.Status = d.Status ?? "";
-                e.IsInPlan = d.IsInPlan ?? false;
-                e.MarketId = d.Market?.Id;
-                e.UserId = d.User?.Id;
-            }, ct), ct);
+        var rows = await client.ReadAllAsync<LinkoVisitDto>("visits", Window(from, to), async page =>
+        {
+            await UpsertAsync(
+                page, d => d.Id, db.LinkoVisits,
+                d => new LinkoVisit { Id = d.Id, Status = "" },
+                (d, e) =>
+                {
+                    e.Date = d.Date;
+                    e.Day = DateOnly.FromDateTime(d.Date);
+                    e.Status = d.Status ?? "";
+                    e.IsInPlan = d.IsInPlan ?? false;
+                    e.MarketId = d.Market?.Id;
+                    e.UserId = d.User?.Id;
+                }, ct);
+            await AddVisitUsersAsync(page, ct);
+        }, ct);
         return (rows, null);
+    }
+
+    /// <summary>
+    /// Агенты, которых API пользователей Linko не отдаёт (на 05.12.2026: 595 «Кибрай 1», 477, 496 — у них тысячи визитов и заказов, а в
+    /// users их нет; «Полевой контроль» считает их ТП), заводятся в справочник по визиту: id и имя, без должности — JobName = null и есть
+    /// признак «известен только по визитам» (у пользователей из API должность есть всегда). Уже известных не трогаем: API пользователей главнее.
+    /// </summary>
+    private async Task AddVisitUsersAsync(IReadOnlyList<LinkoVisitDto> page, CancellationToken ct)
+    {
+        var users = page.Where(v => v.User is { Id: > 0 }).Select(v => v.User!).DistinctBy(u => u.Id).ToList();
+        if (users.Count == 0)
+        {
+            return;
+        }
+
+        var ids = users.Select(u => u.Id).ToList();
+        var known = (await db.LinkoUsers.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct)).ToHashSet();
+        var missing = users.Where(u => !known.Contains(u.Id)).ToList();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        db.LinkoUsers.AddRange(missing.Select(u => new LinkoUser { Id = u.Id, Username = u.Username, FirstName = u.FirstName, SecondName = u.SecondName, IsActive = true }));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
     }
     // ---------- Планы агентов (staff_balance) ----------
 
     /// <summary>
     /// Полная загрузка — все месяцы окна истории. Обычное обновление — только если Linko сделал новый пересчёт
-    /// (last_date изменился): текущий месяц, а в первые 5 дней месяца — и прошлый.
+    /// (last_date изменился): текущий, следующий и прошлый месяц. Прошлый — при каждом пересчёте, а не только в первые 5 дней месяца:
+    /// поправки закрытого месяца в Linko (премии, факт) приходят и позже, а KPI закрытого месяца иначе застывал до полной загрузки
+    /// (сверка с «Полевым контролем» 05.12.2026: октябрь не перечитывался с 29.10).
     /// </summary>
     private async Task<(int, decimal?)> SyncStaffPlansAsync(bool full, decimal? lastStamp, CancellationToken ct)
     {
@@ -1098,7 +1156,7 @@ public sealed class LinkoSyncService(
                 months.Add(m);
             }
         }
-        else if (today.Day <= 5)
+        else
         {
             months.Add(current.AddMonths(-1));
         }

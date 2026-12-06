@@ -140,7 +140,7 @@ export function RequestsView({ ctx }: { ctx: RecruitmentContext }) {
                     <>
                       {" · "}
                       <Link href={`/hr/recruitment/vacancies/${r.vacancyId}`} className="text-accent-strong hover:underline">
-                        {t("вакансия")} {r.vacancyCode}
+                        {t("вакансия")} {r.vacancyTitle ? `«${r.vacancyTitle}»` : ""}
                       </Link>
                     </>
                   )}

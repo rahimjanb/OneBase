@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { CURRENT_RELEASE, compareVersions, pluralRu, seenRelease, shouldShow, visibleSteps } from "./whats-new.ts";
 
 const ids = (access) => visibleSteps(CURRENT_RELEASE, access).map((s) => s.id);
-const all = ["hh-search", "match-score", "hh-card", "hh-contacts", "ai-questions", "ai-interview", "intents"];
+const all = ["pulse", "shipments", "sku-dmp", "outstock", "agents-kpi", "hh-vacancies", "hh-resume"];
 
 test("релиз: 7 карточек, у каждой заголовок, 2–4 пункта, путь и раздел", () => {
   assert.deepEqual(CURRENT_RELEASE.steps.map((s) => s.id), all);
@@ -18,15 +18,23 @@ test("релиз: 7 карточек, у каждой заголовок, 2–4 
 });
 
 test("карточки — только разделов, открытых пользователю", () => {
-  // Релиз 03.12 — всё о подборе: HR (просмотр или управление подбором), администратор и директор видят семь карточек.
+  // Релиз 06.12.2: «Пульс компании» (раздел «Аналитик»), продажи (график отгрузок, SKU и ДМП, аутсток, страйк и проблемные агенты) и подбор
+  // (вакансии hh.uz, резюме из HH).
   const admin = ["sales.read", "analytik.use", "hr.recruitment.manage", "hr.recruitment.hh_contacts", "telegram.manage"];
+  // Без охвата продаж (администратор, директор) — вся организация: все карточки.
   assert.deepEqual(ids({ permissions: admin }), all);
-  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.read"] }), all);
-  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.manage"] }), all);
-  // Продажи, Аналитик, Telegram, склад, задачи — их разделы не менялись: окна нет.
-  assert.deepEqual(ids({ permissions: ["sales.read"] }), []);
-  assert.deepEqual(ids({ permissions: ["analytik.use", "telegram.manage"] }), []);
-  assert.deepEqual(ids({ permissions: ["hr.read"] }), []); // кадры без подбора
+  const sales = ["sales.read"];
+  assert.deepEqual(ids({ permissions: sales, salesLevel: "Organization" }), ["shipments", "sku-dmp", "outstock", "agents-kpi"]);
+  // РМ: «Первичка» и «Продажи по SKU» ему закрыты — их карточек нет.
+  assert.deepEqual(ids({ permissions: sales, salesLevel: "Rm" }), ["outstock", "agents-kpi"]);
+  assert.deepEqual(ids({ permissions: sales, salesLevel: "Supervisor" }), ["agents-kpi"]);
+  assert.deepEqual(ids({ permissions: sales, salesLevel: "Agent" }), ["agents-kpi"]);
+  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.read"] }), ["hh-vacancies", "hh-resume"]);
+  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.manage"] }), ["hh-vacancies", "hh-resume"]);
+  // «Аналитик» — только «Пульс компании»; Telegram, кадры без подбора, склад, задачи — их разделы не менялись: окна нет.
+  assert.deepEqual(ids({ permissions: ["analytik.use", "telegram.manage"] }), ["pulse"]);
+  assert.deepEqual(ids({ permissions: ["telegram.manage"] }), []);
+  assert.deepEqual(ids({ permissions: ["hr.read"] }), []);
   assert.deepEqual(ids({ permissions: ["procurement.warehouse"] }), []);
   assert.deepEqual(ids({ permissions: ["work.tasks"] }), []);
   assert.deepEqual(ids({ permissions: [] }), []);
@@ -44,16 +52,17 @@ test("версии: по дню, затем по номеру за день", ()
 
 test("показ один раз: закрыто на сервере или в браузере — нет; новым пользователям — нет", () => {
   const r = CURRENT_RELEASE;
-  assert.equal(r.version, "2026-12-03");
+  assert.equal(r.version, "2026-12-06.2");
   const old = "2026-10-01T09:00:00Z";
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 3), true);
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-03", createdAt: old }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-03", 3), false); // запрос не дошёл — окно не повторяется
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-11-25", createdAt: old }, "2026-11-25", 3), true); // окно 25.11 закрыто, это — нет
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-06.2", createdAt: old }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-06.2", 3), false); // запрос не дошёл — окно не повторяется
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-06", createdAt: old }, "2026-12-06", 3), true); // первый выпуск 06.12 закрыт, второй — нет
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-03", createdAt: old }, "2026-12-03", 3), true); // окно 03.12 закрыто, это — нет
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 0), false); // ни одной открытой карточки
-  // Пришёл в день релиза по Ташкенту (02.12 20:30 UTC = 03.12 01:30) — новый пользователь; накануне вечером — старый.
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-02T20:30:00Z" }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-02T18:30:00Z" }, null, 3), true);
+  // Пришёл в день релиза по Ташкенту (05.12 20:30 UTC = 06.12 01:30) — новый пользователь; накануне вечером — старый.
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-05T20:30:00Z" }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-05T18:30:00Z" }, null, 3), true);
 });
 
 test("у каждой надписи окна и превью есть перевод на узбекский", () => {

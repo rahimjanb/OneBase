@@ -130,7 +130,7 @@ function InterviewCard({ i, ctx, onRow, onReload }: { i: InterviewRow; ctx: Recr
             {active(i) && <span className="text-xs text-ink-3">{t(confirmationLabel[i.candidateConfirmation] ?? i.candidateConfirmation)}</span>}
           </div>
           <p className="mt-0.5 text-xs text-ink-2">
-            {i.vacancyCode} {i.vacancyTitle}
+            {i.vacancyTitle}
             {i.department && ` · ${i.department}`}
           </p>
         </div>

@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  avatarTone, hiredProgress, initials, matchesQuery, matchesStatus, navBadge, navCaption, parseStatus, salaryFull, salaryShort, shortName, sortVacancies,
-  statusCounts,
+  avatarTone, hiredProgress, initials, matchesQuery, matchesSource, matchesStatus, navBadge, navCaption, parseSource, parseStatus, salaryFull, salaryShort,
+  shortName, sortVacancies, statusCounts,
 } from "./recruitment-view.ts";
 
 const counters = { openVacancies: 4, candidatesInWork: 48, telegramNew: 5, activePublications: 0, interviewsToday: 120, openExceptions: 4, hhConnected: false };
@@ -47,7 +47,23 @@ test("фильтр: поиск по должности и городу без р
   assert.equal(parseStatus("Open"), "all");
   assert.equal(parseStatus(null), "all");
   assert.deepEqual(rows.filter((r) => matchesStatus(r, "active")).map((r) => r.title), ["Кассир", "Продавец-консультант"]);
-  assert.deepEqual(statusCounts(rows), { all: 5, active: 2, pause: 1, closed: 1, draft: 1 });
+  assert.deepEqual(statusCounts(rows), { all: 5, active: 2, pause: 1, closed: 1, archive: 0, draft: 1 });
+});
+
+test("источник и архив: OneBase / HeadHunter из адреса; архивные — только в «Архивные», в конце списка", () => {
+  const hh = { ...v("Водитель", "Closed", "2026-12-01T10:00:00Z"), source: "HeadHunter", archivedAt: "2026-12-02T10:00:00Z" };
+  const hhOpen = { ...v("Бухгалтер HH", "Open", "2026-12-01T10:00:00Z"), source: "HeadHunter", archivedAt: null };
+  const all = [...rows, hh, hhOpen];
+  assert.equal(parseSource("hh"), "hh");
+  assert.equal(parseSource("HeadHunter"), "all");
+  assert.deepEqual(all.filter((r) => matchesSource(r, "hh")).map((r) => r.title), ["Водитель", "Бухгалтер HH"]);
+  assert.equal(all.filter((r) => matchesSource(r, "onebase")).length, 5);
+  assert.equal(parseStatus("archive"), "archive");
+  assert.deepEqual(all.filter((r) => matchesStatus(r, "archive")).map((r) => r.title), ["Водитель"]);
+  assert.ok(!all.filter((r) => matchesStatus(r, "all")).includes(hh));
+  assert.ok(!all.filter((r) => matchesStatus(r, "closed")).includes(hh));
+  assert.deepEqual(statusCounts(all), { all: 6, active: 3, pause: 1, closed: 1, archive: 1, draft: 1 });
+  assert.equal(sortVacancies(all).at(-1).title, "Водитель");
 });
 
 test("зарплата: полностью для таблицы, коротко для телефона", () => {

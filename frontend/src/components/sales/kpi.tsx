@@ -190,7 +190,7 @@ function RegionSummary({ data, mode, onOpen }: { data: KpiView; mode: Mode; onOp
           <h2 className="text-base font-semibold text-ink">{t("По регионам")}</h2>
           <span className="text-xs text-ink-3">{t("нажмите на регион — откроется его карточка")}</span>
         </div>
-        <CopyButton onCopy={copy} />
+        <CopyButton onCopy={copy} excel={t("KPI")} />
       </div>
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-max border-collapse text-sm">

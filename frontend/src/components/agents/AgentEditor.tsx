@@ -151,7 +151,7 @@ export function AgentEditor({ initial }: { initial: AgentView }) {
                 {agent.vacancies.map((v) => (
                   <li key={v.id}>
                     <Link href={`/hr/recruitment/vacancies/${v.id}`} className="rounded-full border border-line px-2 py-0.5 text-xs hover:border-accent">
-                      {v.code} · {v.title}
+                      {v.title}
                     </Link>
                   </li>
                 ))}

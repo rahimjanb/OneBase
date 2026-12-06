@@ -106,6 +106,7 @@ const analytikTitles: Record<string, string> = {
   "/analytik/explore": "Срезы данных",
   "/analytik/simulator/compare": "Сравнение сценариев",
   "/analytik/risks": "Риски и отклонения",
+  "/analytik/pulse": "Пульс компании",
   "/analytik/reports": "Отчёты",
   "/analytik/history": "История",
   "/analytik/data": "Карта данных",

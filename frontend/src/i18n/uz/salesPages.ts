@@ -348,6 +348,7 @@ const dict: Dict = {
   "Дни без товара у дилеров и упущенные продажи: месяц идёт, 1–{day} число": "Dilerlarda tovarsiz kunlar va boy berilgan savdo: oy davom etmoqda, 1–{day}-kunlar",
   "Дни без товара у дилеров и упущенные продажи за месяц": "Dilerlarda tovarsiz kunlar va oy davomida boy berilgan savdo",
   "Остаток за {month} восстановлен назад от снимка Linko {date}: чем старше месяц, тем длиннее путь назад и ниже точность — смотрите долю клеток, ушедших в минус, под плитками.": "{month} uchun qoldiq Linko'ning {date} dagi kesimidan orqaga tiklangan: oy qanchalik eski bo'lsa, orqaga yo'l shunchalik uzun va aniqlik past — plitkalar ostidagi minusga ketgan kataklar ulushiga qarang.",
+  "Склад завода в {n} из {days} дн. — по утренним снимкам остатков OneBase, в остальные дни восстановлен назад.": "Zavod ombori {days} kundan {n} kunida — OneBase ertalabki qoldiq kesimlari bo'yicha, qolgan kunlarda orqaga tiklangan.",
   // Автозаказ на «Рек. остатке»
   "Автозаказ": "Avtobuyurtma",
   "Заказ на склад региона в коробках: рекомендация, ваша правка и акт приёма-передачи в Excel":
@@ -487,6 +488,7 @@ const dict: Dict = {
     "Katak — ombor: tanlangan birlikdagi qoldiq (ostida — bron: ombordan tasdiqlangan, hali berilmagan ko'chirishlar), kunlik savdo (yulduzcha — autstokka tuzatilgan), mavjud qoldiq (qoldiq − bron) necha kunga yetadi, 15 kunlik zaxira va mavjud qoldiqdan tavsiya buyurtma (bo'sh — qo'shimcha xarid kerak emas). Zavod «Jami»ga kirmaydi: bu jo'natilgunga qadar o'sha tovar; uning buyurtmasi — barcha dilerlar buyurtmalari minus zavoddagi butun qoldiq. Jamilarni server filtrlangan qatorlar bo'yicha hisoblaydi. Saralashda «—» doim pastda.",
   "вне категорий отчёта": "hisobot toifalaridan tashqari",
   "нет веса единицы": "birlik vazni yo'q",
+  "выведен из ассортимента": "assortimentdan chiqarilgan",
   "Тип Linko": "Linko turi",
   "Почему не в таблице": "Nega jadvalda yo'q",
   "У дилеров, шт.": "Dilerlarda, dona",

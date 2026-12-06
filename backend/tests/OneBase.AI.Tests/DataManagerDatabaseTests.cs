@@ -128,6 +128,10 @@ public sealed class FakeSheets : OneBase.Application.DataSources.IGoogleSheetsCl
 public sealed class FakeLinko : HttpMessageHandler
 {
     public List<object> Orders { get; } = [];
+
+    /// <summary>Визиты (первая страница /visits/); по умолчанию нет.</summary>
+    public List<object> Visits { get; } = [];
+
     public bool Down { get; set; }
 
     /// <summary>Заказ Linko: филиал (регион), дата, вес — одна строка товара «Кекс 1 кг» (ID 100).</summary>
@@ -163,6 +167,10 @@ public sealed class FakeLinko : HttpMessageHandler
         else if (path.EndsWith("/currencies/", StringComparison.Ordinal))
         {
             body = "[]";
+        }
+        else if (path.EndsWith("/visits/", StringComparison.Ordinal) && first && Visits.Count > 0)
+        {
+            body = System.Text.Json.JsonSerializer.Serialize(new { results = Visits, errors = Array.Empty<object>() });
         }
         else if (path.EndsWith("/orders/", StringComparison.Ordinal) && first)
         {
@@ -368,6 +376,7 @@ public sealed class DataManagerDb : IAsyncLifetime
         await db.DataConversations.ExecuteDeleteAsync();
         await db.SalesRegionPlans.ExecuteDeleteAsync();
         await db.SalesFactoryPlans.ExecuteDeleteAsync();
+        await db.SalesChannelPlans.ExecuteDeleteAsync();
         await db.SalesPnlValues.ExecuteDeleteAsync();
         await db.DataSourceSyncRuns.ExecuteDeleteAsync();
         await db.DataSourceConflicts.ExecuteDeleteAsync();
@@ -379,6 +388,7 @@ public sealed class DataManagerDb : IAsyncLifetime
         await db.LinkoOrders.Where(o => o.Id >= FakeLinkoIds).ExecuteDeleteAsync();
         await db.SalesRegions.Where(r => r.LinkoBranchId >= 900).ExecuteDeleteAsync();
         Linko.Orders.Clear();
+        Linko.Visits.Clear();
         Linko.Down = false;
         Gateway.Script.Clear();
         Gateway.Calls.Clear();
@@ -608,6 +618,53 @@ public class DataManagerDatabaseTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal(DataChangeSetStatus.Cancelled, cancelled.Status);
         await Assert.ThrowsAsync<DataManagerException>(() => sp.GetRequiredService<IDataChangeApplier>().ApplyAsync(set.Id, fixture.AdminId));
         Assert.Empty(await PlansAsync(sp));
+    }
+
+    /// <summary>
+    /// План РОП со строкой канала «Сети» (Sales:ChannelRegions): строка канала записывается в sales."ChannelPlans" (у канала нет строки
+    /// в sales."Regions"), регион — как раньше в sales."RegionPlans"; закрытый месяц считает план канала в плане республики; 0 в отчёте удаляет строку канала.
+    /// </summary>
+    [PostgresFact]
+    public async Task ChannelRowOfThePlanIsStoredAndCountsInTheRepublicOfAClosedMonth()
+    {
+        await fixture.ResetAsync();
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var options = sp.GetRequiredService<OneBase.Application.Sales.SalesOptions>();
+        var saved = options.ChannelRegions;
+        options.ChannelRegions = [new OneBase.Application.Sales.SalesChannelRegion { Name = "Сети", Direction = "КА", Markets = [] }];
+        try
+        {
+            var changes = sp.GetRequiredService<DataChangeService>();
+            var applier = sp.GetRequiredService<IDataChangeApplier>();
+            async Task<ApplyOutcome> PlanAsync(params PlanValue[] values)
+            {
+                var set = await changes.PrepareRegionPlansAsync(new DataActor(fixture.AdminId, null),
+                    new RegionPlanRequest(PlanKind.Rop, false, null, null, values, null));
+                Assert.DoesNotContain(set.Items, i => i.Action == DataChangeAction.Conflict);
+                return await applier.ApplyAsync(set.Id, fixture.AdminId);
+            }
+
+            var outcome = await PlanAsync(new PlanValue("Хоразм", "Кекс", 2026, 9, 1_000, "a"), new PlanValue("Сети", "Кекс", 2026, 9, 50, "b"));
+            Assert.Equal(DataChangeSetStatus.Applied, outcome.Status);
+
+            var db = sp.GetRequiredService<IAppDbContext>();
+            var channel = Assert.Single(await db.SalesChannelPlans.AsNoTracking().ToListAsync());
+            Assert.Equal(("Сети", OneBase.Application.Sales.SalesStructure.ChannelRegionId("Сети"), 50m, 10L),
+                (channel.Channel, channel.ChannelId, channel.PlanKg, channel.CategoryId!.Value));
+            Assert.Equal(1_000m, Assert.Single(await PlansAsync(sp)).Value);
+
+            // Сентябрь 2026 закрыт: план республики — регион + канал.
+            var republic = (await sp.GetRequiredService<OneBase.Application.Sales.SalesDataLoader>().LoadAsync(2026, 9, PlanKind.Rop)).CachedRepublic(null, null);
+            Assert.Equal(1_050m, republic.Kpi.PlanKg);
+
+            Assert.Equal(DataChangeSetStatus.Applied, (await PlanAsync(new PlanValue("Сети", "Кекс", 2026, 9, 0, "c"))).Status);
+            Assert.Empty(await db.SalesChannelPlans.AsNoTracking().ToListAsync());
+        }
+        finally
+        {
+            options.ChannelRegions = saved;
+        }
     }
 
     /// <summary>P&L: реестр «Прочие расходы» → план → подтверждение → P&L раздела пересчитан и сверен → повтор без дублей → откат.</summary>

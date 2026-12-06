@@ -6,11 +6,12 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { HhAccessCard } from "@/components/recruitment/screening/HhAccessCard";
 import { HhGuardCard } from "@/components/recruitment/screening/HhGuardCard";
+import { HhSyncLog } from "@/components/recruitment/VacancyHh";
 import { Card, ErrorText, Label, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import { hhIntegrationPath } from "@/lib/integrations";
 import { when } from "@/lib/recruitment";
-import { hhApi, type HhStatus, type HhVacancyLink } from "@/lib/recruitment-flow";
+import { hhApi, type HhStatus, type HhVacancyLink, type VacancyHhEvent } from "@/lib/recruitment-flow";
 
 /**
  * «Настройки → Интеграции → HR → HH.uz»: приложение HH (client_id, client_secret, redirect_uri, почта разработчика), вход работодателя, загрузка
@@ -24,13 +25,16 @@ export function HhSettings({ canLinkVacancies }: { canLinkVacancies: boolean }) 
   const [vacancies, setVacancies] = useState<HhVacancyLink[] | null>(null);
   const [own, setOwn] = useState<{ id: string; code: string; title: string }[]>([]);
   const [result, setResult] = useState<string | null>(null);
+  const [log, setLog] = useState<VacancyHhEvent[] | null>(null);
   const { busy, error, run } = useAction();
+  const loadLog = () => hhApi.syncLog(undefined, 30).then(setLog, () => setLog([]));
   const apply = (x: HhStatus) => {
     setS(x);
     setForm({ clientId: x.clientId ?? "", clientSecret: "", redirectUri: x.redirectUri ?? `${window.location.origin}/hr/recruitment/hh/callback`, contactEmail: x.contactEmail ?? "", enabled: x.enabled, aiOnHhData: x.aiOnHhData });
   };
   useEffect(() => {
     run("load", async () => apply(await hhApi.status()));
+    void loadLog();
     if (canLinkVacancies) {
       import("@/lib/recruitment").then(({ recruitmentApi }) => recruitmentApi.vacancies().then((v) => setOwn(v.filter((x) => x.status !== "Closed")), () => undefined));
     }
@@ -92,9 +96,10 @@ export function HhSettings({ canLinkVacancies }: { canLinkVacancies: boolean }) 
                 <button className={button} disabled={!!busy} onClick={() => run("sync", async () => {
                   setResult((await hhApi.sync()).message);
                   apply(await hhApi.status());
+                  void loadLog();
                 })}>
                   {busy === "sync" ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-                  {t("Загрузить отклики сейчас")}
+                  {t("Синхронизировать сейчас")}
                 </button>
                 <button className={button} disabled={!!busy} onClick={() => run("pause", async () => apply(await hhApi.save({ ...form, clientSecret: null, enabled: !s.enabled })))}>
                   {s.enabled ? t("Остановить синхронизацию") : t("Возобновить синхронизацию")}
@@ -110,9 +115,47 @@ export function HhSettings({ canLinkVacancies }: { canLinkVacancies: boolean }) 
         <ErrorText error={error} />
       </Card>
 
+      <Card title="Вакансии HH в общем списке OneBase">
+        <p className="mb-3 text-sm text-ink-2">
+          {t("При каждой синхронизации (раз в 15 минут и кнопкой) опубликованные вакансии подключённого менеджера HH появляются в «Подбор → Вакансии» с источником HeadHunter — по одной записи на вакансию HH, без дублей. Закрыли или удалили вакансию на HH — в OneBase она закрывается и уходит в архив; кандидаты и история сохраняются.")}
+        </p>
+        <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              type="checkbox"
+              className="size-4 accent-[var(--color-accent)]"
+              checked={s.importVacancies}
+              disabled={!!busy}
+              onChange={(e) => run("import", async () => apply(await hhApi.saveImport(e.target.checked, s.importDepartmentId)))}
+            />
+            {t("Импортировать вакансии из HH")}
+          </label>
+          <Label label="Отдел для импортированных вакансий" hint="Потом отдел можно поменять у каждой вакансии — синхронизация его не перезапишет.">
+            <select
+              className={field}
+              value={s.importDepartmentId ?? ""}
+              disabled={!!busy}
+              onChange={(e) => run("import", async () => apply(await hhApi.saveImport(s.importVacancies, e.target.value || null)))}
+            >
+              <option value="">{t("По умолчанию — HR")}</option>
+              {(s.departments ?? []).map((d) => (
+                <option key={d.id} value={d.id}>
+                  {t(d.name)}
+                </option>
+              ))}
+            </select>
+          </Label>
+          <p className="self-end text-sm text-ink-3">{t("Импортировано из HH: {n}", { n: s.importedVacancies })}</p>
+        </div>
+      </Card>
+
       {s.connected && <HhAccessCard />}
 
       <HhGuardCard />
+
+      <Card title="Журнал синхронизации вакансий" actions={<button className={button} onClick={() => void loadLog()}>{t("Обновить")}</button>}>
+        {log === null ? <p className="text-sm text-ink-3">{t("Загрузка…")}</p> : <HhSyncLog events={log} withVacancy />}
+      </Card>
 
       {s.connected && (
         <Card
@@ -143,7 +186,7 @@ export function HhSettings({ canLinkVacancies }: { canLinkVacancies: boolean }) 
                     <option value="">{t("Не связана")}</option>
                     {own.map((o) => (
                       <option key={o.id} value={o.id}>
-                        {o.code} · {o.title}
+                        {o.title}
                       </option>
                     ))}
                   </select>

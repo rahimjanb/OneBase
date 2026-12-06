@@ -20,7 +20,8 @@ public sealed record RawOrderLine(
     long? TypeId,
     decimal Kg,
     decimal Revenue,
-    string? Currency = null);
+    string? Currency = null,
+    DateTime? AcceptedAt = null);
 
 /// <summary>Строка возврата (returned_products) — до применения правил. Вес и сумма — по строке, не по шапке.</summary>
 public sealed record RawReturnLine(
@@ -49,7 +50,9 @@ public sealed record SalesDataQuality(
     decimal ZeroHeaderReturnsKg,
     int ReturnsWithoutLines,
     decimal ReturnsWithoutLinesHeaderKg,
-    int AcceptedInFuture = 0)
+    int AcceptedInFuture = 0,
+    int InTransit = 0,
+    decimal InTransitKg = 0)
 {
     public static readonly SalesDataQuality Empty = new(0, 0, 0, 0, 0);
 }
@@ -57,12 +60,14 @@ public sealed record SalesDataQuality(
 /// <summary>Выручка заказов в валюте, отличной от основной: курса нет, поэтому с сумами не складывается.</summary>
 public sealed record CurrencyTotal(string Currency, decimal Amount, int Orders);
 
+/// <summary>InTransit — строки «отдан» (у курьера) идущего месяца: в факт не вошли, для колонки «У курьера, кг» по регионам.</summary>
 public sealed record SecondarySalesResult(
     IReadOnlyList<SaleLine> Lines,
     IReadOnlyList<SaleLine> Excluded,
     SalesDataQuality Quality,
     IReadOnlyList<CurrencyTotal>? OtherCurrency = null,
-    IReadOnlyList<CurrencyTotal>? ExcludedOtherCurrency = null);
+    IReadOnlyList<CurrencyTotal>? ExcludedOtherCurrency = null,
+    IReadOnlyList<SaleLine>? InTransit = null);
 
 public static class SecondarySales
 {
@@ -125,7 +130,7 @@ public static class SecondarySales
 
     /// <summary>
     /// Факт месяца по [from; to] — отчётный день включительно:
-    /// заказы — статус из SoldStatuses (delivered и given), дата реализации в периоде, филиал не исключён;
+    /// заказы — статус из SoldStatuses (delivered и given; «отдан» в идущем месяце — нет, см. openMonth), дата реализации в периоде, филиал не исключён;
     /// возвраты — статус из ReturnStatuses, дата создания возврата в периоде (другой даты у возврата нет), филиал не исключён,
     /// вес и сумма по строкам документа со знаком минус.
     /// Строки исключённых филиалов («Завод») собираются отдельно — это экспорт и опт, не вторичка;
@@ -133,6 +138,10 @@ public static class SecondarySales
     /// Исключение — точки-каналы (Sales:ChannelRegions: базар, сети) из филиалов первички: в закрытом месяце (to — последний день
     /// месяца from) их строки идут во вторичку с виртуальным филиалом своего региона-канала; в идущем месяце — как раньше.
     /// channels задаёт это явно: прошлый месяц для сравнения строится в том же режиме, что текущий (ChannelsOn текущего).
+    /// openMonth — месяц идёт: заказы в статусах Sales:InTransitStatuses («отдан» — у курьера) в факт не входят, а считаются в качестве
+    /// данных (InTransit); в закрытом месяце они продажа, как в «Полевом контроле». acceptedNotAfter — момент загрузки заказов Linko (местное
+    /// время): приёмка позже него — плановая (Linko заранее ставит в accepted_time время доставки), заказ ещё не продан и в факт не входит
+    /// (считается в AcceptedInFuture). Без этих параметров — как раньше.
     /// </summary>
     public static SecondarySalesResult Build(
         IEnumerable<RawOrderLine> orders,
@@ -142,9 +151,16 @@ public static class SecondarySales
         DateOnly to,
         SalesOptions options,
         int deliveredWithoutAcceptance = 0,
-        bool? channels = null)
+        bool? channels = null,
+        bool openMonth = false,
+        DateTime? acceptedNotAfter = null)
     {
         var sold = options.SoldStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var inTransit = openMonth ? options.InTransitStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+        var inTransitOrders = new HashSet<long>();
+        decimal inTransitKg = 0;
+        var inTransitLines = new List<SaleLine>();
+        var plannedOrders = new HashSet<long>();
         var returned = options.ReturnStatuses.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var lines = new List<SaleLine>();
         var excluded = new List<SaleLine>();
@@ -165,6 +181,28 @@ public static class SecondarySales
             }
 
             var isExcluded = branch is null && options.IsExcludedBranch(o.BranchName);
+            if (acceptedNotAfter is { } limit && options.DateField == SaleDateField.Accepted && o.AcceptedAt is { } acceptedAt && acceptedAt > limit)
+            {
+                if (!isExcluded)
+                {
+                    plannedOrders.Add(o.OrderId);
+                }
+
+                continue;
+            }
+
+            if (inTransit.Contains(o.Status))
+            {
+                if (!isExcluded)
+                {
+                    inTransitOrders.Add(o.OrderId);
+                    inTransitKg += o.Kg;
+                    inTransitLines.Add(new SaleLine(date, o.AgentId, o.MarketId, branch ?? o.BranchId, o.TypeId, o.ProductId, o.Kg,
+                        options.IsBaseCurrency(o.Currency) ? o.Revenue : 0, o.OrderId, o.CreatedDate));
+                }
+
+                continue;
+            }
             var revenue = o.Revenue;
             if (!options.IsBaseCurrency(o.Currency))
             {
@@ -212,9 +250,13 @@ public static class SecondarySales
                 zeroHeader.Count,
                 zeroHeader.Sum(h => h.LinesKg),
                 noLines.Count,
-                noLines.Sum(h => h.HeaderKg)),
+                noLines.Sum(h => h.HeaderKg),
+                plannedOrders.Count,
+                inTransitOrders.Count,
+                inTransitKg),
             Totals(otherCurrency.Where(x => !x.Excluded)),
-            Totals(otherCurrency.Where(x => x.Excluded)));
+            Totals(otherCurrency.Where(x => x.Excluded)),
+            inTransitLines);
     }
 
     /// <summary>

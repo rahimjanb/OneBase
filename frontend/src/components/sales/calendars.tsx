@@ -165,7 +165,7 @@ export function VisitCalendarTable({
       actions={
         <>
           <DayRange from={from} to={to} maxDay={maxDay} factDays={factDays} year={year} month={month} />
-          <CopyButton onCopy={() => toTsv(visitColumns, [...sorted.flatMap((r) => [r, ...r.children]), ...(total ? [total] : [])], t)} />
+          <CopyButton excel={t("Календарь визитов")} onCopy={() => toTsv(visitColumns, [...sorted.flatMap((r) => [r, ...r.children]), ...(total ? [total] : [])], t)} />
         </>
       }
     >
@@ -361,7 +361,7 @@ export function MonthCalendarTable({
               </option>
             ))}
           </select>
-          <CopyButton onCopy={tsv} />
+          <CopyButton onCopy={tsv} excel={t(title)} />
         </>
       }
     >

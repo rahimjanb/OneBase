@@ -7,6 +7,7 @@ import { Loader2, Plus } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { AiQuestionsTab, PageTabs } from "@/components/recruitment/AiQuestions";
 import { VacancyExtras } from "@/components/recruitment/Flow";
+import { ArchiveBadge, CloseVacancyDialog, SourceBadge, VacancyHhCard } from "@/components/recruitment/VacancyHh";
 import { Badge, Card, ErrorText, Label, textarea, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import {
@@ -145,15 +146,23 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
   const search = useSearchParams();
   const [tab, setTab] = useState(search.get("tab") === "questions" ? "questions" : "details");
   const { busy, error, run } = useAction();
+  const [closing, setClosing] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
     run("load", async () => setV(await recruitmentApi.vacancy(id)));
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!v) return error ? <ErrorText error={error} /> : <p className="text-sm text-ink-3">{t("Загрузка…")}</p>;
 
+  const active = STAGES.filter((s) => !["Hired", "Rejected", "Withdrawn"].includes(s)).reduce((n, s) => n + (v.stages[s] ?? 0), 0);
   const setStatus = (status: VacancyStatus) => {
-    const active = STAGES.filter((s) => !["Hired", "Rejected", "Withdrawn"].includes(s)).reduce((n, s) => n + (v.stages[s] ?? 0), 0);
-    if (status === "Closed" && active > 0 && !confirm(t("Закрыть вакансию? Кандидаты в работе ({n}) получат отказ «вакансия закрыта».", { n: active }))) return;
+    if (status === "Closed") {
+      setClosing(true); // окно: отказ кандидатам в работе и «Закрыть и на HH»
+      return;
+    }
+    if (status === "Open" && (v.hhState === "archived" || v.hhState === "hidden")
+        && !confirm(t("На hh.uz вакансия в архиве: вернуть её туда можно только повторной публикацией на hh.ru (платно). Открыть вакансию в OneBase?"))) return;
+    setNotice(null);
     run(status, async () => setV(await recruitmentApi.vacancyStatus(v.id, status)));
   };
 
@@ -175,10 +184,12 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
       ) : (
         <>
       <Card
-        title={`${v.code} · ${v.title}`}
+        title={v.title}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <SourceBadge source={v.source} />
             <StatusBadge status={v.status} />
+            {v.archivedAt && <ArchiveBadge />}
             {ctx.canManage && v.status !== "Open" && v.status !== "Closed" && (
               <button className={primary} disabled={!!busy} onClick={() => setStatus("Open")}>
                 {t("Открыть")}
@@ -238,6 +249,8 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
                 <dd>№ {v.hiringRequestNumber}</dd>
               </>
             )}
+            <dt className="text-ink-3">{t("Создана")}</dt>
+            <dd>{when(v.createdAt)}</dd>
             <dt className="text-ink-3">{t("Открыта")}</dt>
             <dd>{when(v.openedAt)}</dd>
             {[
@@ -254,8 +267,11 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
             )}
           </dl>
         )}
+        {notice && <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${notice.ok ? "bg-ok-soft text-ok" : "bg-bad-soft text-bad"}`}>{t(notice.text)}</p>}
         <ErrorText error={error} />
       </Card>
+
+      <VacancyHhCard v={v} canManage={ctx.canManage} onChange={setV} />
 
       <VacancyExtras ctx={ctx} vacancy={v} onChange={setV} />
 
@@ -299,6 +315,15 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
       </Card>
         </>
       )}
+      <CloseVacancyDialog
+        vacancy={closing ? { ...v, active } : null}
+        onClose={() => setClosing(false)}
+        onDone={(result) => {
+          setClosing(false);
+          setNotice(result);
+          void recruitmentApi.vacancy(v.id).then(setV);
+        }}
+      />
     </div>
   );
 }

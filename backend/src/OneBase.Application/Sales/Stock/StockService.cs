@@ -137,6 +137,9 @@ public static class StockExcludedReasons
 {
     public const string OutsideReport = "outsideReport";
     public const string WithoutWeight = "withoutWeight";
+
+    /// <summary>Выведен из ассортимента (Sales:RetiredProducts): рекомендовать нечего.</summary>
+    public const string Retired = "retired";
 }
 
 /// <summary>Плитка категории по отфильтрованным строкам (до фильтра по категориям): где запас кончается, а где лежит мёртвым грузом.</summary>
@@ -183,14 +186,19 @@ public sealed record StockCorrection(int Year, int Month, decimal RawKgPerDay, d
 
 public sealed record StockDirection(string Id, string Name);
 
-/// <summary>Запрос страницы: охват (country | rm:id | region:id | plant | export), поиск, категории, фасовки, ТОП (all|only|not), статус.</summary>
+/// <summary>
+/// Запрос страницы: охват (country | rm:id | region:id | plant | export), поиск, категории, фасовки, ТОП (all|only|not), статус. Allowed — регионы
+/// охвата РМ (id регионов; null — вся организация): охват сужается до них (страна, завод, экспорт и чужие регионы — это «мои регионы»), в
+/// ответе нет ни строк, ни списков, ни итогов по чужим регионам — как сборка РМ «Полевого контроля».
+/// </summary>
 public sealed record StockQuery(
     string? Scope = null,
     string? Query = null,
     IReadOnlyList<string>? Categories = null,
     IReadOnlyList<decimal>? Packs = null,
     string? Top = null,
-    string? Status = null);
+    string? Status = null,
+    IReadOnlySet<string>? Allowed = null);
 
 public sealed record StockView(
     DateTimeOffset? SyncedAt,
@@ -273,7 +281,11 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
 
     /// <summary>Автозаказ региона (см. <see cref="ComposeAutoOrder"/>).</summary>
     public async Task<AutoOrderView> AutoOrderAsync(string? regionId, CancellationToken ct = default) =>
-        ComposeAutoOrder(await SalesViewCache.GetAsync(cache, signal, "sales:stock:base", () => BuildBaseAsync(ct)), regionId);
+        ComposeAutoOrder(await BaseAsync(ct), regionId);
+
+    /// <summary>Рекомендуемый остаток до охвата и фильтров (кэш снимка) — для графика отгрузок: состав рейсов и остаток завода.</summary>
+    public Task<StockBase> BaseAsync(CancellationToken ct = default) =>
+        SalesViewCache.GetAsync(cache, signal, "sales:stock:base", () => BuildBaseAsync(ct));
 
     /// <summary>Акт приёма-передачи по коробкам автозаказа (см. <see cref="ComposeAct"/>); дата по умолчанию — сегодня по Ташкенту.</summary>
     public async Task<TransferAct> TransferActAsync(AutoOrderActInput input, CancellationToken ct = default)
@@ -380,12 +392,31 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
     {
         var s = b.Snapshot;
         var (scope, scopeId) = ParseScope(q.Scope);
+        // Охват РМ: только его регионы. Свой регион или своё направление — как выбрано, остальное (страна, завод, экспорт, чужое) — все его регионы.
+        var allowed = q.Allowed;
+        var allowedRegions = allowed is null ? s.Regions : s.Regions.Where(r => allowed.Contains(r.Id)).ToList();
+        var allowedDirections = allowed is null ? b.Directions
+            : b.Directions.Where(d => allowedRegions.Any(r => string.Equals(r.DirectionId, d.Id, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (allowed is not null)
+        {
+            var own = scope switch
+            {
+                StockScopes.Region => allowedRegions.Any(r => string.Equals(r.Id, scopeId, StringComparison.OrdinalIgnoreCase)),
+                StockScopes.Direction => allowedDirections.Any(d => string.Equals(d.Id, scopeId, StringComparison.OrdinalIgnoreCase)),
+                _ => false,
+            };
+            if (!own)
+            {
+                (scope, scopeId) = (StockScopes.Country, null);
+            }
+        }
+
         List<StockRegion> scopeRegions = scope switch
         {
-            StockScopes.Region => s.Regions.Where(r => string.Equals(r.Id, scopeId, StringComparison.OrdinalIgnoreCase)).ToList(),
-            StockScopes.Direction => s.Regions.Where(r => r.DirectionId is { } d && string.Equals(d, scopeId, StringComparison.OrdinalIgnoreCase)).ToList(),
+            StockScopes.Region => allowedRegions.Where(r => string.Equals(r.Id, scopeId, StringComparison.OrdinalIgnoreCase)).ToList(),
+            StockScopes.Direction => allowedRegions.Where(r => r.DirectionId is { } d && string.Equals(d, scopeId, StringComparison.OrdinalIgnoreCase)).ToList(),
             StockScopes.Plant or StockScopes.Export => [],
-            _ => s.Regions.ToList(),
+            _ => allowedRegions.ToList(),
         };
         var scopeName = scope switch
         {
@@ -393,12 +424,12 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
             StockScopes.Direction => b.Directions.FirstOrDefault(d => string.Equals(d.Id, scopeId, StringComparison.OrdinalIgnoreCase))?.Name ?? "РМ не найден",
             StockScopes.Plant => s.Factory?.Name ?? "Завод",
             StockScopes.Export => s.Export?.Name ?? "Экспорт",
-            _ => "Вся страна",
+            _ => allowed is null ? "Вся страна" : "Мои регионы",
         };
         var scopeKey = scope is StockScopes.Region or StockScopes.Direction ? $"{scope}:{scopeId}" : scope;
         var scopeIds = scopeRegions.Select(r => r.Id).ToHashSet();
 
-        var rows = b.Items.Select(i => Row(i, scope, scopeIds)).Where(r => r is not null).Select(r => r!).ToList();
+        var rows = b.Items.Select(i => Row(i, scope, scopeIds, allowed is not null)).Where(r => r is not null).Select(r => r!).ToList();
 
         // Фильтры: поиск, ТОП, статус, фасовка — и категории; плитки категорий и список фасовок — до фильтра по категориям.
         var top = q.Top?.Trim().ToLowerInvariant() is "only" or "not" ? q.Top.Trim().ToLowerInvariant() : "all";
@@ -451,17 +482,17 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
             top,
             b.TopConfigured,
             status,
-            s.Regions,
+            allowedRegions,
             scopeRegions,
-            b.Directions,
+            allowedDirections,
             s.Factory,
-            s.Export,
+            allowed is null ? s.Export : null,
             rows.Select(r => r.Category).Distinct().OrderBy(c => c, StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("ru-RU"), true)).ToList(),
             rows.Where(r => r.PackKg is not null).Select(r => r.PackKg!.Value).Distinct().OrderBy(p => p).ToList(),
             tiles,
             filtered,
-            s.OtherStocks,
-            b.Excluded,
+            allowed is null ? s.OtherStocks : [], // склады вне регионов и исключённые товары (их штуки — по всей стране) — только всей организации
+            allowed is null ? b.Excluded : [],
             b.Excluded.Count(e => e.Reason == StockExcludedReasons.OutsideReport),
             withoutWeight,
             Totals(filtered.Select(r => new TotalRow(r.Pieces, r.Kg, r.Boxes, r.KgPerDay, r.RawKgPerDay, r.BoxesPerDay, r.SumPerDay, r.Need15Kg, r.Need15Boxes, r.Need15Sum,
@@ -471,6 +502,19 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
             regionTotals,
             b.Correction,
             s.ReservedAt);
+    }
+
+    /// <summary>Клетка завода с заказом только по заказам своих регионов (ownOrdersKg) минус весь остаток завода.</summary>
+    private static StockCell OwnFactoryOrder(StockCell factory, StockProduct p, decimal ownOrdersKg)
+    {
+        var order = StockMath.FactoryOrderKg(ownOrdersKg, factory.Kg ?? 0);
+        return factory with
+        {
+            OrderKg = order,
+            OrderBoxes = StockMath.Boxes(order, p.BoxKg),
+            OrderPieces = p.UnitKg is { } u && u > 0 ? order / u : null,
+            OrderSum = StockMath.SumOfKg(order, p.UnitKg, p.Price),
+        };
     }
 
     /// <summary>Строка итогов по одной клетке склада (завод, склад региона в матрице): статус — по её остатку и скорости.</summary>
@@ -497,7 +541,9 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
     }
 
     /// <summary>Строка таблицы в охвате: сумма клеток складов дилеров охвата, клетка завода или клетка экспорта; null — ни остатка, ни продаж.</summary>
-    private static StockItem? Row(StockBaseItem i, string scope, HashSet<string> scopeIds)
+    /// <param name="ownFactoryOrder">Охват РМ: заказ на завод — по заказам только его регионов (как сборка РМ «Полевого контроля», где чужих
+    /// регионов нет), а не всех дилеров страны.</param>
+    private static StockItem? Row(StockBaseItem i, string scope, HashSet<string> scopeIds, bool ownFactoryOrder = false)
     {
         var p = i.Product;
         StockCell total;
@@ -595,7 +641,7 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
             total.OrderSum,
             status,
             regions,
-            i.Factory,
+            ownFactoryOrder && i.Factory is { } factory ? OwnFactoryOrder(factory, p, i.Regions.Where(kv => scopeIds.Contains(kv.Key)).Sum(kv => kv.Value.OrderKg)) : i.Factory,
             total.ReservedKg,
             total.ReservedBoxes,
             total.ReservedSum,
@@ -653,6 +699,29 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
         var types = await LinkoTypeTree.LoadAsync(db, ct);
         var categories = SalesCategories.Build(options.Categories, types);
         var top = TopProductSet.Of(options);
+        var retired = RetiredProductSet.Of(options);
+
+        // Новинки — товары, которые впервые пошли с завода (перемещение) или в продажу (заказ) внутри окна базы скорости: истории продаж ещё нет,
+        // поэтому в регионе, который их не продавал, — стартовый заказ (StockMath.NewStartKg), как «Полевой контроль».
+        var firstTransfers = await (
+                from l in db.LinkoStockTransferLines
+                join t in db.LinkoStockTransfers on l.TransferId equals t.Id
+                where l.ProductId != null && t.CreatedDate != null
+                group t by l.ProductId into g
+                select new { ProductId = g.Key!.Value, First = g.Min(t => t.CreatedDate)!.Value })
+            .ToListAsync(ct);
+        var firstOrders = await (
+                from l in db.LinkoOrderLines
+                join o in db.LinkoOrders on l.OrderId equals o.Id
+                where l.ProductId != null
+                group o by l.ProductId into g
+                select new { ProductId = g.Key!.Value, First = g.Min(o => o.CreatedDate) })
+            .ToListAsync(ct);
+        var newProducts = firstTransfers.Select(x => (x.ProductId, x.First)).Concat(firstOrders.Select(x => (x.ProductId, x.First)))
+            .GroupBy(x => x.ProductId)
+            .Where(g => g.Min(x => x.First) >= velocityFrom)
+            .Select(g => g.Key)
+            .ToHashSet();
         var directionRows = await db.SalesDirections.AsNoTracking().Select(d => new { d.Id, d.Name, d.SortOrder }).ToListAsync(ct);
         var used = s.Regions.Select(r => r.DirectionId).Where(d => d is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var directions = directionRows.Where(d => used.Contains(d.Id.ToString())).OrderBy(d => d.SortOrder).ThenBy(d => d.Name)
@@ -673,6 +742,13 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
             var category = categories.NameOf(group);
             var inReport = SalesCategories.IsConfigured(group);
             var dealerPieces = s.Regions.Sum(r => s.PiecesOf(productId, r.StockId));
+            if (retired.Contains(product.Code))
+            {
+                excludedItems.Add(new StockExcluded(productId, product.Name, product.Code, category, StockExcludedReasons.Retired,
+                    dealerPieces, StockMath.Kg(dealerPieces, product.UnitKg), s.Factory is { } rfs ? s.PiecesOf(productId, rfs.StockId) : 0));
+                continue;
+            }
+
             if (!inReport || product.UnitKg is null)
             {
                 excludedItems.Add(new StockExcluded(productId, product.Name, product.Code, category,
@@ -688,7 +764,7 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
                 var kg87 = baseKg.GetValueOrDefault((region.Id, productId));
                 var raw = Math.Max(0, kg87) / days;
                 var (corrected, z) = StockMath.CorrectedKgPerDay(kg87, days, zeroDays.GetValueOrDefault((region.Id, productId)));
-                var cell = Cell(s, product, region.StockId, corrected, raw, z, corrected, null, top.Contains(product.Code));
+                var cell = Cell(s, product, region.StockId, corrected, raw, z, corrected, null, top.Contains(product.Code), newProducts.Contains(productId));
                 cells[region.Id] = cell;
                 countryRaw += raw;
                 countryCorrected += corrected;
@@ -721,16 +797,18 @@ public sealed class StockService(IAppDbContext db, SalesOptions options, Outstoc
     /// <summary>
     /// Клетка склада: у дилера заказ — до запаса на 15 дней по скорости с поправкой (orderSpeed) от доступного остатка (остаток − бронь
     /// подтверждённых перемещений со склада), у завода — заказы дилеров минус весь его остаток (dealerOrdersKg; бронь завода — подтверждённые
-    /// отгрузки дилерам), у экспорта ни скорости, ни заказа. Дни запаса и статус — от доступного.
+    /// отгрузки дилерам), у экспорта ни скорости, ни заказа. Дни запаса и статус — от доступного. Новинка (isNew), которую регион не продавал, —
+    /// стартовый заказ до 10 коробок (StockMath.NewStartKg), ТОП-товар без остатка и продаж — 10 коробок (TopStartKg), как «Полевой контроль».
     /// </summary>
     public static StockCell Cell(StockSnapshot s, StockProduct p, long stockId, decimal? kgPerDay, decimal? rawKgPerDay, int zeroDays, decimal? orderSpeed, decimal? dealerOrdersKg,
-        bool top = false)
+        bool top = false, bool isNew = false)
     {
         var pieces = s.PiecesOf(p.Id, stockId);
         var kg = StockMath.Kg(pieces, p.UnitKg) ?? 0;
         var reserved = StockMath.Kg(s.ReservedOf(p.Id, stockId), p.UnitKg) ?? 0;
         var free = StockMath.FreeKg(kg, reserved);
-        var order = orderSpeed is { } speed ? (top ? StockMath.TopStartKg(speed, kg, p.BoxKg) : null) ?? StockMath.OrderKg(speed, free, p.BoxKg)
+        var order = orderSpeed is { } speed
+            ? (isNew ? StockMath.NewStartKg(speed, free, p.BoxKg) : null) ?? (top ? StockMath.TopStartKg(speed, kg, p.BoxKg) : null) ?? StockMath.OrderKg(speed, free, p.BoxKg)
             : dealerOrdersKg is { } demand ? StockMath.FactoryOrderKg(demand, kg)
             : 0;
         var orderPieces = p.UnitKg is { } u && u > 0 ? order / u : (decimal?)null;

@@ -10,10 +10,22 @@ namespace OneBase.Application.Sales.SkuSales;
 
 /// <summary>
 /// Параметры «Продаж по SKU» из адреса: месяцы «ГГГГ-ММ» с … по … (по умолчанию — с января года последних данных по их месяц), регион,
-/// ТОП (all | only | not), группа ABC (all | A | B | C), категории отчёта через запятую.
+/// ТОП (all | only | not), группа ABC (all | A | B | C), категории отчёта через запятую, выбранные SKU (id товаров Linko через запятую).
 /// </summary>
-public sealed record SkuSalesQuery(int FromYear, int FromMonth, int ToYear, int ToMonth, Guid? Region, string Top, string Abc, IReadOnlyList<string> Categories)
+public sealed record SkuSalesQuery(
+    int FromYear,
+    int FromMonth,
+    int ToYear,
+    int ToMonth,
+    Guid? Region,
+    string Top,
+    string Abc,
+    IReadOnlyList<string> Categories,
+    IReadOnlyList<long>? Skus = null)
 {
+    /// <summary>Сколько SKU можно выбрать сразу.</summary>
+    public const int MaxSkus = 100;
+
     /// <summary>Самый длинный отрезок — 24 месяца.</summary>
     public const int MaxMonths = 24;
 
@@ -23,10 +35,15 @@ public sealed record SkuSalesQuery(int FromYear, int FromMonth, int ToYear, int 
 
     public string To => $"{ToYear:D4}-{ToMonth:D2}";
 
-    public string Key => $"{From}:{To}:{Region}:{Top}:{Abc}:{string.Join(",", Categories.Select(c => c.ToLowerInvariant()).Order(StringComparer.Ordinal))}";
+    public string Key => $"{From}:{To}:{Region}:{Top}:{Abc}:{string.Join(",", Categories.Select(c => c.ToLowerInvariant()).Order(StringComparer.Ordinal))}"
+                         + $":{string.Join(",", (Skus ?? []).Order())}";
+
+    /// <summary>Месяцев в отрезке.</summary>
+    public int Length => ToYear * 12 + ToMonth - (FromYear * 12 + FromMonth) + 1;
 
     /// <summary>Разбор параметров; Error — текст для пользователя (ответ 400). latest — отчётный день (месяц последних данных).</summary>
-    public static (SkuSalesQuery? Query, string? Error) Parse(string? from, string? to, string? region, string? top, string? abc, string? cat, DateOnly latest)
+    public static (SkuSalesQuery? Query, string? Error) Parse(string? from, string? to, string? region, string? top, string? abc, string? cat, DateOnly latest,
+        string? sku = null)
     {
         if (!TryMonth(to, out var end, (latest.Year, latest.Month)))
         {
@@ -83,7 +100,26 @@ public sealed record SkuSalesQuery(int FromYear, int FromMonth, int ToYear, int 
             ? []
             : cat.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-        return (new SkuSalesQuery(start.Year, start.Month, end.Year, end.Month, regionId, topValue, abcValue, categories), null);
+        var skus = new List<long>();
+        foreach (var part in (sku ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!long.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+            {
+                return (null, "SKU — id товаров Linko через запятую.");
+            }
+
+            if (!skus.Contains(id))
+            {
+                skus.Add(id);
+            }
+        }
+
+        if (skus.Count > MaxSkus)
+        {
+            return (null, $"Выбрать можно не больше {MaxSkus} SKU.");
+        }
+
+        return (new SkuSalesQuery(start.Year, start.Month, end.Year, end.Month, regionId, topValue, abcValue, categories, skus), null);
     }
 
     private static bool TryMonth(string? value, out (int Year, int Month) month, (int Year, int Month) fallback)
@@ -131,10 +167,11 @@ public sealed class SkuSalesService(IAppDbContext db, SalesOptions options, Sale
     /// </summary>
     private static readonly SemaphoreSlim RawGate = new(1, 1);
 
-    public async Task<SkuSalesResult> GetAsync(string? from, string? to, string? region, string? top, string? abc, string? cat, CancellationToken ct = default)
+    public async Task<SkuSalesResult> GetAsync(string? from, string? to, string? region, string? top, string? abc, string? cat, CancellationToken ct = default,
+        string? sku = null)
     {
         var lastData = await loader.LastDataAsync(ct);
-        var (query, error) = SkuSalesQuery.Parse(from, to, region, top, abc, cat, lastData ?? DateOnly.FromDateTime(DateTime.Today));
+        var (query, error) = SkuSalesQuery.Parse(from, to, region, top, abc, cat, lastData ?? DateOnly.FromDateTime(DateTime.Today), sku);
         if (query is null)
         {
             return new SkuSalesResult(null, error);
@@ -150,8 +187,20 @@ public sealed class SkuSalesService(IAppDbContext db, SalesOptions options, Sale
         {
             var months = SkuSalesReport.MonthsOf(query.FromYear, query.FromMonth, query.ToYear, query.ToMonth, lastData);
             var aggregate = Window(query, lastData) is { } window ? await RawAsync(window.From, window.To, catalog.BranchRegions, ct) : SkuSalesAggregate.Empty;
+            // Прошлый период той же длины — если за его первый месяц есть данные (иначе всё вышло бы «новым»).
+            var previousWindow = PreviousWindow(query);
+            var first = (await loader.MonthsAsync(ct)).Select(m => new DateOnly(m.Year, m.Month, 1)).DefaultIfEmpty(DateOnly.MaxValue).Min();
+            SkuSalesPreviousInput? previous = null;
+            if (previousWindow.From >= first && lastData is not null)
+            {
+                var before = previousWindow.To;
+                previous = new SkuSalesPreviousInput($"{previousWindow.From:yyyy-MM}", $"{before:yyyy-MM}",
+                    previousWindow.To.DayNumber - previousWindow.From.DayNumber + 1, before.Year, before.Month, before.Day,
+                    await RawAsync(previousWindow.From, previousWindow.To, catalog.BranchRegions, ct));
+            }
+
             return SkuSalesReport.Build(query.From, query.To, months, lastData,
-                new SkuSalesFilter(query.Region, query.Top, query.Abc, query.Categories), catalog.Catalog, aggregate);
+                new SkuSalesFilter(query.Region, query.Top, query.Abc, query.Categories, query.Skus), catalog.Catalog, aggregate, previous);
         });
         return new SkuSalesResult(view, null);
     }
@@ -166,6 +215,13 @@ public sealed class SkuSalesService(IAppDbContext db, SalesOptions options, Sale
         var monthEnd = new DateOnly(query.ToYear, query.ToMonth, 1).AddMonths(1).AddDays(-1);
         var end = lastData is { } last && last < monthEnd ? last : monthEnd;
         return lastData is null || end < start ? null : (start, end);
+    }
+
+    /// <summary>Прошлый период: столько же месяцев сразу перед отрезком — с 1-го числа первого по последний день месяца перед отрезком.</summary>
+    public static (DateOnly From, DateOnly To) PreviousWindow(SkuSalesQuery query)
+    {
+        var start = new DateOnly(query.FromYear, query.FromMonth, 1);
+        return (start.AddMonths(-query.Length), start.AddDays(-1));
     }
 
     /// <summary>

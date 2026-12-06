@@ -507,9 +507,13 @@ export function StockMatrix({ data, unit }: { data: StockView; unit: StockUnit }
   );
 }
 
-const excludedReason: Record<StockExcluded["reason"], string> = { outsideReport: "вне категорий отчёта", withoutWeight: "нет веса единицы" };
+const excludedReason: Record<StockExcluded["reason"], string> = {
+  outsideReport: "вне категорий отчёта",
+  withoutWeight: "нет веса единицы",
+  retired: "выведен из ассортимента",
+};
 
-/** Товары, которых в таблице нет: бонусы, подарочные наборы, импорт — и SKU без веса единицы. */
+/** Товары, которых в таблице нет: бонусы, подарочные наборы, импорт, SKU без веса единицы и выведенные из ассортимента. */
 export function StockExcludedTable({ rows, outsideReport, withoutWeight }: { rows: StockExcluded[]; outsideReport: number; withoutWeight: number }) {
   const t = useT();
   const columns: Column<StockExcluded>[] = [

@@ -5,9 +5,12 @@
 export type SalesScopeLevel = "Organization" | "Rm" | "Supervisor" | "Agent";
 export type SalesScopeInfo = { level: SalesScopeLevel; home: string };
 
-/** Вкладки, открытые своей части оргструктуры: вторичка (своя страница), агенты, ассортимент (не ТП), планы, KPI, проблемные агенты. */
+/**
+ * Вкладки, открытые своей части оргструктуры: вторичка (своя страница), агенты, ассортимент (не ТП), планы, KPI, проблемные агенты. РМ — ещё
+ * «Рек. остаток», аутсток, акции, ДМП и «Система» по своим регионам (как сборка РМ «Полевого контроля»; сервер отдаёт только его регионы).
+ */
 const LIMITED: Record<Exclude<SalesScopeLevel, "Organization">, readonly string[]> = {
-  Rm: ["analytics", "agents", "assortment", "plans", "kpi", "problems"],
+  Rm: ["analytics", "agents", "assortment", "plans", "kpi", "problems", "stock", "outstock", "promo", "dmp", "system"],
   Supervisor: ["analytics", "agents", "assortment", "plans", "kpi", "problems"],
   Agent: ["analytics", "agents", "plans", "kpi", "problems"],
 };
@@ -40,7 +43,18 @@ export function salesPathAllowed(pathname: string, scope: SalesScopeInfo | null 
   if (pathname.startsWith("/sales/directions/")) return scope!.level === "Rm";
   if (pathname.startsWith("/sales/regions/")) return scope!.level !== "Agent";
   if (pathname.startsWith("/sales/agents/") || pathname.startsWith("/sales/stores/")) return true;
-  for (const [tab, prefix] of [["agents", "/sales/agents"], ["assortment", "/sales/assortment"], ["plans", "/sales/plans"], ["kpi", "/sales/kpi"], ["problems", "/sales/problems"]] as const) {
+  for (const [tab, prefix] of [
+    ["agents", "/sales/agents"],
+    ["assortment", "/sales/assortment"],
+    ["plans", "/sales/plans"],
+    ["kpi", "/sales/kpi"],
+    ["problems", "/sales/problems"],
+    ["stock", "/sales/stock"],
+    ["outstock", "/sales/outstock"],
+    ["promo", "/sales/promo"],
+    ["dmp", "/sales/dmp"],
+    ["system", "/sales/system"],
+  ] as const) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return salesTabAllowed(tab, scope);
   }
   return false;

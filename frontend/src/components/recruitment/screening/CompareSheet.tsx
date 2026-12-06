@@ -42,7 +42,7 @@ export function CompareSheet({ comparison, onClose }: { comparison: Comparison |
   const ordered = comparison.ranking.map((id) => comparison.candidates.find((c) => c.applicationId === id)).filter((c): c is ComparisonCandidate => !!c);
   const verdict = (id: string) => comparison.verdicts.find((v) => v.applicationId === id)?.verdict;
   return (
-    <Sheet open onClose={onClose} title={t("Сравнение кандидатов")} subtitle={`${comparison.vacancyCode} · ${comparison.vacancyTitle} · ${when(comparison.createdAt)}`} size="xl">
+    <Sheet open onClose={onClose} title={t("Сравнение кандидатов")} subtitle={`${comparison.vacancyTitle} · ${when(comparison.createdAt)}`} size="xl">
       <div className="space-y-4 pb-2">
         <div className="rounded-xl bg-accent-soft px-4 py-3">
           <p className="mb-1 text-[12px] font-semibold text-accent-strong">{t("Рекомендация AI")}</p>

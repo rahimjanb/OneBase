@@ -64,6 +64,7 @@ public sealed record HiringRequestView(
     string? DecisionComment,
     Guid? VacancyId,
     string? VacancyCode,
+    string? VacancyTitle,
     bool CanCancel,
     bool CanDecide);
 
@@ -104,7 +105,14 @@ public sealed record VacancyRow(
     Guid DepartmentId,
     DateTimeOffset UpdatedAt,
     bool OnHh,
-    bool InTelegram);
+    bool InTelegram,
+    string Source = "OneBase",
+    string? HhState = null,
+    DateTimeOffset? HhSyncedAt = null,
+    string? HhSyncError = null,
+    DateTimeOffset? ArchivedAt = null,
+    int Candidates = 0,
+    string? HhVacancyId = null);
 
 /// <summary>
 /// Подписи кнопок разделов подбора — один лёгкий запрос на все кнопки: открытые вакансии, кандидаты в работе (у кого есть незакрытый отклик),
@@ -145,7 +153,12 @@ public sealed record VacancyView(
     string? Criteria = null,
     string? HhVacancyId = null,
     Guid? AgentId = null,
-    string? ScreeningQuestions = null);
+    string? ScreeningQuestions = null,
+    string Source = "OneBase",
+    string? HhState = null,
+    DateTimeOffset? HhSyncedAt = null,
+    string? HhSyncError = null,
+    DateTimeOffset? ArchivedAt = null);
 
 // ---------- Кандидаты ----------
 
@@ -220,7 +233,7 @@ public sealed record SourceView(string Source, string? ExternalId, string? Note,
 public sealed record ResumeView(Guid Id, string FileName, long SizeBytes, string Source, DateTimeOffset CreatedAt, bool HasText, string? TextError, string? TextPreview,
     bool TextByAi = false, string? DocumentType = null, bool CanReadAi = false, string Status = "Done", string OcrStatus = "NotNeeded",
     string AnalysisStatus = "Skipped", string? DetectedType = null, string? ContentType = null, int? PageCount = null, string? ProcessingError = null,
-    string? Summary = null, Documents.ResumeProfile? Profile = null, string? VacancyCode = null, bool CanPreview = false, DateTimeOffset? ProcessedAt = null);
+    string? Summary = null, Documents.ResumeProfile? Profile = null, string? VacancyCode = null, bool CanPreview = false, DateTimeOffset? ProcessedAt = null, string? VacancyTitle = null);
 
 /// <summary>Событие отклика: смена этапа или отметка HR в AI-скрининге (Mark: Suitable, Recommended, Reserve, None — снята).</summary>
 public sealed record ApplicationEventView(string? From, string To, string? Comment, string? Actor, DateTimeOffset At, string? Mark = null);

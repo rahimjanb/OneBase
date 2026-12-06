@@ -14,7 +14,8 @@ public sealed record SettlementExpense(DateOnly Date, decimal Amount, string Cod
 /// <summary>
 /// Контрагент взаиморасчётов: дилер (склад региона), прямой клиент завода или контрагент из таблиц без отгрузок Linko. Group — «dealer»,
 /// «direct», «other». Anchor — опорный остаток (долг на дату) из акта сверки бухгалтерии или «Ostatka». ActGroup — группа строки в акте
-/// бухгалтерии («Диллер», «Ритейл», «Долги»); null — контрагента в акте нет.
+/// бухгалтерии («Диллер», «Ритейл», «Долги»); null — контрагента в акте нет. Cashback — контрагент в программе «2% кешбэк»
+/// (Sales:CashbackDealers; список пуст — все).
 /// </summary>
 public sealed record DealerBook(
     string Key,
@@ -28,7 +29,8 @@ public sealed record DealerBook(
     IReadOnlyList<SettlementDoc> Docs,
     IReadOnlyList<SettlementPayment> Payments,
     IReadOnlyList<SettlementExpense> Expenses,
-    string? ActGroup = null);
+    string? ActGroup = null,
+    bool Cashback = true);
 
 /// <summary>Отгрузка в FIFO: дата, сумма, остаток долга по ней; закрыта — дата погашения.</summary>
 public sealed class FifoItem(DateOnly date, decimal amount, string doc)
@@ -207,7 +209,10 @@ public static partial class SettlementMath
         return (fact, late);
     }
 
-    /// <summary>Кешбэк месяца: 2% отгрузок, закрытых FIFO в месяце не позже нормы (норма не задана — 20 дней), до сума.</summary>
+    /// <summary>
+    /// Кешбэк месяца: 2% отгрузок, закрытых FIFO в месяце не позже нормы (норма не задана — 20 дней), до сума. Только для контрагента программы
+    /// (<see cref="DealerBook.Cashback"/>) — вызывающий проверяет сам (<see cref="CashbackOf"/>).
+    /// </summary>
     public static IReadOnlyList<(FifoItem Item, int Dso, decimal Amount)> Cashback(IReadOnlyList<FifoItem> items, int year, int month, int? norm)
     {
         var limit = norm ?? DefaultNorm;
@@ -218,4 +223,11 @@ public static partial class SettlementMath
             .Select(x => (x.Item, x.Dso, Math.Round(x.Item.Amount * CashbackRate, 0, MidpointRounding.AwayFromZero)))
             .ToList();
     }
+
+    /// <summary>Кешбэк месяца контрагента: участнику программы — <see cref="Cashback"/>, остальным — ничего.</summary>
+    public static IReadOnlyList<(FifoItem Item, int Dso, decimal Amount)> CashbackOf(DealerBook book, IReadOnlyList<FifoItem> items, int year, int month) =>
+        book.Cashback ? Cashback(items, year, month, book.Norm) : [];
+
+    /// <summary>В программе ли «2% кешбэк» контрагент с ключом key (ключи имён программы); программа не задана — все.</summary>
+    public static bool InCashbackProgram(string key, IReadOnlySet<string> programKeys) => programKeys.Count == 0 || programKeys.Contains(key);
 }

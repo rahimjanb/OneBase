@@ -11,8 +11,9 @@ namespace OneBase.Application.Recruitment.Hh;
 public sealed record HhVacancyBrief(string Title, string? Department, string? Description, string? Requirements, string? Conditions, string? City,
     decimal? SalaryFrom, decimal? SalaryTo, string? Employment);
 
-/// <summary>AI-запрос поиска: названия должности (синонимы), ключевые навыки, опыт (значение справочника HH или null), почему так.</summary>
-public sealed record HhQueryDraft(IReadOnlyList<string> Titles, IReadOnlyList<string> Skills, string? Experience, string? Reason, string Model);
+/// <summary>AI-запрос поиска: названия должности (синонимы), ключевые навыки, опыт (значение справочника HH или null), почему так; профиль компетенций вакансии.</summary>
+public sealed record HhQueryDraft(IReadOnlyList<string> Titles, IReadOnlyList<string> Skills, string? Experience, string? Reason, string Model,
+    HhVacancyProfileDraft? Profile = null);
 
 /// <summary>Составить запрос поиска по базе резюме по описанию вакансии (данные вакансии OneBase — данные HH в модель не уходят).</summary>
 public interface IHhQueryWriter
@@ -51,7 +52,8 @@ public sealed record HhMatchDraft(
     decimal? Confidence,
     string Model,
     int InputTokens,
-    int OutputTokens);
+    int OutputTokens,
+    IReadOnlyList<HhJobProfileDraft>? JobProfiles = null);
 
 /// <summary>Оценить соответствие резюме HH вакансии (платный вызов; только с разрешением передавать резюме HH в AI).</summary>
 public interface IHhMatchAnalyzer
@@ -90,7 +92,8 @@ public sealed record HhMatchDetails(
     decimal? Confidence,
     int HiddenProtected,
     bool Full,
-    HhSalaryComparison Salary);
+    HhSalaryComparison Salary,
+    IReadOnlyList<HhJobProfileDraft>? JobProfiles = null);
 
 public sealed record HhScore(int Score, int Completeness, int Unconfirmed, string Category, HhMatchDetails Details);
 
@@ -208,7 +211,8 @@ public static class HhMatchRules
             : RelevantMonths(resume.Jobs, draft.RelevantJobs, now);
         var details = new HhMatchDetails(criteria, requirements, resume.ExperienceMonths, relevant, draft.Skills.Take(60).ToList(),
             List(draft.Strengths), List(draft.Weaknesses), List(draft.Missing), List(draft.Unconfirmed), List(draft.Mismatches), List(draft.ToVerify), string.Empty,
-            Cut(draft.RecommendationText, 1000), draft.Confidence is { } conf ? Math.Clamp(conf, 0, 1) : null, hidden, resume.Full, Salary(resume, vacancy));
+            Cut(draft.RecommendationText, 1000), draft.Confidence is { } conf ? Math.Clamp(conf, 0, 1) : null, hidden, resume.Full, Salary(resume, vacancy),
+            draft.JobProfiles?.Take(20).ToList());
         return Total(details);
     }
 

@@ -184,10 +184,11 @@ public sealed class AnalytikOperationsDbTests(DataManagerDb fixture) : IClassFix
             Assert.Equal("ok", Assert.Single(runs).Status);
         }
 
-        // Расписание: каждые 30 минут и каждый час — всегда; ежедневная — после времени отчёта; недельная — по понедельникам; месячная — 1-го.
+        // Расписание: каждые 30 минут и каждый час — всегда; ежедневная и «Пульс компании» — после времени отчёта; недельная — по понедельникам;
+        // месячная — 1-го.
         var monday = new DateTimeOffset(2026, 11, 2, 3, 0, 0, TimeSpan.Zero);
         var due = AnalytikWorker.Due(monday, "07:30").Select(j => $"{j.Name}:{j.PeriodKey}").ToList();
-        Assert.Equal(["refresh:2026-11-02T08:00", "hourly:2026-11-02T08", "daily:2026-11-02", "weekly:2026-W45"], due);
+        Assert.Equal(["refresh:2026-11-02T08:00", "hourly:2026-11-02T08", "daily:2026-11-02", "pulse:2026-11-02", "weekly:2026-W45"], due);
         Assert.Equal(["refresh:2026-12-01T03:30", "hourly:2026-12-01T03"],
             AnalytikWorker.Due(new DateTimeOffset(2026, 11, 30, 22, 40, 0, TimeSpan.Zero), "07:30").Select(j => $"{j.Name}:{j.PeriodKey}"));
         Assert.Contains("monthly:2026-12", AnalytikWorker.Due(new DateTimeOffset(2026, 12, 1, 4, 0, 0, TimeSpan.Zero), "07:30").Select(j => $"{j.Name}:{j.PeriodKey}"));

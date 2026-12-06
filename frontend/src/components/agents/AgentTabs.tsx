@@ -403,7 +403,7 @@ export function AgentTest({ agent }: { agent: AgentView }) {
             <option value="">{t("Кандидат ещё не выбрал вакансию")}</option>
             {agent.vacancies.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.code} · {v.title}
+                {v.title}
               </option>
             ))}
           </select>

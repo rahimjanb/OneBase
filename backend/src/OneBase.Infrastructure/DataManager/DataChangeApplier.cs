@@ -31,6 +31,7 @@ internal sealed class DataChangeApplier(
     SalesCacheSignal cacheSignal,
     IAuditLogger audit,
     FieldOwnership ownership,
+    OneBase.Application.Sales.SalesOptions salesOptions,
     ILogger<DataChangeApplier> logger) : IDataChangeApplier
 {
     public async Task<ApplyOutcome> ApplyAsync(Guid changeSetId, Guid userId, CancellationToken ct = default)
@@ -272,6 +273,11 @@ internal sealed class DataChangeApplier(
         if (key.StartsWith(DataEntityTypes.RegionPlan + ":", StringComparison.Ordinal))
         {
             var row = await PlanRowAsync(key, ct);
+            if (row is null && await ChannelPlanRowAsync(key, ct) is { } channelRow)
+            {
+                return DataValues.Format(channelRow.PlanKg);
+            }
+
             return row is null ? null : DataValues.Format(row.PlanKg);
         }
 
@@ -305,6 +311,11 @@ internal sealed class DataChangeApplier(
         {
             case DataEntityTypes.RegionPlan:
             {
+                if (await WriteChannelPlanAsync(key, value, now, ct))
+                {
+                    return;
+                }
+
                 var row = await PlanRowAsync(key, ct);
                 if (value is null)
                 {
@@ -417,6 +428,63 @@ internal sealed class DataChangeApplier(
             default:
                 throw new DataManagerException($"Неизвестный вид записи: {entityType}");
         }
+    }
+
+    /// <summary>
+    /// Строка плана региона-канала («Сети», «Урикзор» из Sales:ChannelRegions) — в sales."ChannelPlans": у канала нет строки в sales."Regions".
+    /// false — ключ не канала (и строки канала с таким id нет): пишется план региона. Строка канала, убранного из настройки, только удаляется.
+    /// </summary>
+    private async Task<bool> WriteChannelPlanAsync(string key, string? value, DateTimeOffset now, CancellationToken ct)
+    {
+        var k = RegionPlanPlanner.ParseKey(key);
+        var channel = OneBase.Application.Sales.SalesStructure.Channels(salesOptions.ChannelRegions).FirstOrDefault(c => c.Id == k.RegionId).Name;
+        var row = await ChannelPlanRowAsync(key, ct);
+        if (channel is null && row is null)
+        {
+            return false;
+        }
+
+        if (value is null)
+        {
+            if (row is not null)
+            {
+                db.SalesChannelPlans.Remove(row);
+            }
+
+            return true;
+        }
+
+        if (channel is null)
+        {
+            throw new DataManagerException("Канала плана больше нет в настройке Sales:ChannelRegions — подготовьте план заново.");
+        }
+
+        var kg = DataValues.ParseStored(value)!.Value;
+        if (row is null)
+        {
+            db.SalesChannelPlans.Add(new SalesChannelPlan
+            {
+                ChannelId = k.RegionId, Channel = channel, Kind = k.Kind, Year = k.Year, Month = k.Month, CategoryId = k.CategoryId, PlanKg = kg,
+            });
+        }
+        else
+        {
+            row.PlanKg = kg;
+            row.Channel = channel;
+            row.UpdatedAt = now;
+        }
+
+        return true;
+    }
+
+    private async Task<SalesChannelPlan?> ChannelPlanRowAsync(string key, CancellationToken ct)
+    {
+        var k = RegionPlanPlanner.ParseKey(key);
+        var local = db.SalesChannelPlans.Local.FirstOrDefault(p =>
+            p.ChannelId == k.RegionId && p.Kind == k.Kind && p.Year == k.Year && p.Month == k.Month && p.CategoryId == k.CategoryId
+            && db.Entry(p).State != EntityState.Deleted);
+        return local ?? await db.SalesChannelPlans.FirstOrDefaultAsync(p =>
+            p.ChannelId == k.RegionId && p.Kind == k.Kind && p.Year == k.Year && p.Month == k.Month && p.CategoryId == k.CategoryId, ct);
     }
 
     private async Task<SalesRegionPlan?> PlanRowAsync(string key, CancellationToken ct)

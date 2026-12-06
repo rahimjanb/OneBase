@@ -9,12 +9,20 @@ import { ErrorText, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import {
   analysisLabel,
+  eligibilityLabel,
+  eligibilityShort,
+  eligibilityTone,
   experienceText,
+  groupHint,
+  groupLabel,
+  groupTone,
   hhSearchApi,
   money,
   recommendationLabel,
   recommendationTone,
   reviewLabel,
+  type Eligibility,
+  type MatchGroup,
   type ProspectFilters,
   type ProspectRow,
   type SearchPage,
@@ -22,7 +30,7 @@ import {
 } from "@/lib/hh-search";
 import { hhIntegrationPath } from "@/lib/integrations";
 import { when } from "@/lib/recruitment";
-import { CategoryPill, MatchRing, Pill } from "./parts";
+import { CategoryPill, MatchRing, Pill, toneSoftOf } from "./parts";
 
 const SORTS: [string, string][] = [
   ["score", "по проценту соответствия"],
@@ -45,7 +53,10 @@ const STATUSES: [string, string][] = [
   ["dismissed", "скрытые"],
 ];
 
-const FILTER_KEYS = ["vacancyId", "minScore", "minExperience", "city", "salaryFrom", "salaryTo", "foundFrom", "status", "sort", "page"] as const;
+const FILTER_KEYS = ["vacancyId", "minScore", "minExperience", "city", "salaryFrom", "salaryTo", "foundFrom", "status", "sort", "page", "group", "eligibility"] as const;
+
+const GROUPS: MatchGroup[] = ["A", "B", "C", "D"];
+const ELIGIBILITY: Eligibility[] = ["eligible", "needs_review", "insufficient_data", "not_eligible", "already_unlocked"];
 
 function readFilters(params: URLSearchParams): ProspectFilters {
   const num = (k: string) => (params.get(k) ? Number(params.get(k)) : undefined);
@@ -60,6 +71,8 @@ function readFilters(params: URLSearchParams): ProspectFilters {
     status: params.get("status") ?? undefined,
     sort: params.get("sort") ?? undefined,
     page: num("page"),
+    group: params.get("group") ?? undefined,
+    eligibility: params.get("eligibility") ?? undefined,
   };
 }
 
@@ -138,6 +151,31 @@ export function HhSearchView() {
         {kpi("В базе OneBase", page.kpis.inBase, "in_base")}
       </div>
 
+      {/* Группы Match Score: A — Highly Recommended … D — Low Match (пороги — у вакансии). */}
+      <div className="flex flex-wrap gap-2" role="group" aria-label={t("Группа соответствия")}>
+        <button
+          type="button"
+          onClick={() => set({ group: undefined })}
+          aria-pressed={!filters.group}
+          className={`rounded-full border px-3 py-1.5 text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent ${!filters.group ? "border-accent bg-accent-soft text-accent-strong" : "border-line bg-surface text-ink-2 hover:text-ink"}`}
+        >
+          {t("Все группы")}
+        </button>
+        {GROUPS.map((g) => (
+          <button
+            key={g}
+            type="button"
+            title={t(groupHint[g])}
+            onClick={() => set({ group: filters.group === g ? undefined : g })}
+            aria-pressed={filters.group === g}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent ${filters.group === g ? "border-accent bg-accent-soft text-accent-strong" : "border-line bg-surface text-ink-2 hover:text-ink"}`}
+          >
+            <span className={`grid size-5 place-items-center rounded-full text-[11px] font-bold ${toneSoftOf(groupTone[g])}`}>{g}</span>
+            {t(groupLabel[g])}
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-wrap items-end gap-2 rounded-[14px] border border-line bg-surface p-3">
         <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[12px] text-ink-3">
           {t("Вакансия")}
@@ -145,7 +183,7 @@ export function HhSearchView() {
             <option value="">{t("Все вакансии")}</option>
             {page.vacancies.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.code} · {v.title} ({v.found})
+                {v.title} ({v.found})
               </option>
             ))}
           </select>
@@ -173,6 +211,17 @@ export function HhSearchView() {
             {STATUSES.map(([k, l]) => (
               <option key={k} value={k}>
                 {t(l)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex w-[230px] flex-col gap-1 text-[12px] text-ink-3">
+          {t("Допуск к платным контактам")}
+          <select className={field} value={filters.eligibility ?? ""} onChange={(e) => set({ eligibility: e.target.value || undefined })}>
+            <option value="">{t("любой")}</option>
+            {ELIGIBILITY.map((k) => (
+              <option key={k} value={k}>
+                {t(eligibilityLabel[k])}
               </option>
             ))}
           </select>
@@ -299,7 +348,16 @@ function ProspectCard({ p, vacancyId }: { p: ProspectRow; vacancyId?: string }) 
     >
       <div className="flex shrink-0 flex-col items-center gap-1.5">
         <MatchRing score={m?.score ?? null} preliminary={m?.basis === "short"} />
-        {m?.score != null && <span className="text-[11px] tabular-nums text-ink-3">{t("полнота {n}%", { n: m.completeness ?? 0 })}</span>}
+        {m?.group && (
+          <span title={t(groupHint[m.group])} className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${toneSoftOf(groupTone[m.group])}`}>
+            {m.group}
+          </span>
+        )}
+        {m?.confidence != null ? (
+          <span className="text-[11px] tabular-nums text-ink-3">{t("достоверность {n}%", { n: m.confidence })}</span>
+        ) : (
+          m?.score != null && <span className="text-[11px] tabular-nums text-ink-3">{t("полнота {n}%", { n: m.completeness ?? 0 })}</span>
+        )}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -343,15 +401,27 @@ function ProspectCard({ p, vacancyId }: { p: ProspectRow; vacancyId?: string }) 
           <div className="mt-2 border-t border-line pt-2">
             <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3">
               <span className="font-medium text-ink-2">
-                {m.vacancyCode} · {m.vacancyTitle}
+                {m.vacancyTitle}
               </span>
-              {m.score != null && <CategoryPill score={m.score} />}
-              {m.recommendation && <Pill tone={recommendationTone[m.recommendation]}>{t(recommendationLabel[m.recommendation])}</Pill>}
+              {m.score != null && !m.group && <CategoryPill score={m.score} />}
+              {m.group && <Pill tone={groupTone[m.group]}>{t(groupLabel[m.group])}</Pill>}
+              {m.eligibility && (
+                <Pill tone={eligibilityTone[m.eligibility]} title={m.whyShort ?? undefined}>
+                  {t(eligibilityShort[m.eligibility])}
+                </Pill>
+              )}
+              {m.industryScore != null && <Pill tone={m.industryScore >= 70 ? "ok" : m.industryScore >= 50 ? "warn" : "bad"}>{t("отрасль {n}%", { n: m.industryScore })}</Pill>}
+              {m.recommendation && !m.eligibility && <Pill tone={recommendationTone[m.recommendation]}>{t(recommendationLabel[m.recommendation])}</Pill>}
               {m.analysisStatus !== "Done" && <Pill tone={m.analysisStatus === "Failed" ? "bad" : "neutral"}>{t(analysisLabel[m.analysisStatus])}</Pill>}
               {m.review !== "New" && <Pill tone={m.review === "Rejected" ? "bad" : "ok"}>{t(reviewLabel[m.review])}</Pill>}
               {p.matches > 1 && <span>{t("+ ещё вакансий: {n}", { n: p.matches - 1 })}</span>}
             </p>
-            {m.summary && <p className="mt-1 line-clamp-2 text-[13px] text-ink-2">{m.summary}</p>}
+            {m.lastIndustry && <p className="mt-1 text-[12px] text-ink-3">{t("Последняя отрасль: {x}", { x: m.lastIndustry })}</p>}
+            {m.summary ? (
+              <p className="mt-1 line-clamp-2 text-[13px] text-ink-2">{m.summary}</p>
+            ) : (
+              m.whyShort && <p className="mt-1 line-clamp-2 text-[13px] text-ink-2">{m.whyShort}</p>
+            )}
           </div>
         )}
         <p className="mt-1.5 text-[11px] text-ink-4">

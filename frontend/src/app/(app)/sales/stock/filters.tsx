@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n/client";
+import { useSalesAccess } from "@/components/sales/SalesAccess";
 import { num } from "@/lib/sales/format";
 import type { StockView } from "@/lib/sales/types";
 
@@ -68,6 +69,8 @@ export function StockSearch({ value }: { value: string }) {
 export function StockScopeSelect({ data }: { data: StockView }) {
   const t = useT();
   const set = useSetParams();
+  // РМ: «вся страна» — это его регионы (сервер отдаёт только их), отдельных складов (завод, экспорт) нет.
+  const { limited } = useSalesAccess();
   return (
     <label className="inline-flex items-center gap-2 text-sm text-ink-2 max-lg:w-full">
       {t("Охват")}
@@ -76,7 +79,7 @@ export function StockScopeSelect({ data }: { data: StockView }) {
         onChange={(e) => set({ scope: e.target.value || null, region: null })}
         className={`${control} font-medium max-lg:min-w-0 max-lg:flex-1`}
       >
-        <option value="">{t("Вся страна (склады дилеров)")}</option>
+        <option value="">{limited ? t("Мои регионы") : t("Вся страна (склады дилеров)")}</option>
         {data.directions.length > 0 && (
           <optgroup label={t("РМ")}>
             {data.directions.map((d) => (
@@ -93,7 +96,7 @@ export function StockScopeSelect({ data }: { data: StockView }) {
             </option>
           ))}
         </optgroup>
-        {(data.factory || data.export) && (
+        {!limited && (data.factory || data.export) && (
           <optgroup label={t("Отдельные склады")}>
             {data.factory && <option value="plant">{data.factory.name}</option>}
             {data.export && <option value="export">{data.export.name}</option>}

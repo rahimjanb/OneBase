@@ -21,6 +21,7 @@ namespace OneBase.AI.Tests;
 /// комментарий, скрыть / вернуть, полное резюме кнопкой (по разрешению и суточному числу), «в базу OneBase и к вакансии» без сообщений
 /// кандидату, права «просмотр» / «управление».
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhProspectsTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private sealed record Ctx(IServiceScope Scope, OneBaseDbContext Db, RecruitmentContext Hr, HhSearchStore Store, HhProspects Prospects, FakeHh Fake, Guid A, Guid B,
@@ -79,7 +80,7 @@ public class RecruitmentHhProspectsTests(DataManagerDb fixture) : IClassFixture<
         var s1 = await store.UpsertFoundAsync(HhMatchRulesTests.Found("s1"), a, null, 1, default);
         var s2 = await store.UpsertFoundAsync(HhMatchRulesTests.Found("s2") with { Area = "Самарканд", ExperienceMonths = 14, SalaryAmount = 5_000_000 }, a, null, 2, default);
 
-        // Оценки — по правилам сервера (без модели): s1 — 94 %, s2 — 52 %.
+        // Оценки — по правилам сервера (без модели): AI-разбор s1 — 94 %, s2 — 40 %; итог Match Score — около 93 % и 50 %.
         async Task Score(Guid matchId, decimal points)
         {
             var match = await db.HhMatches.FirstAsync(m => m.Id == matchId);
@@ -94,9 +95,10 @@ public class RecruitmentHhProspectsTests(DataManagerDb fixture) : IClassFixture<
         }
 
         await Score(s1.MatchId, 0.94m);
-        await Score(s2.MatchId, 0.52m);
+        await Score(s2.MatchId, 0.40m);
         db.ChangeTracker.Clear();
-        var prospects = new HhProspects(db, store, hh, sp.GetRequiredService<HhMatchAnalysis>(), recruitment, guard, sp.GetRequiredService<IAuditLogger>(), fixture.Clock);
+        var prospects = new HhProspects(db, store, hh, sp.GetRequiredService<HhMatchAnalysis>(), RecruitmentHhContactsTests.Evaluator(db, store, sp), recruitment, guard,
+            sp.GetRequiredService<IAuditLogger>(), fixture.Clock);
         return new Ctx(scope, db, hr, store, prospects, fake, a, b, s1.ProspectId, s2.ProspectId);
     }
 
@@ -109,7 +111,7 @@ public class RecruitmentHhProspectsTests(DataManagerDb fixture) : IClassFixture<
         Assert.Equal((2, 2, 1, 1, 0, 0, 0), (page.Kpis.Total, page.Kpis.New, page.Kpis.High, page.Kpis.Awaiting, page.Kpis.Viewed, page.Kpis.ContactsOpened, page.Kpis.InBase));
         Assert.Equal(new[] { c.S1, c.S2 }, page.Items.Select(i => i.Id)); // по проценту соответствия
         var top = page.Items[0];
-        Assert.Equal((94, "very_high", "Системный администратор", 2), (top.Match!.Score, top.Match.Category, top.Match.VacancyTitle, page.Vacancies.Count));
+        Assert.Equal((93, "very_high", "Системный администратор", 2), (top.Match!.Score, top.Match.Category, top.Match.VacancyTitle, page.Vacancies.Count));
         Assert.Null(top.Name); // контакты не открыты — ФИО нет
         Assert.True(page.Status.Connected);
 
@@ -131,7 +133,9 @@ public class RecruitmentHhProspectsTests(DataManagerDb fixture) : IClassFixture<
         Assert.Equal("Viewed", (await c.Prospects.ViewAsync(c.Hr, c.S1, default)).Status);
         Assert.Equal(1, await c.Db.HhProspectEvents.CountAsync(e => e.ProspectId == c.S1 && e.Kind == "viewed"));
         var match = Assert.Single(view.Matches);
-        Assert.Equal((94, 100, "short", 5), (match.Score, match.Completeness, match.Basis, match.Details!.Criteria.Count));
+        Assert.Equal((93, 100, "short", 5), (match.Score, match.Completeness, match.Basis, match.Details!.Criteria.Count));
+        Assert.NotNull(match.Breakdown); // разбор Match Score: критерии, профиль кандидата, «почему», допуск
+        Assert.Equal(ContactUnlockEligibility.Eligible, match.Eligibility);
         Assert.Single(match.History);
         Assert.Equal(("Системный администратор", false), (view.Resumes[0].Data.Title, view.Resumes[0].Full));
         Assert.Equal(50, view.FullLeftToday);

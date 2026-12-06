@@ -221,11 +221,12 @@ public sealed partial class RecruitmentService(
         var names = await NamesAsync(rows.SelectMany(r => new[] { (Guid?)r.CreatedById, r.DecidedById }), ct);
         var vacancyIds = rows.Where(r => r.VacancyId != null).Select(r => r.VacancyId!.Value).ToList();
         var codes = vacancyIds.Count == 0 ? [] : await db.Vacancies.AsNoTracking().Where(v => vacancyIds.Contains(v.Id))
-            .ToDictionaryAsync(v => v.Id, v => $"V{v.Number}", ct);
+            .ToDictionaryAsync(v => v.Id, v => (Code: $"V{v.Number}", v.Title), ct);
         return rows.Select(r => new HiringRequestView(r.Id, r.Number, r.DepartmentId, r.Department?.Name ?? "—", r.Position, r.Headcount, r.Reason,
             r.Requirements, r.SalaryFrom, r.SalaryTo, r.DesiredStart, r.Status.ToString(), names.GetValueOrDefault(r.CreatedById), r.CreatedAt,
             r.DecidedById is { } d ? names.GetValueOrDefault(d) : null, r.DecidedAt, r.DecisionComment, r.VacancyId,
-            r.VacancyId is { } v ? codes.GetValueOrDefault(v) : null,
+            r.VacancyId is { } v && codes.TryGetValue(v, out var cv) ? cv.Code : null,
+            r.VacancyId is { } v2 && codes.TryGetValue(v2, out var tv) ? tv.Title : null,
             r.Status == HiringRequestStatus.Submitted && (r.CreatedById == ctx.UserId || ctx.CanManage),
             r.Status == HiringRequestStatus.Submitted && ctx.CanManage)).ToList();
     }
@@ -376,8 +377,8 @@ public sealed partial class RecruitmentService(
             query = query.Where(v => v.Title.ToLower().Contains(lower) || (v.City != null && v.City.ToLower().Contains(lower)));
         }
 
-        var rows = await query.OrderBy(v => v.Status == VacancyStatus.Open ? 0 : v.Status == VacancyStatus.Draft ? 1 : v.Status == VacancyStatus.Paused ? 2 : 3)
-            .ThenByDescending(v => v.CreatedAt).Take(500).ToListAsync(ct);
+        var rows = await query.OrderBy(v => v.ArchivedAt != null ? 4 : v.Status == VacancyStatus.Open ? 0 : v.Status == VacancyStatus.Draft ? 1 : v.Status == VacancyStatus.Paused ? 2 : 3)
+            .ThenByDescending(v => v.CreatedAt).Take(1000).ToListAsync(ct);
         var ids = rows.Select(v => v.Id).ToList();
         var stages = await db.CandidateApplications.AsNoTracking().Where(a => ids.Contains(a.VacancyId))
             .GroupBy(a => new { a.VacancyId, a.Stage }).Select(g => new { g.Key.VacancyId, g.Key.Stage, Count = g.Count() }).ToListAsync(ct);
@@ -388,7 +389,8 @@ public sealed partial class RecruitmentService(
             v.RecruiterId is { } r ? names.GetValueOrDefault(r) : null,
             stages.Where(x => x.VacancyId == v.Id && !RecruitmentRules.IsClosed(x.Stage)).Sum(x => x.Count),
             stages.Where(x => x.VacancyId == v.Id && x.Stage == ApplicationStage.Hired).Sum(x => x.Count),
-            v.CreatedAt, v.OpenedAt, v.DepartmentId, v.UpdatedAt ?? v.CreatedAt, v.HhVacancyId != null, telegram.Contains(v.Id))).ToList();
+            v.CreatedAt, v.OpenedAt, v.DepartmentId, v.UpdatedAt ?? v.CreatedAt, v.HhVacancyId != null, telegram.Contains(v.Id), v.Source.ToString(), v.HhState,
+            v.HhSyncedAt, v.HhSyncError, v.ArchivedAt, stages.Where(x => x.VacancyId == v.Id).Sum(x => x.Count), v.HhVacancyId)).ToList();
     }
 
     /// <summary>
@@ -429,7 +431,7 @@ public sealed partial class RecruitmentService(
             Enum.GetValues<ApplicationStage>().ToDictionary(s => s.ToString(), s => applications.Count(a => a.Stage == s)),
             applications.Select(a => new VacancyApplicationRow(a.Id, a.CandidateId, a.Candidate?.FullName ?? "—", a.Stage.ToString(), a.Source, a.StageChangedAt,
                 phones.GetValueOrDefault(a.CandidateId))).ToList(), v.AiRecruiter, v.Criteria, v.HhVacancyId, v.AgentId,
-            v.ScreeningQuestions);
+            v.ScreeningQuestions, v.Source.ToString(), v.HhState, v.HhSyncedAt, v.HhSyncError, v.ArchivedAt);
     }
 
     public async Task<VacancyView> CreateVacancyAsync(RecruitmentContext ctx, VacancyInput input, CancellationToken ct)
@@ -492,6 +494,31 @@ public sealed partial class RecruitmentService(
     /// Открыть, приостановить, закрыть вакансию. Закрытие: кандидаты, у которых подбор по ней ещё идёт, получают отказ «вакансия закрыта» —
     /// иначе их данные хранились бы бессрочно.
     /// </summary>
+    /// <summary>
+    /// «В архив» / «Из архива»: в архив — только закрытая вакансия (убирается из рабочих списков, кандидаты и история остаются); из архива —
+    /// остаётся закрытой. Вакансии из HH попадают в архив сами, когда их закрыли или удалили на HH.
+    /// </summary>
+    public async Task<VacancyView> ArchiveVacancyAsync(RecruitmentContext ctx, Guid id, bool archive, CancellationToken ct)
+    {
+        RequireManage(ctx);
+        var vacancy = await db.Vacancies.FirstOrDefaultAsync(v => v.Id == id, ct) ?? throw new FieldNotFoundException("Вакансия не найдена.");
+        if (archive && vacancy.Status != VacancyStatus.Closed)
+        {
+            throw new FieldValidationException("В архив — только закрытую вакансию: сначала закройте её.");
+        }
+
+        if ((vacancy.ArchivedAt is not null) == archive)
+        {
+            return await VacancyAsync(ctx, id, ct);
+        }
+
+        var now = clock.GetUtcNow();
+        (vacancy.ArchivedAt, vacancy.UpdatedAt) = (archive ? now : null, now);
+        await db.SaveChangesAsync(ct);
+        await AuditAsync(ctx, archive ? "recruitment.vacancy.archived" : "recruitment.vacancy.unarchived", nameof(Vacancy), vacancy.Id, new { vacancy.Code }, ct);
+        return await VacancyAsync(ctx, id, ct);
+    }
+
     public async Task<VacancyView> SetVacancyStatusAsync(RecruitmentContext ctx, Guid id, VacancyStatus status, CancellationToken ct)
     {
         RequireManage(ctx);
@@ -509,6 +536,11 @@ public sealed partial class RecruitmentService(
         {
             vacancy.OpenedAt ??= now;
             vacancy.ClosedAt = null;
+        }
+
+        if (status != VacancyStatus.Closed)
+        {
+            vacancy.ArchivedAt = null; // открыли или поставили на паузу — из архива
         }
 
         var closed = 0;

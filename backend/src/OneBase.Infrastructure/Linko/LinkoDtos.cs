@@ -115,10 +115,16 @@ public sealed record LinkoReturnDto(
     List<LinkoReturnLineDto>? ReturnedProducts,
     decimal? Tm);
 
+/// <summary>
+/// Пользователь визита: в визите Linko есть его имя. По нему заводятся агенты, которых API пользователей не отдаёт (на 05.12.2026 —
+/// 595 «Кибрай 1», 477, 496: тысячи визитов и заказов, а в users их нет).
+/// </summary>
+public sealed record LinkoVisitUserRef(long Id, string? Username, string? FirstName, string? SecondName);
+
 public sealed record LinkoVisitDto(
     long Id,
     LinkoRef? Market,
-    LinkoRef? User,
+    LinkoVisitUserRef? User,
     string? Status,
     bool? IsInPlan,
     DateTime Date);

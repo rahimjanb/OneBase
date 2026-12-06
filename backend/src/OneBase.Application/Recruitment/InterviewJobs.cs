@@ -51,7 +51,7 @@ public sealed class InterviewNotificationsJob(IAppDbContext db, UserNotifier not
             "expired" => ($"Кандидат не подтвердил время {at} — время освобождено: {candidate.FullName}", false),
             _ => ($"Собеседование {at} отменено: {candidate.FullName}", true),
         };
-        var body = $"{vacancy.Title} ({vacancy.Code})" + (interview.CancelReason is { } reason && kind == "cancelled" ? $". Причина: {reason}" : string.Empty);
+        var body = vacancy.Title + (interview.CancelReason is { } reason && kind == "cancelled" ? $". Причина: {reason}" : string.Empty);
         var participants = InterviewService.ParticipantsOf(interview.Participants).ToHashSet();
         if (interview.InterviewerId is { } i)
         {

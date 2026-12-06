@@ -25,11 +25,28 @@ public sealed record HhSearchSettingsInput(
     int? AiPerDay = null,
     bool? NotifyNew = null,
     int? NotifyMinScore = null,
-    int? RetentionDays = null);
+    int? RetentionDays = null,
+    IReadOnlyList<string>? CompanyProducts = null,
+    IReadOnlyList<string>? CompanyChannels = null,
+    string? CompanyModel = null);
 
 /// <summary>Поиск HH по вакансии (ввод HR): участвует, приоритетная, веса критериев, свой порог, свой запрос поиска (null — не менять).</summary>
 public sealed record HhVacancySearchInput(bool? Enabled = null, bool? Priority = null, IReadOnlyDictionary<string, int>? Weights = null, int? MinScore = null,
-    bool ClearMinScore = false, HhResumeQuery? Query = null, bool ResetQuery = false);
+    bool ClearMinScore = false, HhResumeQuery? Query = null, bool ResetQuery = false, MatchThresholds? Thresholds = null, bool ResetThresholds = false,
+    VacancyProfileInput? Profile = null, bool ResetProfile = false);
+
+/// <summary>Пункт справочника для экрана.</summary>
+public sealed record HhTaxonomyItemView(string Code, string Label, string Group);
+
+/// <summary>Справочники отраслевого анализа для экрана (выбор в профиле вакансии и компании).</summary>
+public sealed record HhTaxonomyView(IReadOnlyList<HhTaxonomyItemView> Roles, IReadOnlyList<HhTaxonomyItemView> Products, IReadOnlyList<HhTaxonomyItemView> Channels,
+    IReadOnlyList<HhTaxonomyItemView> Models, IReadOnlyList<HhTaxonomyItemView> Duties, IReadOnlyList<HhTaxonomyItemView> Skills)
+{
+    public static HhTaxonomyView Instance { get; } = new(V(IndustryTaxonomy.Roles), V(IndustryTaxonomy.Products), V(IndustryTaxonomy.Channels),
+        V(IndustryTaxonomy.Models), V(IndustryTaxonomy.Duties), V(IndustryTaxonomy.Skills));
+
+    private static List<HhTaxonomyItemView> V(IReadOnlyList<TaxonomyItem> items) => items.Select(i => new HhTaxonomyItemView(i.Code, i.Label, i.Group)).ToList();
+}
 
 /// <summary>
 /// Правила «HeadHunter AI Search», не зависящие от базы: пять критериев соответствия и веса (по умолчанию 30/25/20/15/10, у вакансии — свои,

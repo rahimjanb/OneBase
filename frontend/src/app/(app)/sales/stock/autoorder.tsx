@@ -1,22 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronUp, ClipboardList, Copy, FileText, Loader2, Minus, PackagePlus, Plus, RotateCcw } from "lucide-react";
+import Link from "next/link";
+import { ChevronUp, ClipboardList, Copy, FileText, Loader2, Minus, PackagePlus, Plus, RotateCcw, Truck } from "lucide-react";
 import { Button, SearchInput } from "@/components/ui";
 import { TopChip } from "@/components/sales/outstock";
 import { tNow, useT } from "@/i18n/client";
 import { useSalesAccess } from "@/components/sales/SalesAccess";
 import { bff } from "@/lib/bff";
 import { plural } from "@/lib/format";
-import { date as dateText, kg, money, num } from "@/lib/sales/format";
+import { date as dateText, kg, money, monthName, num } from "@/lib/sales/format";
+import { WEEKDAYS, dayMonthOf, weekdayOf } from "@/lib/sales/shipments";
 import type { AutoOrderItem, AutoOrderTransfer, AutoOrderView } from "@/lib/sales/types";
 
 // Автозаказ на «Рек. остатке»: регион → рекомендуемый заказ в коробках (сервер, StockService.AutoOrderAsync) → правка коробок → акт
 // приёма-передачи в Excel (сервер собирает его по коробкам, названия, единицы и цены — свои; остатков завода в акте нет). Правки держатся
-// в браузере по региону.
+// в браузере по региону. Заказ «по графику» (как в «Полевом контроле»): объём и день — ближайший рейс дилера по графику отгрузок, состав —
+// тем же набором, что у рейса (ShipmentScheduleService); «по продажам» — до запаса на 15 дней.
 
 const storageKey = "onebase.autoorder";
 const unitKey = "onebase.autoorder.unit";
+const modeKey = "onebase.autoorder.mode";
+type Mode = "plan" | "sale";
 type Edits = Record<string, Record<string, number>>;
 type Show = "rec" | "all" | "edited";
 type Unit = "kg" | "boxes" | "pieces" | "sum";
@@ -34,6 +39,22 @@ function loadUnit(): Unit {
     return units.some((u) => u.key === saved) ? (saved as Unit) : "kg";
   } catch {
     return "kg";
+  }
+}
+
+function loadMode(): Mode {
+  try {
+    return window.localStorage.getItem(modeKey) === "sale" ? "sale" : "plan";
+  } catch {
+    return "plan";
+  }
+}
+
+function saveMode(mode: Mode) {
+  try {
+    window.localStorage.setItem(modeKey, mode);
+  } catch {
+    // нет хранилища — режим только до перезагрузки
   }
 }
 
@@ -181,9 +202,17 @@ function AutoOrderPanel({ view, loading, onRegion }: { view: AutoOrderView; load
   const unitShort = t(units.find((u) => u.key === unit)!.short);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
+  const [mode, setModeState] = useState<Mode>(loadMode);
+  const setMode = (m: Mode) => {
+    setModeState(m);
+    saveMode(m);
+  };
+  // «По графику» — коробки состава ближайшего рейса; рейса нет — по продажам.
+  const planOn = mode === "plan" && !!view.trip;
+  const recOf = (it: AutoOrderItem) => (planOn ? (view.trip!.boxes[String(it.productId)] ?? 0) : it.recBoxes);
   const mine = edits[view.regionId] ?? {};
-  const boxesOf = (it: AutoOrderItem) => mine[String(it.productId)] ?? it.recBoxes;
-  const edited = (it: AutoOrderItem) => mine[String(it.productId)] !== undefined && mine[String(it.productId)] !== it.recBoxes;
+  const boxesOf = (it: AutoOrderItem) => mine[String(it.productId)] ?? recOf(it);
+  const edited = (it: AutoOrderItem) => mine[String(it.productId)] !== undefined && mine[String(it.productId)] !== recOf(it);
 
   const update = (change: (region: Record<string, number>) => Record<string, number> | null) =>
     setEdits((e) => {
@@ -205,8 +234,8 @@ function AutoOrderPanel({ view, loading, onRegion }: { view: AutoOrderView; load
   const resetAll = () => update(() => null);
 
   const editedCount = view.items.filter(edited).length;
-  const recCount = view.items.filter((it) => it.recBoxes > 0).length;
-  const rows = view.items.filter((it) => (show === "all" ? true : show === "edited" ? edited(it) : it.recBoxes > 0 || boxesOf(it) > 0));
+  const recCount = view.items.filter((it) => recOf(it) > 0).length;
+  const rows = view.items.filter((it) => (show === "all" ? true : show === "edited" ? edited(it) : recOf(it) > 0 || boxesOf(it) > 0));
   const needle = query.trim().toLowerCase();
   const visible = needle ? rows.filter((it) => `${it.name} ${it.code ?? ""} ${it.category}`.toLowerCase().includes(needle)) : rows;
   // Итоги — по всем позициям региона с коробками, а не только по видимым после поиска.
@@ -366,6 +395,7 @@ function AutoOrderPanel({ view, loading, onRegion }: { view: AutoOrderView; load
         )}
       </div>
 
+      <TripInfo view={view} mode={mode} onMode={setMode} />
       <DealerReservation view={view} />
 
       <div className="mt-3 max-h-[600px] overflow-auto">
@@ -448,7 +478,7 @@ function AutoOrderPanel({ view, loading, onRegion }: { view: AutoOrderView; load
                     )}
                   </td>
                   <td className={`${td} text-right tabular-nums max-lg:hidden`}>
-                    <Recommendation it={it} unit={unit} changed={changed} onReset={() => resetRow(it)} />
+                    <Recommendation it={it} rec={recOf(it)} unit={unit} changed={changed} onReset={() => resetRow(it)} />
                   </td>
                   <td className={td}>
                     {/* На телефоне колонки «Рекомендация» нет — она под полем, чтобы коробки были видны без прокрутки вбок. */}
@@ -472,7 +502,7 @@ function AutoOrderPanel({ view, loading, onRegion }: { view: AutoOrderView; load
                       </button>
                     </div>
                     <div className="mt-1 text-center text-xs lg:hidden">
-                      <Recommendation it={it} unit={unit} changed={changed} onReset={() => resetRow(it)} short />
+                      <Recommendation it={it} rec={recOf(it)} unit={unit} changed={changed} onReset={() => resetRow(it)} short />
                     </div>
                   </td>
                   <td className={`${td} whitespace-nowrap text-right tabular-nums`}>
@@ -585,20 +615,20 @@ function Factory({ it, unit }: { it: AutoOrderItem; unit: Unit }) {
  * Рекомендация строки — в коробках или в выбранной единице; после правки — ссылка, возвращающая её. short — подпись под полем на
  * телефоне (там всегда коробки: поле рядом — в коробках).
  */
-function Recommendation({ it, unit, changed, onReset, short = false }: { it: AutoOrderItem; unit: Unit; changed: boolean; onReset: () => void; short?: boolean }) {
+function Recommendation({ it, rec, unit, changed, onReset, short = false }: { it: AutoOrderItem; rec: number; unit: Unit; changed: boolean; onReset: () => void; short?: boolean }) {
   const t = useT();
-  const boxes = it.recBoxes ? t("{n} кор.", { n: num(it.recBoxes) }) : short ? "0" : "—";
-  const value = !it.recBoxes || unit === "boxes" ? boxes : <UnitValue it={it} value={boxesIn(it, it.recBoxes, unit)} unit={unit} suffix />;
+  const boxes = rec ? t("{n} кор.", { n: num(rec) }) : short ? "0" : "—";
+  const value = !rec || unit === "boxes" ? boxes : <UnitValue it={it} value={boxesIn(it, rec, unit)} unit={unit} suffix />;
   if (changed) {
     return (
       <button type="button" onClick={onReset} title={t("Вернуть рекомендацию")} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline max-lg:min-h-8">
         <RotateCcw className="size-3" />
-        {short ? t("рек. {n}", { n: boxes }) : it.recBoxes ? value : "0"}
+        {short ? t("рек. {n}", { n: boxes }) : rec ? value : "0"}
       </button>
     );
   }
 
-  return <span className="text-ink-3">{short ? (it.recBoxes ? t("рек. {n}", { n: boxes }) : null) : value}</span>;
+  return <span className="text-ink-3">{short ? (rec ? t("рек. {n}", { n: boxes }) : null) : value}</span>;
 }
 
 /**
@@ -636,6 +666,96 @@ function DealerReservation({ view }: { view: AutoOrderView }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * Заказ «по графику» или «по продажам»: ближайший рейс дилера региона по графику отгрузок — день, вес, нехватка до 15 дней, запас дилера
+ * сейчас и после рейса, план и рейсы месяца; недогруз к рейсу с причинами; запас после рейса больше месяца — красным. Региона нет в графике
+ * или рейсов нет — заказ по продажам и почему.
+ */
+function TripInfo({ view, mode, onMode }: { view: AutoOrderView; mode: Mode; onMode: (m: Mode) => void }) {
+  const t = useT();
+  const trip = view.trip;
+  if (!trip) {
+    return (
+      <p className="mx-4 mt-3 text-xs text-ink-3 sm:mx-5">
+        {view.tripMissing === "noTrips"
+          ? t("У «{region}» рейсов по графику впереди нет — заказ по продажам.", { region: view.regionName })
+          : t("Региона «{region}» нет в графике отгрузок постоянных дилеров — заказ по продажам.", { region: view.regionName })}{" "}
+        <Link href="/sales/primary/schedule" className="font-medium text-accent hover:underline">
+          {t("График отгрузок")}
+        </Link>
+      </p>
+    );
+  }
+
+  const day = `${t(WEEKDAYS[weekdayOf(trip.date)])} ${dayMonthOf(trip.date)}`;
+  const cover = (v: number | null) => (v == null ? "—" : num(v));
+  const seg = (m: Mode, label: string) => (
+    <button
+      type="button"
+      onClick={() => onMode(m)}
+      aria-pressed={mode === m}
+      className={`h-8 px-3 text-xs font-medium ${mode === m ? "bg-accent text-white" : "bg-surface text-ink hover:bg-muted"}`}
+    >
+      {label}
+    </button>
+  );
+  const parts = [
+    trip.shortFactoryKg >= 1 && t("нет на заводе {kg} кг", { kg: kg(trip.shortFactoryKg) }),
+    trip.cutByTruck && trip.truckMaxKg && t("урезано до макс. машины {kg} кг", { kg: kg(trip.truckMaxKg) }),
+    trip.shortEnoughKg >= 1 && t("{kg} кг — дилеру хватает запаса (нехватка до {days} дн. {need} кг)", { kg: kg(trip.shortEnoughKg), days: view.coverDays, need: kg(trip.needKg) }),
+  ].filter(Boolean);
+  return (
+    <div className={`mx-4 mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-4 py-3 text-sm sm:mx-5 ${trip.tooMuch ? "bg-bad-soft" : "bg-muted"}`}>
+      <span className="inline-flex items-center gap-2 text-xs text-ink-2">
+        {t("Заказ:")}
+        <span className="inline-flex overflow-hidden rounded-lg border border-line" role="group">
+          {seg("plan", t("по графику"))}
+          {seg("sale", t("по продажам"))}
+        </span>
+      </span>
+      <span className="inline-flex items-center gap-1.5 text-ink">
+        <Truck className="size-4 text-accent" aria-hidden />
+        {t("Ближайший рейс по графику ({dealer}): {day} — {kg} кг", { dealer: trip.dealer, day, kg: kg(trip.planKg) })}
+      </span>
+      <span className="text-xs text-ink-3">
+        {t("по продажам на {days} дн. нужно {need} кг · запас дилера сейчас {now} дн., после рейса ≈ {after} дн.", {
+          days: view.coverDays,
+          need: kg(trip.needKg),
+          now: cover(trip.coverNow),
+          after: cover(trip.coverAfter),
+        })}
+        {trip.monthPlanKg != null &&
+          ` · ${t("план месяца {plan}{avg}, факт {fact}, осталось {rest} кг на {trips} рейс.", {
+            plan: kg(trip.monthPlanKg),
+            avg: trip.planIsAverage
+              ? ` (${t("сред. 6 мес.")})`
+              : trip.planSource === "lastPlan" && trip.planFromMonth
+                ? ` (${t("план за {month}", { month: monthName(trip.planFromMonth, t) })})`
+                : "",
+            fact: kg(trip.monthFactKg),
+            rest: kg(trip.monthRestKg),
+            trips: num(trip.tripsLeft),
+          })}`}
+      </span>
+      {trip.tooMuch && (
+        <b className="text-bad">
+          {t("⚠ после рейса запас {after} дн. — больше месяца. По продажам было бы ≈ {sale} дн.: уточнить объём с РМ", { after: cover(trip.coverAfter), sale: cover(trip.coverAfterSale) })}
+        </b>
+      )}
+      {trip.shortKg > 0 && (
+        <b className="text-warn">
+          {t("Недогруз {kg} кг ({pct}) к рейсу по графику: {why}", {
+            kg: kg(trip.shortKg),
+            pct: `${num((trip.shortKg / Math.max(1, trip.planKg)) * 100)}%`,
+            why: parts.join("; ") || "—",
+          })}
+        </b>
+      )}
+      {!trip.factoryChecked && <span className="text-xs text-ink-3">{t("рейс дальше ближайших дней — состав без учёта остатка завода")}</span>}
     </div>
   );
 }

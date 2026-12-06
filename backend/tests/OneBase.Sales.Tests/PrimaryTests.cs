@@ -324,6 +324,12 @@ public class PrimaryTests
         Assert.Equal(108m, byName["Накт пул бозор"]); // «Ятт Илгоров», заказ «доставлен»
         Assert.Equal(4, direct.Parties.Count);
         Assert.Null(Options.PrimaryClientName("Makro M001 склад")); // латиница без номера магазина — не Makro-магазин
+
+        // Сеть «Элнур» — одна строка «Элнур Магазин»; «Элнур Маркет» — своя точка. Названия сетей — как в таблице первички.
+        Assert.Equal("Элнур Магазин", Options.PrimaryClientName("Элнур EL11"));
+        Assert.Equal("Элнур Магазин", Options.PrimaryClientName("Элнур EM1"));
+        Assert.Null(Options.PrimaryClientName("Элнур Маркет"));
+        Assert.Equal(("Депо Оптом", "Файз Супер Оптом"), (Options.PrimaryClientName("Depo Optom"), Options.PrimaryClientName("Fayz Super Optom")));
     }
 
     /// <summary>

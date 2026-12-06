@@ -278,6 +278,14 @@ internal static class SalesModel
             e.HasIndex(x => new { x.RegionId, x.Kind, x.Year, x.Month, x.CategoryId }).IsUnique().AreNullsDistinct(false);
         });
 
+        b.Entity<SalesChannelPlan>(e =>
+        {
+            e.ToTable("ChannelPlans", "sales");
+            e.Property(x => x.Channel).HasMaxLength(200);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(x => new { x.ChannelId, x.Kind, x.Year, x.Month, x.CategoryId }).IsUnique().AreNullsDistinct(false);
+        });
+
         b.Entity<SalesFactoryPlan>(e =>
         {
             e.ToTable("FactoryPlans", "sales");
@@ -325,6 +333,25 @@ internal static class SalesModel
             e.HasKey(x => x.DealerKey);
             e.Property(x => x.DealerKey).HasMaxLength(200);
             e.Property(x => x.Dealer).HasMaxLength(200);
+        });
+
+        b.Entity<SalesDealerSchedule>(e =>
+        {
+            e.ToTable("DealerSchedules", "sales");
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.Counterparty).HasMaxLength(200);
+            e.Property(x => x.Car).HasMaxLength(100);
+            e.Property(x => x.Slots).HasColumnType("integer[]");
+            e.Property(x => x.TruckMinKg).HasPrecision(12, 1);
+            e.Property(x => x.TruckMaxKg).HasPrecision(12, 1);
+            e.HasIndex(x => x.Counterparty).IsUnique();
+        });
+
+        b.Entity<SalesStockMorning>(e =>
+        {
+            e.ToTable("StockMornings", "sales");
+            e.HasKey(x => new { x.Date, x.StockId, x.ProductId });
+            e.HasIndex(x => new { x.StockId, x.Date });
         });
 
         b.Entity<SalesStaffIndicator>(e =>

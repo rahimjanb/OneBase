@@ -18,6 +18,7 @@ namespace OneBase.AI.Tests;
 /// приём найденных резюме без дублей (человек, резюме, соответствие на вакансию), ссылка на общую базу и запрет связи, зашифрованные контакты,
 /// защита от двойного списания и от параллельных запусков на уровне базы, удаление данных кандидата, срок хранения.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhStoreTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private static readonly MethodInfo Parse = typeof(TelegramAccountService).Assembly.GetType("OneBase.Infrastructure.Recruitment.HhClient")!

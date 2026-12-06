@@ -60,6 +60,7 @@ export type Publication = {
   id: string;
   vacancyId: string;
   vacancyCode: string;
+  vacancyTitle: string | null;
   chatTitle: string;
   status: string;
   scheduledAt: string;
@@ -102,6 +103,14 @@ export type HhStatus = {
   guardReason: string | null;
   /** Резюме, полученные через API HH, можно передавать AI (после подтверждения юриста). */
   aiOnHhData: boolean;
+  /** Импорт опубликованных вакансий HH в общий список OneBase (источник HeadHunter). */
+  importVacancies: boolean;
+  importDepartmentId: string | null;
+  /** Отдел, куда попадают импортированные вакансии (выбранный или HR по умолчанию). */
+  importDepartment: string | null;
+  importedVacancies: number;
+  /** Отделы OneBase — выбор отдела для импортированных вакансий. */
+  departments: { id: string; name: string }[] | null;
 };
 
 export type HhVacancyLink = { hhVacancyId: string; name: string; area: string | null; vacancyId: string | null; vacancyCode: string | null };
@@ -243,6 +252,7 @@ export type ExceptionRow = {
   candidateName: string | null;
   vacancyId: string | null;
   vacancyCode: string | null;
+  vacancyTitle: string | null;
   conversationId: string | null;
   status: string;
   createdAt: string;
@@ -411,6 +421,25 @@ export const hhApi = {
   negotiations: (candidateId: string) => bff<HhNegotiation[]>(`${hh}/candidates/${candidateId}/negotiations`),
   action: (id: string, actionId: string, message: string | null) => bff<HhNegotiation[]>(`${hh}/negotiations/${id}/action`, body("POST", { actionId, message })),
   access: () => bff<HhAccess>(`${hh}/access`, body("POST")),
+  /** Импорт вакансий HH в общий список: включён ли и в какой отдел (null — HR). */
+  saveImport: (importVacancies: boolean, departmentId: string | null) => bff<HhStatus>(`${hh}/import`, body("PUT", { importVacancies, departmentId })),
+  /** «Закрыть и на HH» — confirmed только если HH ответил «готово». */
+  closeOnHh: (vacancyId: string) => bff<{ confirmed: boolean; message: string }>(`${hh}/vacancies/${vacancyId}/close`, body("POST")),
+  /** Журнал синхронизации вакансий с HH: всех или одной. */
+  syncLog: (vacancyId?: string, take = 50) => bff<VacancyHhEvent[]>(`${hh}/sync-log?take=${take}${vacancyId ? `&vacancyId=${vacancyId}` : ""}`),
+};
+
+export type VacancyHhEvent = {
+  id: number;
+  at: string;
+  vacancyId: string | null;
+  vacancyCode: string | null;
+  vacancyTitle: string | null;
+  hhVacancyId: string | null;
+  kind: "imported" | "updated" | "state" | "archived" | "restored" | "closed_on_hh" | "close_failed" | "error";
+  message: string;
+  error: boolean;
+  actor: string | null;
 };
 
 export const flowApi = {

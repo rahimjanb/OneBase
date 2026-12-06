@@ -299,7 +299,7 @@ public sealed class AnalytikReportService(
 
     public async Task<IReadOnlyList<ReportListRow>> ListAsync(AnalytikPrincipal principal, int take, CancellationToken ct) =>
         await adb.Reports.AsNoTracking()
-            .Where(r => r.CreatedById == null || r.CreatedById == principal.UserId)
+            .Where(r => r.Kind != Pulse.PulseService.Kind && (r.CreatedById == null || r.CreatedById == principal.UserId))
             .OrderByDescending(r => r.CreatedAt).Take(Math.Clamp(take, 1, 200))
             .Select(r => new ReportListRow(r.Id, r.Kind, r.Title, r.PeriodFrom, r.PeriodTo, r.CreatedAt, r.CreatedById == null))
             .ToListAsync(ct);
@@ -308,7 +308,8 @@ public sealed class AnalytikReportService(
     public async Task<ReportDoc?> GetAsync(Guid id, AnalytikPrincipal principal, CancellationToken ct)
     {
         var row = await adb.Reports.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
-        if (row is null || (row.CreatedById is { } owner && owner != principal.UserId))
+        // «Пульс компании» хранится рядом (Kind = pulse), но это не управленческий отчёт — у него свой экран и свои права событий.
+        if (row is null || row.Kind == Pulse.PulseService.Kind || (row.CreatedById is { } owner && owner != principal.UserId))
         {
             return null;
         }

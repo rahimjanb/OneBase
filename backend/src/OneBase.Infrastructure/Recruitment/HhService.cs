@@ -19,11 +19,26 @@ public sealed record HhSettingsInput(string? ClientId, string? ClientSecret, str
 
 public sealed record HhStatus(bool Configured, bool Connected, bool Enabled, string? ClientId, bool HasSecret, string? RedirectUri, string? ContactEmail,
     string? EmployerName, DateTimeOffset? TokenExpiresAt, DateTimeOffset? LastSyncAt, bool? LastSyncOk, string? LastSyncMessage, int LinkedVacancies,
-    DateTimeOffset? GuardTrippedAt = null, string? GuardReason = null, bool AiOnHhData = false);
+    DateTimeOffset? GuardTrippedAt = null, string? GuardReason = null, bool AiOnHhData = false, bool ImportVacancies = true, Guid? ImportDepartmentId = null,
+    string? ImportDepartment = null, int ImportedVacancies = 0, IReadOnlyList<HhDepartmentOption>? Departments = null);
+
+/// <summary>Отдел OneBase для выбора отдела импортированных вакансий.</summary>
+public sealed record HhDepartmentOption(Guid Id, string Name);
+
+/// <summary>Импорт вакансий HH: включён ли и в какой отдел OneBase (null — HR по умолчанию).</summary>
+public sealed record HhImportInput(bool ImportVacancies, Guid? DepartmentId);
+
+/// <summary>Закрытие на HH из OneBase: Confirmed — HH ответил «готово» (204); иначе — ошибка, успешной синхронизация не считается.</summary>
+public sealed record HhCloseResult(bool Confirmed, string Message);
+
+/// <summary>Строка журнала синхронизации вакансий с HH.</summary>
+public sealed record VacancyHhEventView(long Id, DateTimeOffset At, Guid? VacancyId, string? VacancyCode, string? VacancyTitle, string? HhVacancyId, string Kind,
+    string Message, bool Error, string? Actor);
 
 public sealed record HhVacancyLink(string HhVacancyId, string Name, string? Area, Guid? VacancyId, string? VacancyCode);
 
-public sealed record HhSyncResult(int Vacancies, int Responses, int NewCandidates, int Errors, string Message);
+/// <summary>Итог синхронизации: отклики и — с 04.12 — вакансии HH (импортировано, обновлено полей, сменился статус).</summary>
+public sealed record HhSyncResult(int Vacancies, int Responses, int NewCandidates, int Errors, string Message, int Imported = 0, int Updated = 0, int StatusChanged = 0);
 
 public sealed record HhNegotiationView(Guid Id, string NegotiationId, string? State, DateTimeOffset? HhUpdatedAt, string? LastError, IReadOnlyList<HhAction> Actions);
 
@@ -51,7 +66,7 @@ public sealed record HhAccessView(
 /// расходующие лимиты операции (просмотр резюме, поиск, контакты, сообщения) не выполняются — кандидат из отклика заводится по бесплатным
 /// полям списка (имя, должность, город, зарплата, стаж, ссылка на hh.uz), резюме HR загружает файлом.
 /// </summary>
-public sealed class HhService(
+public sealed partial class HhService(
     OneBaseDbContext db,
     IHhApi api,
     HhQuotaGuard guard,
@@ -131,7 +146,9 @@ public sealed class HhService(
         return new HhStatus(row.ClientId is not null && row.ProtectedClientSecret is not null && row.RedirectUri is not null && row.ContactEmail is not null,
             row.ProtectedAccessToken is not null, row.Enabled, row.ClientId, row.ProtectedClientSecret is not null, row.RedirectUri, row.ContactEmail,
             row.EmployerName, row.TokenExpiresAt, row.LastSyncAt, row.LastSyncOk, row.LastSyncMessage,
-            await db.Vacancies.CountAsync(v => v.HhVacancyId != null, ct), row.GuardTrippedAt, row.GuardReason, row.AiOnHhData);
+            await db.Vacancies.CountAsync(v => v.HhVacancyId != null, ct), row.GuardTrippedAt, row.GuardReason, row.AiOnHhData, row.ImportVacancies,
+            row.ImportDepartmentId, (await ImportDepartmentAsync(row, ct))?.Name, await db.Vacancies.CountAsync(v => v.Source == VacancySource.HeadHunter, ct),
+            await db.Departments.AsNoTracking().OrderBy(d => d.Name).Select(d => new HhDepartmentOption(d.Id, d.Name)).ToListAsync(ct));
     }
 
     /// <summary>Настройки приложения HH. Пустой client_secret — оставить прежний (наружу он не отдаётся).</summary>
@@ -304,13 +321,24 @@ public sealed class HhService(
     {
         Recruit(ctx);
         var vacancy = await db.Vacancies.FirstOrDefaultAsync(v => v.Id == vacancyId, ct) ?? throw new FieldNotFoundException("Вакансия не найдена.");
+        if (vacancy.Source == VacancySource.HeadHunter)
+        {
+            throw new FieldValidationException("Вакансия импортирована из HH — её связь с HH не меняется.");
+        }
+
         var hh = hhVacancyId?.Trim() is { Length: > 0 } h ? h : null;
         if (hh is not null && await db.Vacancies.AnyAsync(v => v.HhVacancyId == hh && v.Id != vacancyId, ct))
         {
             throw new FieldConflictException("Эта вакансия HH уже связана с другой вакансией OneBase.");
         }
 
+        if (vacancy.HhVacancyId != hh)
+        {
+            (vacancy.HhState, vacancy.HhSyncedAt, vacancy.HhSyncError, vacancy.HhDataHash) = (null, null, null, null);
+        }
+
         vacancy.HhVacancyId = hh;
+        vacancy.HhEmployerId = hh is null ? null : (await RowAsync(ct)).EmployerId;
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh.linked", nameof(Vacancy), vacancyId.ToString(), new { hh }, ct);
     }
@@ -338,10 +366,12 @@ public sealed class HhService(
 
         using var scope = HhCallScope.Begin(actorId is not null, actorId);
 
+        // Сначала вакансии: импорт новых и статусы — импортированные сразу получают отклики в этом же проходе.
+        var sync = await SyncVacanciesAsync(row, actorId, ct);
         var vacancies = await db.Vacancies.AsNoTracking()
             .Where(v => v.HhVacancyId != null && (v.Status == VacancyStatus.Open || v.Status == VacancyStatus.Paused)).ToListAsync(ct);
-        int responses = 0, created = 0, errors = 0;
-        string? lastError = null;
+        int responses = 0, created = 0, errors = sync.Errors;
+        string? lastError = sync.LastError;
         foreach (var vacancy in vacancies)
         {
             try
@@ -393,14 +423,17 @@ public sealed class HhService(
             await exceptions.RaiseAsync("hh", lastError, dedupKey: "hh:sync", ct: ct);
         }
 
+        var vacancyPart = sync.Imported + sync.Updated + sync.Changed > 0
+            ? $"Вакансии HH: импортировано {sync.Imported}, обновлено {sync.Updated}, статус изменён у {sync.Changed}. "
+            : string.Empty;
         var message = errors == 0
-            ? $"Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}."
-            : $"Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}, ошибок {errors}: {lastError}";
+            ? $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}."
+            : $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}, ошибок {errors}: {lastError}";
         row.LastSyncAt = clock.GetUtcNow();
         row.LastSyncOk = errors == 0;
         row.LastSyncMessage = message.Length <= 1000 ? message : message[..1000];
         await db.SaveChangesAsync(ct);
-        return new HhSyncResult(vacancies.Count, responses, created, errors, message);
+        return new HhSyncResult(vacancies.Count, responses, created, errors, message, sync.Imported, sync.Updated, sync.Changed);
     }
 
     /// <summary>Один отклик: новый — резюме и кандидат; известный — состояние и действия. Возвращает, заведён ли новый кандидат.</summary>

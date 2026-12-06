@@ -175,6 +175,85 @@ const dict: Dict = {
   "Журнал намерений": "Niyatlar jurnali",
   "Карточка кандидата": "Nomzod kartochkasi",
   "Связь с кандидатом": "Nomzod bilan aloqa",
+  // Релиз 06.12.2026: «График отгрузок».
+  "Когда едут машины и что производить": "Mashinalar qachon jo'naydi va nima ishlab chiqarish kerak",
+  "Календарь постоянных дилеров на месяц: что уже отгружено, какие рейсы впереди и какие сорвались. Состав каждого рейса считается по остаткам региона и завода, а «Ближайшая неделя» показывает, сколько нужно произвести.":
+    "Doimiy dilerlarning oylik kalendari: nima jo'natilgan, qaysi reyslar oldinda va qaysilari bo'lmadi. Har bir reys tarkibi mintaqa va zavod qoldiqlari bo'yicha hisoblanadi, «Yaqin hafta» esa qancha ishlab chiqarish kerakligini ko'rsatadi.",
+  "Рейсы дилеров по дням, состав машин и что произвести на неделю.":
+    "Dilerlar reyslari kunlar bo'yicha, mashinalar tarkibi va haftaga nima ishlab chiqarish kerak.",
+  "Календарь отгрузок: дилеры по строкам, дни месяца по столбцам": "Jo'natmalar kalendari: dilerlar qatorlarda, oy kunlari ustunlarda",
+  "Клик по клетке — состав рейса по товарам": "Katakchani bosing — reys tarkibi tovarlar bo'yicha",
+  "Акт приёма-передачи в Excel — по рейсу": "Qabul-topshirish dalolatnomasi Excel'da — reys bo'yicha",
+  "«Дефицит по SKU»: чего не хватит на заводе": "«SKU bo'yicha taqchillik»: zavodda nima yetishmaydi",
+  "Автозаказ «по графику» в «Рек. остатке»": "«Tavsiya zaxira»da «jadval bo'yicha» avtobuyurtma",
+  // «Продажи по SKU и ДМП».
+  "Продажи по SKU и ДМП": "SKU bo'yicha sotuv va DMP",
+  "SKU и ДМП: сравнение и динамика": "SKU va DMP: solishtirish va dinamika",
+  "В «Продажах по SKU» можно выбрать нужные SKU, сравнить с прошлым периодом той же длины и посмотреть динамику по месяцам. В ДМП — месяцы с 5-го по 4-е, колонка «Не сходится», стеллажи на маршруте ТП и закуп Twizos по неделям.":
+    "«SKU bo'yicha sotuv»da kerakli SKUlarni tanlash, xuddi shunday uzunlikdagi o'tgan davr bilan solishtirish va oylar dinamikasini ko'rish mumkin. DMPda — 5-sanadan 4-sanagacha oylar, «Mos kelmaydi» ustuni, TP marshrutidagi stellajlar va haftalar bo'yicha Twizos xaridi.",
+  "Выбор SKU, прошлый период и динамика; ДМП по месяцам и маршрутам.": "SKU tanlash, o'tgan davr va dinamika; DMP oylar va marshrutlar bo'yicha.",
+  "Динамика продаж SKU по месяцам и сравнение с прошлым периодом": "SKU sotuvining oylar dinamikasi va o'tgan davr bilan solishtirish",
+  "«К прош. периоду» — кг в день, колонка и плитка": "«O'tgan davrga» — kuniga kg, ustun va plitka",
+  "«Динамика по месяцам» — по выбранным SKU": "«Oylar dinamikasi» — tanlangan SKUlar bo'yicha",
+  "«ДМП на маршруте» — по регионам, ТП и дням": "«Marshrutdagi DMP» — mintaqalar, TP va kunlar bo'yicha",
+  "Кнопка «Excel» у таблиц — с правом на выгрузку": "Jadvallardagi «Excel» tugmasi — yuklab olish huquqi bilan",
+  // «Аутсток и Рек. остаток».
+  "Аутсток и Рек. остаток": "Autstok va Tavsiya zaxira",
+  "Аутсток и автозаказ — точнее": "Autstok va avtobuyurtma — aniqroq",
+  "«В нуле» — остаток меньше 10 кг, а чья потеря, завода или дилера, решает остаток завода в этот день и за два дня до него: OneBase сам запоминает его каждое утро. В «Рек. остатке» — ТОП от 21.11 и без выведенных SKU.":
+    "«Nolda» — qoldiq 10 kg dan kam, yo'qotish kimniki — zavodnikimi yoki dilernikimi — shu kundagi va undan ikki kun oldingi zavod qoldig'i hal qiladi: OneBase uni har kuni ertalab o'zi eslab qoladi. «Tavsiya zaxira»da — 21.11 dagi TOP va chiqarilgan SKUlarsiz.",
+  "Аутсток от 10 кг, точнее «чья потеря»; ТОП от 21.11 в автозаказе.":
+    "Autstok 10 kg dan, «kimning yo'qotishi» aniqroq; avtobuyurtmada 21.11 dagi TOP.",
+  "Дни без товара по товарам и чья потеря: завод или дилер": "Tovarlar bo'yicha tovarsiz kunlar va yo'qotish kimniki: zavod yoki diler",
+  "Утренние снимки остатков завода — своя история": "Zavod qoldiqlarining ertalabki suratlari — o'z tarixi",
+  "Выведенные SKU не рекомендуются к заказу": "Chiqarilgan SKUlar buyurtmaga tavsiya qilinmaydi",
+  "Новинкам без продаж — стартовый заказ до 10 коробок": "Sotuvsiz yangi tovarlarga — 10 qutigacha boshlang'ich buyurtma",
+  "меньше 10 кг": "10 kg dan kam",
+  "Утренний снимок": "Ertalabki surat",
+  // «Страйк и проблемные агенты».
+  "Список проблемных агентов с флагами": "Belgilari bilan muammoli agentlar ro'yxati",
+  "Прогноз премии KPI считается точнее": "KPI mukofoti prognozi aniqroq hisoblanadi",
+  "ТП, которых нет в справочнике Linko, — по визитам": "Linko ma'lumotnomasida yo'q TPlar — tashriflar bo'yicha",
+  // «Страйк и проблемные агенты» (тексты карточки).
+  "Страйк и проблемные агенты": "Strayk va muammoli agentlar",
+  "Страйк и проблемные агенты — точнее": "Strayk va muammoli agentlar — aniqroq",
+  "Страйк — заказы месяца ÷ выполненные визиты, «Без заказа» — визиты минус заказы. В «Проблемных агентах» «Заказов больше визитов» — весомый флаг, а медиана региона считается без таких ТП. KPI прошлого месяца обновляется при каждом пересчёте.":
+    "Strayk — oy buyurtmalari ÷ bajarilgan tashriflar, «Buyurtmasiz» — tashriflar minus buyurtmalar. «Muammoli agentlar»da «Buyurtmalar tashriflardan ko'p» — jiddiy belgi, mintaqa medianasi esa bunday TPlarsiz hisoblanadi. O'tgan oy KPIsi har bir qayta hisoblashda yangilanadi.",
+  "Страйк по заказам и визитам, флаги проблемных агентов и свежий KPI.":
+    "Buyurtma va tashriflar bo'yicha strayk, muammoli agentlar belgilari va yangi KPI.",
+  "«Узкий ассортимент» — с учётом региона, темп — по выручке": "«Tor assortiment» — mintaqani hisobga olib, sur'at — tushum bo'yicha",
+  // «Вакансии с hh.uz».
+  "Вакансии с hh.uz": "hh.uz dan vakansiyalar",
+  "Вакансии hh.uz — в общем списке": "hh.uz vakansiyalari — umumiy ro'yxatda",
+  "Опубликованные на hh.uz вакансии сами появляются в «Подбор → Вакансии» с источником «HeadHunter» и без дублей. Закрыли вакансию на HH — она закрывается и уходит в архив, отклики остаются. Закрыть можно сразу и в OneBase, и на HH.":
+    "hh.uz da e'lon qilingan vakansiyalar «Xodim tanlash → Vakansiyalar»da «HeadHunter» manbasi bilan va dublikatlarsiz o'zi paydo bo'ladi. Vakansiya HH da yopilsa — u yopiladi va arxivga o'tadi, javoblar saqlanadi. Bir vaqtda OneBase da ham, HH da ham yopish mumkin.",
+  "Вакансии hh.uz в общем списке: статусы и архив — сами.": "hh.uz vakansiyalari umumiy ro'yxatda: holatlar va arxiv — avtomatik.",
+  "Список вакансий с колонкой «Источник»: OneBase и HeadHunter": "«Manba» ustunli vakansiyalar ro'yxati: OneBase va HeadHunter",
+  "Фильтры по источнику и статусу, отдельный архив": "Manba va holat bo'yicha filtrlar, alohida arxiv",
+  "Журнал синхронизации в карточке вакансии": "Vakansiya kartochkasida sinxronlash jurnali",
+  "«Закрыть и на HH» — в том же окне": "«HH da ham yopish» — o'sha oynada",
+  "Вместо кода «V12» — название вакансии": "«V12» kodi o'rniga — vakansiya nomi",
+  // «Кандидат из HH».
+  "Резюме как на hh.uz и отраслевой разбор": "hh.uz dagidek rezyume va soha tahlili",
+  "Карточка кандидата из HH — одна страница, как резюме на hh.uz: опыт по местам работы, навыки, языки и образование, справа — оценка OneBase и действия. Match Score учитывает отрасль, товары и каналы продаж: семь критериев с весами под роль.":
+    "HH dan nomzod kartochkasi — hh.uz dagi rezyume kabi bitta sahifa: ish joylari bo'yicha tajriba, ko'nikmalar, tillar va ta'lim, o'ngda — OneBase bahosi va amallar. Match Score soha, tovarlar va savdo kanallarini hisobga oladi: rolga mos vaznli yetti mezon.",
+  "Резюме одной страницей и Match Score с отраслевым анализом.": "Bitta sahifada rezyume va soha tahlili bilan Match Score.",
+  "Резюме кандидата из HH с панелью «Оценка OneBase»": "«OneBase bahosi» paneli bilan HH dan nomzod rezyumesi",
+  "Опыт из близкой отрасли засчитывается": "Yaqin sohadagi tajriba hisobga olinadi",
+  "Группы A–D, пороги задаёт HR": "A–D guruhlari, chegaralarni HR belgilaydi",
+  "Платные контакты — только подходящим кандидатам": "Pullik kontaktlar — faqat mos nomzodlarga",
+  "«Проверено — допустить» — вручную, с причиной": "«Tekshirildi — ruxsat berish» — qo'lda, sabab bilan",
+  // «Пульс компании» (второй выпуск 06.12).
+  "Главное за день по всем отделам": "Barcha bo'limlar bo'yicha kunning asosiylari",
+  "Каждое утро OneBase собирает главные события дня: продажи, финансы, производство, склад, HR и задачи. Только то, что изменилось, — без повторов вчерашнего. У каждого события цифра, причина по данным и что сделать.":
+    "Har kuni ertalab OneBase kunning asosiy voqealarini yig'adi: savdo, moliya, ishlab chiqarish, ombor, HR va vazifalar. Faqat o'zgargan narsalar — kechagisini takrorlamasdan. Har bir voqeada raqam, ma'lumotlar bo'yicha sabab va nima qilish kerakligi bor.",
+  "Главные события дня по всем отделам — каждое утро новые.": "Barcha bo'limlar bo'yicha kunning asosiy voqealari — har kuni ertalab yangilari.",
+  "На компьютере — карусель событий в меню слева": "Kompyuterda — chap menyuda voqealar karuseli",
+  "Вместо фото — инфографика из цифр события": "Rasm o'rniga — voqea raqamlaridan infografika",
+  "«+ Задача» и план на день в один клик": "«+ Vazifa» va kunlik reja bir bosishda",
+  "PDF и «Обсудить с AI»": "PDF va «AI bilan muhokama qilish»",
+  "События дня с уровнями «Критично» и «Хорошо» и инфографикой": "«Jiddiy» va «Yaxshi» darajalari hamda infografika bilan kun voqealari",
+  "Без повторов": "Takrorlarsiz",
 };
 
 export default dict;

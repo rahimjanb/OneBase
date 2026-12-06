@@ -128,6 +128,46 @@ public class PromoMatchTests
         Assert.Equal(0m, (partial with { FullReturn = true }).Kept);
     }
 
+    /// <summary>
+    /// Акция «для одного клиента» (promotion_one): клиентов API не отдаёт — без региона в названии она не забирает ручные скидки того же
+    /// процента (ноябрь 2026: «Скидки Для Клиента 3% (4 млн)» забирала ручные 3% Денова, Хоразма, Шахрисабза, Намангана и Фаргоны), с регионом
+    /// в названии — только в нём; акция по филиалам с тем же процентом работает как раньше.
+    /// </summary>
+    [Fact]
+    public void Client_only_promo_needs_its_region_in_the_name()
+    {
+        var client = Discount(179, "Скидки Для Клиента 3% (4 млн)", 3, [265, 266], type: "promotion_one");
+        Assert.Empty(PromoMatch.Match(Line(3, region: "Хоразм"), [client], InName));
+        Assert.Empty(PromoMatch.Match(Line(3, region: "Ташкент"), [client], InName));
+        Assert.Empty(PromoMatch.AllocateAll([Line(3)], [client], InName)[0].Single().Promos); // ручная скидка
+
+        var syr = Discount(110, "Сырдарье Скидка 2% Завод", 2, all: true, type: "promotion_one");
+        Assert.Equal([110L], PromoMatch.Match(Line(2, region: "Сырдарья"), [syr], InName));
+        Assert.Empty(PromoMatch.Match(Line(2, region: "Хоразм"), [syr], InName));
+
+        var branches = Discount(200, "Бамбук 3%", 3, [265]);
+        Assert.Equal([200L], PromoMatch.Match(Line(3, region: "Хоразм"), [client, branches], InName));
+    }
+
+    /// <summary>
+    /// Оформлен 30.09 в сентябрьском «Могул 10%», принят 01.10 в октябрьском — акция одна, дня приёмки; не группа из двух месяцев. Явно названный
+    /// товар сильнее: если он назван только в сентябрьской — она.
+    /// </summary>
+    [Fact]
+    public void Order_placed_in_one_promo_and_accepted_in_the_next_takes_the_acceptance_promo()
+    {
+        var sep = Discount(150, "Могул 10% \"E\"", 10, [265], begin: new DateOnly(2026, 9, 8), till: new DateOnly(2026, 9, 30));
+        var oct = Discount(170, "Могул 10% \"F\"", 10, [265], begin: new DateOnly(2026, 10, 1), till: new DateOnly(2026, 10, 31));
+        var line = Line(10, created: new DateOnly(2026, 9, 30), accepted: new DateOnly(2026, 10, 1));
+        Assert.Equal([170L], PromoMatch.Match(line, [sep, oct], InName));
+
+        var octAll = Discount(171, "скидка 10% октябрь", 10, all: true, begin: new DateOnly(2026, 10, 1), till: new DateOnly(2026, 10, 31));
+        Assert.Equal([150L], PromoMatch.Match(line, [sep, octAll], InName));
+
+        var sepLong = sep with { Till = new DateOnly(2026, 10, 5) }; // действует и в день приёмки — одновременные, как раньше
+        Assert.Equal([150L, 170L], PromoMatch.Match(line, [sepLong, oct], InName));
+    }
+
     [Fact]
     public void Group_names_and_merging()
     {

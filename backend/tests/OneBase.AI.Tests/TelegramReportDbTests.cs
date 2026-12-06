@@ -610,6 +610,9 @@ public partial class TelegramReportDbTests(DataManagerDb fixture) : IClassFixtur
         });
         db.LinkoOrderLines.Add(new LinkoOrderLine { Id = 800_000_099, OrderId = 800_000_099, ProductId = 100, Amount = 100, Price = 50_000, TotalPrice = 5_000_000, TotalWeight = 100 });
         await db.SaveChangesAsync();
+        // Заказ пришёл очередной загрузкой Linko — отметка загрузки сейчас: в идущем месяце приёмка позже загрузки ещё не продажа (иначе в
+        // воскресенье, когда бизнес-дата — понедельник, «вчерашние» 16:00 оказались бы позже утренней загрузки 07:55 сева).
+        await db.LinkoSyncStates.Where(x => x.Entity == "orders").ExecuteUpdateAsync(u => u.SetProperty(x => x.LastSuccessAt, Utc(day, 8, 5)));
         sp.GetRequiredService<SalesCacheSignal>().Invalidate();
         var again = await plans.EnsureAsync([61], day, DailyPlanService.Report, default);
         Assert.Equal(first.DailyPlanSum, again[61].DailyPlan);

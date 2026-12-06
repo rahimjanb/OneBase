@@ -78,6 +78,13 @@ public sealed class RecruitmentController(RecruitmentService recruitment, Contac
     public async Task<VacancyView> VacancyStatus(Guid id, VacancyStatusInput input, CancellationToken ct) =>
         await recruitment.SetVacancyStatusAsync(await ContextAsync(ct), id, input.Status, ct);
 
+    /// <summary>«В архив» (только закрытая вакансия) и «Из архива».</summary>
+    [HttpPost("vacancies/{id:guid}/archive")]
+    public async Task<VacancyView> ArchiveVacancy(Guid id, CancellationToken ct) => await recruitment.ArchiveVacancyAsync(await ContextAsync(ct), id, true, ct);
+
+    [HttpPost("vacancies/{id:guid}/unarchive")]
+    public async Task<VacancyView> UnarchiveVacancy(Guid id, CancellationToken ct) => await recruitment.ArchiveVacancyAsync(await ContextAsync(ct), id, false, ct);
+
     // ---------- Кандидаты ----------
 
     [HttpGet("candidates")]

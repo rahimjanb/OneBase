@@ -16,6 +16,23 @@ public class OutstockMathTests
     }
 
     [Fact]
+    public void Recorded_mornings_restart_the_walk_back()
+    {
+        // Завод: вечером 4-го дня — 100 кг, движений нет, но утром 3-го дня свой снимок показал 0 (выпуск 3-го в перемещения не попал).
+        // Без опор утро каждого дня — 100; с опорой 3-й день — 0, и ход назад к 1–2-му идёт уже от нуля; 4-й день — от снимка Linko.
+        decimal[] none = [0, 0, 0, 0];
+        Assert.Equal([100m, 100m, 100m, 100m], OutstockMath.Reconstruct(100, none, none).Morning);
+
+        var (morning, negative) = OutstockMath.Reconstruct(100, none, none, [null, null, 0m, null]);
+        Assert.Equal([0m, 0m, 0m, 100m], morning);
+        Assert.All(negative, n => Assert.False(n));
+
+        // Опора посередине, до неё — продажи: утро 1-го = 30 (опора 2-го) + 10 продано − 0 привезено.
+        Assert.Equal([40m, 30m, 50m], OutstockMath.Reconstruct(50, [10, 0, 0], [0, 20, 0], [null, 30m, null]).Morning);
+        Assert.Throws<ArgumentException>(() => OutstockMath.Reconstruct(0, [1m], [1m], [null, null]));
+    }
+
+    [Fact]
     public void Negative_stock_is_shown_as_zero_but_the_walk_keeps_the_minus()
     {
         // Привезли больше, чем было с продажами: даты разошлись — утро показывается нулём, день помечен,
@@ -38,11 +55,13 @@ public class OutstockMathTests
         Assert.All(morning, m => Assert.False(OutstockMath.InStock(m)));
     }
 
+    /// <summary>«В нуле» — утром 10 кг и меньше, как «Полевой контроль» с 30.10.2026 (Термез, 002: утром 1 кг — день в нуле, у нас был «в наличии»).</summary>
     [Fact]
-    public void Half_kilogram_is_not_in_stock()
+    public void Ten_kilograms_or_less_is_not_in_stock()
     {
-        Assert.False(OutstockMath.InStock(0.5m));
-        Assert.True(OutstockMath.InStock(0.51m));
+        Assert.False(OutstockMath.InStock(1m));
+        Assert.False(OutstockMath.InStock(10m));
+        Assert.True(OutstockMath.InStock(10.01m));
     }
 
     [Fact]
@@ -56,13 +75,18 @@ public class OutstockMathTests
         Assert.False(OutstockMath.ReceiptCounts(null, snapshot)); // выдано, но не принято (перемещение #2306 Завод → Сырдарья)
     }
 
+    /// <summary>Чья потеря: завод — если на заводе товара не было в этот день или за 2 дня до него (дилер не успел бы получить), иначе дилер.</summary>
     [Fact]
-    public void Whose_loss_depends_on_factory_stock_that_morning()
+    public void Whose_loss_looks_at_factory_stock_that_day_and_two_days_before()
     {
-        Assert.Equal(LossOwner.Dealer, OutstockMath.Blame(0.51m)); // на заводе товар был — недовоз
-        Assert.Equal(LossOwner.Factory, OutstockMath.Blame(0.5m)); // на заводе ноль
-        Assert.Equal(LossOwner.Factory, OutstockMath.Blame(0m));
-        Assert.Equal(LossOwner.Unknown, OutstockMath.Blame(null)); // данных склада завода по товару нет
+        decimal[] factory = [500, 0, 500, 500, 500, 10];
+        Assert.Equal(LossOwner.Dealer, OutstockMath.Blame(factory, 0)); // на заводе товар был — недовоз
+        Assert.Equal(LossOwner.Factory, OutstockMath.Blame(factory, 1)); // на заводе ноль в этот день
+        Assert.Equal(LossOwner.Factory, OutstockMath.Blame(factory, 2)); // день назад на заводе было пусто
+        Assert.Equal(LossOwner.Factory, OutstockMath.Blame(factory, 3)); // два дня назад — дилер не успел бы получить
+        Assert.Equal(LossOwner.Dealer, OutstockMath.Blame(factory, 4)); // три дня назад — уже успел бы
+        Assert.Equal(LossOwner.Factory, OutstockMath.Blame(factory, 5)); // 10 кг на заводе — тоже «в нуле»
+        Assert.Equal(LossOwner.Unknown, OutstockMath.Blame(null, 0)); // данных склада завода по товару нет
     }
 
     [Fact]

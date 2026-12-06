@@ -126,6 +126,14 @@ public class KpiTests
         Assert.Equal(1_770_000m, KpiMath.Premium(levels, 1.2404m));
         Assert.Equal(1_770_000m, KpiMath.Premium(levels, 12m)); // выше последнего уровня — последний
 
+        // «Процент от бонуса» без «для всех» — процент внутри уровня (как начислил Linko: «Ноябрь Бамбук Термез 600», 70–100%, 600 000):
+        // 105–251% → 180 000 = 600 000 × 30%; 85% → 90 000 = 600 000 × 15%.
+        var inLevel = KpiMath.ParseLevels("""[{"from":0,"to":70,"bonus":0,"type":"percent_from_bonus_amount"},{"from":70,"to":100,"bonus":600000,"type":"percent_from_bonus_amount"}]""");
+        Assert.Equal(180_000m, KpiMath.Premium(inLevel, 2.51m));
+        Assert.Equal(180_000m, KpiMath.Premium(inLevel, 1.05m));
+        Assert.Equal(90_000m, KpiMath.Premium(inLevel, 0.85m));
+        Assert.Equal(0m, KpiMath.Premium(inLevel, 0.64m));
+
         var fixedBonus = KpiMath.ParseLevels("""[{"from":0,"to":60,"bonus":0,"type":"percent_from_sales"},{"from":60,"to":70,"bonus":350000,"type":"bonus"},{"from":70,"to":100,"bonus":500000,"type":"bonus"}]""");
         Assert.Equal((0.6m, 350_000m), KpiMath.BonusLevel(fixedBonus));
         Assert.Equal(350_000m, KpiMath.Premium(fixedBonus, 0.65m));

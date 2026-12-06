@@ -88,11 +88,11 @@ public sealed record RegionMedians(decimal? Conversion, decimal? SumPerVisit, de
 {
     public static RegionMedians Of(IEnumerable<AgentStats> agents, int minVisits)
     {
-        var eligible = agents.Where(a => !a.IsVacancy && a.Visits.Done >= minVisits).ToList();
-        // Страйк выше 100% (заказов больше визитов) в медиану конверсии не идёт — как «Полевой контроль»: задранная база сравнения
-        // помечала бы здоровых агентов.
+        // Страйк выше 100% (заказов больше визитов) в медианы не идёт — ни конверсии, ни суммы с визита, ни чека, как «Полевой контроль»
+        // (peers: strike ≤ 1): визиты записаны не все, задранная база сравнения помечала бы здоровых агентов.
+        var eligible = agents.Where(a => !a.IsVacancy && a.Visits.Done >= minVisits && !a.Visits.OrdersOverVisits).ToList();
         return new RegionMedians(
-            SalesMath.Median(eligible.Where(a => a.Conversion != null && !a.Visits.OrdersOverVisits).Select(a => a.Conversion!.Value)),
+            SalesMath.Median(eligible.Where(a => a.Conversion != null).Select(a => a.Conversion!.Value)),
             SalesMath.Median(eligible.Where(a => a.SumPerVisit != null).Select(a => a.SumPerVisit!.Value)),
             SalesMath.Median(eligible.Where(a => a.AvgCheck != null).Select(a => a.AvgCheck!.Value)));
     }
@@ -107,7 +107,8 @@ public static class AgentFlags
         FlagThresholds t,
         int categoryTarget,
         decimal workedDays,
-        int daysInMonth)
+        int daysInMonth,
+        int? regionCategories = null)
     {
         if (a.IsVacancy)
         {
@@ -125,7 +126,8 @@ public static class AgentFlags
 
         if (v.OrdersOverVisits)
         {
-            flags.Add(new AgentFlag(FlagKind.OrdersOverVisits, FlagSeverity.Info, "Данные", "Заказов больше визитов",
+            // Риск, а не справка — как «Полевой контроль» (serious, критерий «данные»): такой ТП в списке и весит в рейтинге.
+            flags.Add(new AgentFlag(FlagKind.OrdersOverVisits, FlagSeverity.Risk, "Данные", "Заказов больше визитов",
                 $"{v.Orders} {SalesFormat.Plural(v.Orders, "заказ", "заказа", "заказов")} на {v.Done} {SalesFormat.Plural(v.Done, "визит", "визита", "визитов")} — " +
                 $"страйк {SalesFormat.Pct(a.Conversion!.Value)}: визиты записаны не все, конверсии этого ТП верить нельзя."));
         }
@@ -162,15 +164,17 @@ public static class AgentFlags
                 "Конверсия при этом нормальная, значит дело не в отказах, а в том, что в заказе мало товара."));
         }
 
-        if (a.Revenue > 0)
+        // Только если регион сам продаёт не меньше NarrowAssortmentRegionMin категорий (regionCategories; null — не проверяется).
+        if (a.Revenue > 0 && (regionCategories is not { } inRegion || inRegion >= t.NarrowAssortmentRegionMin))
         {
             var severity = a.Categories <= t.NarrowAssortmentCritical ? FlagSeverity.Critical
                 : a.Categories == categoryTarget - 1 ? FlagSeverity.Risk
                 : (FlagSeverity?)null;
             if (severity is { } s)
             {
+                var region = regionCategories is { } r ? $" (регион продаёт {r})" : "";
                 flags.Add(new AgentFlag(FlagKind.NarrowAssortment, s, "Ассортимент", "Узкий ассортимент",
-                    $"Продаёт {a.Categories} {SalesFormat.Plural(a.Categories, "категорию", "категории", "категорий")} при цели {categoryTarget}."));
+                    $"Продаёт {a.Categories} {SalesFormat.Plural(a.Categories, "категорию", "категории", "категорий")} при цели {categoryTarget}{region}."));
             }
         }
 

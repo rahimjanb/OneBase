@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Alert, KpiTile } from "@/components/sales/bits";
 import { SalesFrame } from "@/components/sales/SalesFrame";
 import { ScopeSelect } from "@/components/sales/ScopeSelect";
-import { SkuCategoryMatrix, SkuFacts, SkuMonthsTable, SkuRegionMatrix, SkuSalesPeriod, SkuSalesTable, SkuTopRegions } from "@/components/sales/sku-sales";
+import { SkuCategoryMatrix, SkuFacts, SkuMonthDash, SkuMonthsTable, SkuPicker, SkuRegionMatrix, SkuSalesPeriod, SkuSalesTable, SkuTopRegions } from "@/components/sales/sku-sales";
 import { getT } from "@/i18n/server";
 import type { T as Translate } from "@/i18n/core";
 import { ApiRequestError, apiGet } from "@/lib/server-api";
@@ -85,6 +85,12 @@ async function load(query: string): Promise<{ data: SkuSalesView | null; error: 
   }
 }
 
+/** «2026-04» → «апр 2026». */
+function monthLabelYm(value: string, t: Translate): string {
+  const [y, m] = value.split("-").map(Number);
+  return `${t(monthShort(m, t)).toLowerCase()} ${y}`;
+}
+
 /** «Янв–окт 2026», «Сентябрь 2026», «Ноя 2025 – фев 2026». */
 function periodName(data: SkuSalesView, t: Translate): string {
   const first = data.months[0];
@@ -111,7 +117,7 @@ export default async function SkuSalesPage({ searchParams }: { searchParams: Pro
   if (fi != null && ti != null && fi > ti) [from, to] = [to, from]; // перепутанные границы меняются местами
 
   const view: View = views.find((v) => v.key === param(sp, "view"))?.key ?? "sum";
-  const api = queryWith("", { from, to, region: param(sp, "region"), top: param(sp, "top"), abc: param(sp, "abc"), cat: param(sp, "cat") });
+  const api = queryWith("", { from, to, region: param(sp, "region"), top: param(sp, "top"), abc: param(sp, "abc"), cat: param(sp, "cat"), sku: param(sp, "sku") });
   const [months, { data, error }] = await Promise.all([apiGet<SalesMonth[]>("/api/sales/months", "/sales/sku-sales"), load(api)]);
 
   if (!data) {
@@ -137,12 +143,13 @@ export default async function SkuSalesPage({ searchParams }: { searchParams: Pro
     top: d.top === "all" ? null : d.top,
     abc: d.abc === "all" ? null : d.abc,
     cat: d.selectedCategories.join(",") || null,
+    sku: (d.selectedSkus ?? []).join(",") || null,
     view: view === "sum" ? null : view,
   };
   const href = (changes: Partial<Record<keyof typeof base, string | null>>) => withQuery("/sales/sku-sales", queryWith("", { ...base, ...changes }));
   const toggleCategory = (name: string) =>
     href({ cat: (d.selectedCategories.includes(name) ? d.selectedCategories.filter((c) => c !== name) : [...d.selectedCategories, name]).join(",") || null });
-  const filtered = d.regionId != null || d.top !== "all" || d.abc !== "all" || d.selectedCategories.length > 0;
+  const filtered = d.regionId != null || d.top !== "all" || d.abc !== "all" || d.selectedCategories.length > 0 || (d.selectedSkus ?? []).length > 0;
   const period = periodName(d, tr);
   const partial = d.months.some((m) => m.partial && m.days > 0);
   // Без региона сервер присылает подпись «Без региона» (переводится); название региона — данные.
@@ -159,6 +166,7 @@ export default async function SkuSalesPage({ searchParams }: { searchParams: Pro
       <div className="flex flex-wrap items-center gap-3">
         <SkuSalesPeriod months={months} from={d.from} to={d.to} />
         <ScopeSelect label={tr("Регион")} keys={["region"]} options={[{ value: "", label: tr("Вся страна") }, ...d.regions.map((r) => ({ value: `region:${r.id}`, label: regionName(r) }))]} />
+        <SkuPicker options={d.skuOptions ?? []} selected={d.selectedSkus ?? []} />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         {d.topConfigured ? (
@@ -173,7 +181,7 @@ export default async function SkuSalesPage({ searchParams }: { searchParams: Pro
             : tr("клик по карточке категории — фильтр (можно несколько); карточки учитывают регион, ТОП и ABC")}
         </span>
         {filtered && (
-          <Link href={href({ region: null, top: null, abc: null, cat: null })} className="ml-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink hover:bg-muted">
+          <Link href={href({ region: null, top: null, abc: null, cat: null, sku: null })} className="ml-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink hover:bg-muted">
             {tr("Сбросить фильтры")}
           </Link>
         )}
@@ -182,6 +190,19 @@ export default async function SkuSalesPage({ searchParams }: { searchParams: Pro
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile label={tr("Кг")} value={kg(t.kg)} unit={tr("кг")}>
           {period} · {scopeName}
+          {d.previous && (
+            <span className="block">
+              {tr("к {from}–{to}:", { from: monthLabelYm(d.previous.from, tr), to: monthLabelYm(d.previous.to, tr) })}{" "}
+              {d.previous.change == null ? (
+                "—"
+              ) : (
+                <span className={d.previous.change >= 0 ? "text-ok" : "text-bad"}>
+                  {`${d.previous.change >= 0 ? "+" : "−"}${pct(Math.abs(d.previous.change), 0)}`}
+                </span>
+              )}{" "}
+              {tr("в день")}
+            </span>
+          )}
         </KpiTile>
         <KpiTile label={tr("Сумма")} value={money(t.revenue, tr)} unit={tr("сум")}>
           {tr("{n} сум за кг", { n: num(t.pricePerKg) })}
@@ -232,6 +253,8 @@ export default async function SkuSalesPage({ searchParams }: { searchParams: Pro
           ))}
         </div>
       )}
+
+      {d.rows.length > 0 && <SkuMonthDash data={d} />}
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <Chips items={views} current={view} href={(k) => href({ view: k === "sum" ? null : k })} />

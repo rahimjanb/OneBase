@@ -53,6 +53,19 @@ public sealed class RecruitmentHhController(RecruitmentService recruitment, HhSe
     [HttpGet("vacancies")]
     public Task<IActionResult> Vacancies(CancellationToken ct) => Run(async () => Ok(await hh.VacanciesAsync(await ContextAsync(ct), ct)));
 
+    /// <summary>Импорт вакансий HH: включён ли и в какой отдел (администратор интеграций или HR).</summary>
+    [HttpPut("import")]
+    public async Task<HhStatus> Import(HhImportInput input, CancellationToken ct) => await hh.SaveImportAsync(await ConnectionContextAsync(ct), input, ct);
+
+    /// <summary>«Закрыть и на HH»: перенести вакансию в архив HH. confirmed — только если HH ответил «готово».</summary>
+    [HttpPost("vacancies/{vacancyId:guid}/close")]
+    public Task<IActionResult> CloseOnHh(Guid vacancyId, CancellationToken ct) => Run(async () => Ok(await hh.CloseOnHhAsync(await ContextAsync(ct), vacancyId, ct)));
+
+    /// <summary>Журнал синхронизации вакансий с HH: всех (страница HH.uz) или одной (карточка вакансии).</summary>
+    [HttpGet("sync-log")]
+    public async Task<IReadOnlyList<VacancyHhEventView>> SyncLog(Guid? vacancyId, int take = 50, CancellationToken ct = default) =>
+        await hh.SyncLogAsync(await ConnectionContextAsync(ct), vacancyId, take, ct);
+
     [HttpPost("link")]
     public async Task<IActionResult> Link(LinkInput input, CancellationToken ct)
     {

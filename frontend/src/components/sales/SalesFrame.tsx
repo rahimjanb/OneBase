@@ -32,6 +32,7 @@ export async function SalesFrame({
   subtitle,
   crumbs = [],
   back,
+  backLabel,
   sp,
   period,
   through,
@@ -43,6 +44,8 @@ export async function SalesFrame({
   subtitle?: React.ReactNode;
   crumbs?: Crumb[];
   back?: string;
+  /** Подпись «назад» на телефоне («Первичка»). */
+  backLabel?: string;
   sp: SalesSearchParams;
   period?: Period;
   through?: string | null;
@@ -60,6 +63,7 @@ export async function SalesFrame({
         subtitle={subtitle}
         breadcrumbs={[{ label: "OneBase", href: "/" }, { label: t("Отделы"), href: "/departments" }, { label: t("Продажи"), href: query ? `/sales?${query}` : "/sales" }, ...crumbs]}
         back={back}
+        backLabel={backLabel}
         variant={display ? "display" : undefined}
         actions={
           aside ?? (period && !period.closed ? <DataThroughChip through={period.dataThrough} /> : through ? <DataThroughChip through={through} /> : undefined)

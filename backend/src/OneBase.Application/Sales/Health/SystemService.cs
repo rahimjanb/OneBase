@@ -88,17 +88,29 @@ public sealed class SystemService(
     IMemoryCache cache,
     SalesCacheSignal signal)
 {
-    public async Task<SystemView> GetAsync(int? year, int? month, bool money, CancellationToken ct = default)
+    /// <param name="only">Регионы охвата РМ (null — вся организация): маршрут и качество — только его регионы, итог — по ним («Мои регионы»);
+    /// деньги — только всей организации с правом «Финансы».</param>
+    public async Task<SystemView> GetAsync(int? year, int? month, bool money, CancellationToken ct = default, IReadOnlySet<Guid>? only = null)
     {
         var analytics = await loader.LoadAsync(year, month, ct);
         var period = analytics.Period;
-        return await SalesViewCache.GetAsync(cache, signal, $"sales:system:{period.Year}-{period.Month}:{money}", () => BuildAsync(analytics, money, ct));
+        var withMoney = money && only is null;
+        var key = only is null ? "all" : string.Join(",", only.Order());
+        return await SalesViewCache.GetAsync(cache, signal, $"sales:system:{period.Year}-{period.Month}:{withMoney}:{key}",
+            () => BuildAsync(analytics, withMoney, ct, only));
     }
 
-    private async Task<SystemView> BuildAsync(SalesAnalytics analytics, bool withMoney, CancellationToken ct)
+    private async Task<SystemView> BuildAsync(SalesAnalytics analytics, bool withMoney, CancellationToken ct, IReadOnlySet<Guid>? only = null)
     {
         var period = analytics.Period;
         var (routeTotal, route) = analytics.SystemRoute();
+        if (only is not null)
+        {
+            var ids = only.Select(g => g.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            route = route.Where(r => ids.Contains(r.Id)).ToList();
+            routeTotal = new SystemRouteRow(routeTotal.Id, "Мои регионы", route.Sum(r => r.Plan), route.Sum(r => r.DoneInPlan), route.Sum(r => r.DoneOffPlan),
+                route.Sum(r => r.OrdersInPlan), route.Sum(r => r.Orders), []);
+        }
 
         // Ядро — по весу трёх месяцев (выбранный и два прошлых) по стране; регулярность верхних точек — покупки в прошлых двух.
         var start = new DateOnly(period.Year, period.Month, 1);
@@ -112,7 +124,7 @@ public sealed class SystemService(
         var productKg = others.Append(analytics).SelectMany(a => a.SystemProductKg())
             .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Sum(p => p.Value));
         var core = SystemMath.Core(productKg, p => analytics.SystemCategoryOf(p)?.Group);
-        var (qualityTotal, quality) = analytics.SystemQuality(core.ToHashSet(), others.Select(a => a.SystemBuyers()).ToList());
+        var (qualityTotal, quality) = analytics.SystemQuality(core.ToHashSet(), others.Select(a => a.SystemBuyers()).ToList(), only);
         var qualityView = new SystemQualityView(
             SystemMath.CoreMin,
             SystemMath.CoreShare,

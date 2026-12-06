@@ -1,6 +1,19 @@
 "use client";
 
 import {
+  Activity,
+  Award,
+  TriangleAlert,
+  Archive,
+  Briefcase,
+  ChartColumn,
+  Factory,
+  FileSpreadsheet,
+  FileUser,
+  HeartPulse,
+  RefreshCw,
+  TrendingUp,
+  Truck,
   Ban,
   CalendarDays,
   CirclePause,
@@ -55,6 +68,13 @@ export const STEP_ICON: Record<WhatsNewIcon, LucideIcon> = {
   questions: ListChecks,
   interview: MessagesSquare,
   intents: Ban,
+  shipments: Truck,
+  skuDmp: ChartColumn,
+  outstock: Activity,
+  agentsKpi: TriangleAlert,
+  vacancySync: Briefcase,
+  resume: FileUser,
+  pulse: HeartPulse,
 };
 
 /** Кольцо процента без числа — форма, а не данные. */
@@ -419,6 +439,186 @@ export function WhatsNewPreview({ icon, color }: { icon: WhatsNewIcon; color: Wh
             <ShieldCheck aria-hidden className="size-3.5" />
             {t("Журнал намерений")}
           </span>
+        </Card>
+      );
+    case "shipments": {
+      // Клетки календаря: факт — зелёная, рейс по графику — серая, сорвался — красная.
+      const cell = { fact: "bg-ok/35", plan: "bg-line-strong", missed: "bg-bad/30", none: "bg-muted" } as const;
+      const rows: { w: string; cells: (keyof typeof cell)[] }[] = [
+        { w: "70%", cells: ["fact", "none", "plan", "none", "plan", "none"] },
+        { w: "54%", cells: ["missed", "none", "none", "plan", "none", "plan"] },
+        { w: "62%", cells: ["none", "fact", "none", "plan", "none", "none"] },
+      ];
+      return (
+        <Card icon={Truck} color={color} title={t("Календарь отгрузок")}>
+          {rows.map((row, i) => (
+            <div key={i} className="flex items-center gap-3">
+              <span className="w-[84px] shrink-0 max-md:w-[64px]">
+                <Line w={row.w} />
+              </span>
+              <span aria-hidden className="grid flex-1 grid-cols-6 gap-1">
+                {row.cells.map((k, j) => (
+                  <span key={j} className={`h-5 rounded-[5px] ${cell[k]}`} />
+                ))}
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={FileSpreadsheet} tone={c.text}>{t("Акт Excel")}</Chip>
+            <Chip icon={Factory} tone={c.text}>{t("Нужно произвести")}</Chip>
+          </div>
+        </Card>
+      );
+    }
+    case "skuDmp":
+      return (
+        <Card icon={ChartColumn} color={color} title={t("Динамика по месяцам")}>
+          <svg viewBox="0 0 300 96" className="h-[104px] w-full max-md:h-[84px]" role="presentation" aria-hidden>
+            {[24, 48, 72].map((y) => (
+              <line key={y} x1="0" x2="300" y1={y} y2={y} stroke="var(--color-line)" strokeWidth="1" />
+            ))}
+            {[54, 62, 48, 70, 76, 40].map((h, i) => (
+              <rect
+                key={i}
+                x={12 + i * 48}
+                y={92 - h}
+                width="30"
+                height={h}
+                rx="4"
+                fill={c.glow}
+                opacity={i === 5 ? 0.35 : 0.85}
+                strokeDasharray={i === 5 ? "4 3" : undefined}
+                stroke={i === 5 ? c.glow : undefined}
+              />
+            ))}
+          </svg>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={TrendingUp} tone={c.text}>{t("К прош. периоду")}</Chip>
+            <Chip icon={Route} tone={c.text}>{t("ДМП на маршруте")}</Chip>
+          </div>
+        </Card>
+      );
+    case "outstock":
+      return (
+        <Card icon={Activity} color={color} title={t("Аутсток")} badge={t("меньше 10 кг")}>
+          {[
+            [1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1],
+            [1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 1],
+          ].map((days, i) => (
+            <div key={i} className="flex items-center gap-3">
+              <span className="w-[84px] shrink-0 max-md:w-[64px]">
+                <Line w={i ? "60%" : "78%"} />
+              </span>
+              <span aria-hidden className="grid flex-1 grid-cols-12 gap-[3px]">
+                {days.map((on, j) => (
+                  <span key={j} className={`h-4 rounded-[4px] ${on ? "bg-line-strong" : "bg-bad/35"}`} />
+                ))}
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Factory} tone={c.text}>{t("Завод")}</Chip>
+            <Chip icon={Store} tone={c.text}>{t("Дилер")}</Chip>
+            <Chip icon={Clock} tone={c.text}>{t("Утренний снимок")}</Chip>
+          </div>
+        </Card>
+      );
+    case "agentsKpi":
+      return (
+        <Card icon={TriangleAlert} color={color} title={t("Проблемные агенты")}>
+          {[
+            { flag: t("Заказов больше визитов"), tone: "bg-bad/15 text-bad", w: "40%" },
+            { flag: t("Узкий ассортимент"), tone: "bg-warn/15 text-warn", w: "52%" },
+          ].map((row) => (
+            <div key={row.flag} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full bg-line-strong/70">
+                <Users className="size-3 text-ink-3" />
+              </span>
+              <Line w={row.w} className="flex-1" />
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${row.tone}`}>{row.flag}</span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Award} tone={c.text}>KPI</Chip>
+          </div>
+        </Card>
+      );
+    case "vacancySync":
+      return (
+        <Card icon={Briefcase} color={color} title={t("Вакансии")}>
+          {[
+            { source: "OneBase", w: "58%" },
+            { source: "HeadHunter", w: "66%" },
+            { source: "HeadHunter", w: "48%", archived: true },
+          ].map((row, i) => (
+            <div key={i} className={`flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2 ${row.archived ? "opacity-70" : ""}`}>
+              <Briefcase aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+              <Line w={row.w} className="flex-1" />
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${row.source === "HeadHunter" ? `${c.soft} ${c.text}` : "bg-line-strong/60 text-ink-2"}`}>
+                {row.source}
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={RefreshCw} tone={c.text}>{t("Синхронизация")}</Chip>
+            <Chip icon={Archive} tone={c.text}>{t("Архив")}</Chip>
+          </div>
+        </Card>
+      );
+    case "pulse":
+      // Как карусель «Пульса»: полоски прогресса и два события — проблема и успех со столбиками (формы, без чисел).
+      return (
+        <Card icon={HeartPulse} color={color} title={t("Пульс компании")} badge={t("за день")}>
+          <span aria-hidden className="flex gap-1">
+            {[1, 0.55, 0, 0, 0].map((f, i) => (
+              <span key={i} className="h-1 flex-1 overflow-hidden rounded-full bg-line-strong">
+                <span className={`block h-full ${c.dot}`} style={{ width: `${f * 100}%` }} />
+              </span>
+            ))}
+          </span>
+          <div className="flex gap-2.5">
+            {[
+              { label: t("Критично"), tone: "bg-bad/15 text-bad", bar: "bg-bad/60", bars: [70, 74, 66, 72, 68, 34] },
+              { label: t("Хорошо"), tone: "bg-ok/15 text-ok", bar: "bg-ok/60", bars: [38, 42, 40, 48, 52, 80] },
+            ].map((ev) => (
+              <span key={ev.label} className="flex min-w-0 flex-1 flex-col gap-2 rounded-[10px] bg-muted p-2.5">
+                <span className={`self-start rounded-full px-2 py-0.5 text-[11px] font-semibold ${ev.tone}`}>{ev.label}</span>
+                <span aria-hidden className="flex h-10 items-end gap-1 max-md:h-8">
+                  {ev.bars.map((h, i) => (
+                    <span key={i} className={`flex-1 rounded-t-[3px] ${i === ev.bars.length - 1 ? ev.bar : "bg-line-strong"}`} style={{ height: `${h}%` }} />
+                  ))}
+                </span>
+                <Line w="78%" />
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={RefreshCw} tone={c.text}>{t("Без повторов")}</Chip>
+            <Chip icon={ListChecks} tone={c.text}>{t("План на день")}</Chip>
+          </div>
+        </Card>
+      );
+    case "resume":
+      return (
+        <Card icon={FileUser} color={color} title={t("Резюме")}>
+          <div className="flex gap-3">
+            <span className="flex min-w-0 flex-1 flex-col gap-2.5">
+              {[0, 1].map((i) => (
+                <span key={i} className="flex flex-col gap-1.5">
+                  <Line w={`${62 - i * 10}%`} />
+                  <Line w="88%" className="opacity-60" />
+                  <Line w={`${70 - i * 14}%`} className="opacity-60" />
+                </span>
+              ))}
+            </span>
+            <span className="flex w-[104px] shrink-0 flex-col items-center gap-1.5 rounded-[10px] border border-line bg-muted px-2 py-2.5 max-md:w-[88px]">
+              <Ring share={0.84} color={c.glow} />
+              <span className="text-center text-[11px] font-medium leading-tight text-ink-2">{t("Оценка OneBase")}</span>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Layers} tone={c.text}>{t("Отраслевой анализ")}</Chip>
+          </div>
         </Card>
       );
   }

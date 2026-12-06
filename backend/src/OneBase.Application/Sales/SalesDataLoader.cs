@@ -226,6 +226,13 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
     public static Expression<Func<LinkoOrder, bool>> SecondaryBranch(string[] skippedLower) =>
         o => o.BranchName == null || !skippedLower.Contains(o.BranchName.ToLower());
 
+    /// <summary>Момент последней успешной загрузки заказов Linko по местному времени (как accepted_time в копии); загрузок не было — null.</summary>
+    private async Task<DateTime?> OrdersLoadedAtAsync(CancellationToken ct)
+    {
+        var at = await db.LinkoSyncStates.AsNoTracking().Where(s => s.Entity == "orders").Select(s => s.LastSuccessAt).FirstOrDefaultAsync(ct);
+        return at is { } moment ? moment.ToOffset(SecondarySales.CompanyOffset).DateTime : null;
+    }
+
     /// <summary>
     /// Проданные заказы вторички этого месяца, принятые после отчётного дня — сегодня или с датой приёмки в будущем (окно —
     /// SecondarySales.AcceptedAfterReport): в факт попадут на следующий день после приёмки. У закрытого месяца окна нет — 0.
@@ -265,8 +272,16 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
         // «к прошлому месяцу» сравнивал бы вторичку с каналами и без них (а «Экспорт и опт» — без них и с ними).
         var today = SecondarySales.Today(DateTimeOffset.UtcNow);
         var channels = SecondarySales.ChannelsOn(monthStart, dataThrough, options, today);
-        var current = SecondarySales.Build(rawOrders, rawReturns, returnHeaders, monthStart, dataThrough, options, missingAcceptance, channels);
-        current = current with { Quality = current.Quality with { AcceptedInFuture = await AcceptedInFutureAsync(monthStart, dataThrough, ct) } };
+        // Идущий месяц: «отдан» (у курьера) — ещё не продажа; приёмка позже загрузки заказов Linko — плановая (accepted_time Linko ставит
+        // заранее: в копии от 04.12 22:14 были заказы с приёмкой 05–07.12) — тоже ещё не продажа. Закрытый месяц — как раньше.
+        var openMonth = today >= monthStart && today <= monthEnd;
+        var ordersLoadedAt = openMonth ? await OrdersLoadedAtAsync(ct) : null;
+        var current = SecondarySales.Build(rawOrders, rawReturns, returnHeaders, monthStart, dataThrough, options, missingAcceptance, channels,
+            openMonth, ordersLoadedAt);
+        current = current with
+        {
+            Quality = current.Quality with { AcceptedInFuture = current.Quality.AcceptedInFuture + await AcceptedInFutureAsync(monthStart, dataThrough, ct) },
+        };
         var previous = SecondarySales.Build(rawOrders, rawReturns, returnHeaders, previousStart, monthStart.AddDays(-1), options, channels: channels);
         var historyFrom = new[] { new DateOnly(year, 1, 1), monthStart.AddMonths(-3) }.Min();
         timer.Lap("вторичка");
@@ -399,6 +414,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
             Previous = previous.Lines,
             VisitOrders = SecondarySales.VisitOrders(rawOrders, monthStart, salesEnd, options),
             ExcludedCurrent = current.Excluded,
+            InTransit = current.InTransit ?? [],
             ExcludedPrevious = previous.Excluded,
             OtherCurrency = current.OtherCurrency ?? [],
             ExcludedOtherCurrency = current.ExcludedOtherCurrency ?? [],
@@ -439,7 +455,8 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                 u.IsActive,
                 null,
                 options.IsVacancy(u.Id, $"{u.DisplayName} {u.Username}"),
-                u.JobName is { } job && options.SalesRepJobs.Any(j => string.Equals(j.Trim(), job.Trim(), StringComparison.OrdinalIgnoreCase)),
+                // Без должности — агент, которого API пользователей Linko не отдаёт, заведён по визитам («Кибрай 1»): ТП, как в «Полевом контроле».
+                u.JobName is null || options.SalesRepJobs.Any(j => string.Equals(j.Trim(), u.JobName.Trim(), StringComparison.OrdinalIgnoreCase)),
                 u.JobName)),
             Regions = structure.Regions,
             BranchAliases = structure.BranchAliases,
@@ -451,6 +468,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
             Products = products,
             ActiveSkus = activeSkus,
             Top = TopProductSet.Of(options),
+            Retired = RetiredProductSet.Of(options),
             MarketAssignments = marketAssignments,
             Targets = new SalesTargets(
                 Target(SalesTargetKeys.VisitConversion),
@@ -484,7 +502,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                           || (!byAccepted && !byDelivery && o.CreatedDate >= saleFrom && o.CreatedDate <= saleTo)
                           || (o.CreatedDate >= createdFrom && o.CreatedDate <= createdTo))
                 select new RawOrderLine(o.Id, o.Status, o.CreatedDate, o.DeliveryDate, o.AcceptedDate, o.BranchId, o.BranchName,
-                    o.AgentId, o.MarketId, l.ProductId, p.TypeId, l.TotalWeight, l.TotalPrice, o.Currency))
+                    o.AgentId, o.MarketId, l.ProductId, p.TypeId, l.TotalWeight, l.TotalPrice, o.Currency, o.AcceptedAt))
             .AsNoTracking()
             .ToListAsync(ct);
     }
@@ -547,7 +565,20 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
             .Where(p => p.Year == year || (p.Year == next.Year && p.Month == next.Month))
             .Select(p => new FactoryTotalRow(p.Year, p.Month, p.CategoryId, p.PlanKg))
             .ToListAsync(ct);
-        return SalesPlans.WithFactory(rows, totals, regionOf);
+        var regionRows = SalesPlans.WithFactory(rows, totals, regionOf);
+
+        // План каналов («Сети», «Урикзор»; sales."ChannelPlans") — после раскладки «Завода» (каналы её не меняют) и только за закрытые месяцы,
+        // как факт канала (SecondarySales.ChannelsOn): в идущем месяце план без факта занизил бы выполнение. И только к месяцам, где есть
+        // планы регионов того же вида: один план канала не переводит месяц с планов ТП Linko на планы регионов.
+        var today = SecondarySales.Today(DateTimeOffset.UtcNow);
+        var withRegions = regionRows.Select(p => (p.Kind, p.Year, p.Month)).ToHashSet();
+        var channelRows = (await db.SalesChannelPlans.AsNoTracking()
+                .Where(p => (p.Kind == PlanKind.Rop || p.Kind == PlanKind.Factory) && (p.Year == year || (p.Year == next.Year && p.Month == next.Month)))
+                .Select(p => new RegionPlanRow(p.ChannelId, p.Kind, p.Year, p.Month, p.CategoryId, p.PlanKg))
+                .ToListAsync(ct))
+            .Where(p => withRegions.Contains((p.Kind, p.Year, p.Month)) && new DateOnly(p.Year, p.Month, 1).AddMonths(1).AddDays(-1) < today)
+            .ToList();
+        return channelRows.Count == 0 ? regionRows : [.. regionRows, .. channelRows];
     }
 
     /// <summary>Оргструктура — данные OneBase («Настройки продаж»): направления (РМ, каналы), у региона — направление, СВР и дилер; в Linko их нет.</summary>
@@ -706,7 +737,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                 join o in Dated() on l.OrderId equals o.Id
                 where sold.Contains(o.Status) && o.Date >= start && o.Date <= end && (o.BranchName == null || !skipped.Contains(o.BranchName.ToLower()))
                 group l by new { o.Date!.Value.Year, o.Date!.Value.Month, o.AgentId, o.BranchId } into g
-                select new MonthlyFact(g.Key.Year, g.Key.Month, g.Key.AgentId, g.Key.BranchId, g.Sum(x => x.TotalWeight)))
+                select new MonthlyFact(g.Key.Year, g.Key.Month, g.Key.AgentId, g.Key.BranchId, g.Sum(x => x.TotalWeight), g.Sum(x => x.TotalPrice)))
             .ToListAsync(ct);
 
         var returns = await (
@@ -715,7 +746,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                 where returned.Contains(r.Status) && r.CreatedDate >= start && r.CreatedDate <= end
                       && (r.BranchName == null || !skipped.Contains(r.BranchName.ToLower()))
                 group l by new { r.CreatedDate.Year, r.CreatedDate.Month, r.AgentId, r.BranchId } into g
-                select new MonthlyFact(g.Key.Year, g.Key.Month, g.Key.AgentId, g.Key.BranchId, -g.Sum(x => x.TotalWeight)))
+                select new MonthlyFact(g.Key.Year, g.Key.Month, g.Key.AgentId, g.Key.BranchId, -g.Sum(x => x.TotalWeight), -g.Sum(x => x.Price * x.Amount)))
             .ToListAsync(ct);
 
         return sales.Concat(returns).Concat(await ChannelHistoryAsync(start, end, ct)).ToList();

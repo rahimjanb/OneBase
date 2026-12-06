@@ -131,7 +131,7 @@ function CandidateForm({ vacancies, vacancyId, onDone, onCancel }: { vacancies: 
             .filter((v) => v.status === "Open" || v.status === "Paused")
             .map((v) => (
               <option key={v.id} value={v.id}>
-                {v.code} · {v.title}
+                {v.title}
               </option>
             ))}
         </select>
@@ -202,7 +202,7 @@ export function CandidatesView({ ctx }: { ctx: RecruitmentContext }) {
             <option value="">{t("Все")}</option>
             {vacancies.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.code} · {v.title}
+                {v.title}
               </option>
             ))}
           </select>
@@ -274,7 +274,7 @@ export function CandidatesView({ ctx }: { ctx: RecruitmentContext }) {
                       {c.applications.length === 0 && <span className="text-ink-3">—</span>}
                       {c.applications.map((a) => (
                         <Badge key={a.vacancyId} className={stageTone[a.stage]}>
-                          {a.vacancyCode}: {t(stageLabel[a.stage])}
+                          {a.vacancyTitle}: {t(stageLabel[a.stage])}
                         </Badge>
                       ))}
                     </div>
@@ -585,7 +585,7 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
             <li key={a.id} className="rounded-lg border border-line p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Link href={`/hr/recruitment/vacancies/${a.vacancyId}`} className="font-medium text-ink hover:text-accent-strong">
-                  {a.vacancyCode} · {a.vacancyTitle}
+                  {a.vacancyTitle}
                 </Link>
                 <div className="flex items-center gap-2">
                   <Badge className={stageTone[a.stage]}>{t(stageLabel[a.stage])}</Badge>
@@ -681,7 +681,7 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
                 .filter((v) => (v.status === "Open" || v.status === "Paused") && !c.applications.some((a) => a.vacancyId === v.id))
                 .map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.code} · {v.title}
+                    {v.title}
                   </option>
                 ))}
             </select>

@@ -107,7 +107,7 @@ export function ImportSheet({ open, onClose, vacancies, vacancyId, onDone }: {
             {open_.length === 0 && <option value="">{t("Нет открытых вакансий")}</option>}
             {open_.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.code} · {v.title}
+                {v.title}
               </option>
             ))}
           </select>

@@ -5,6 +5,7 @@ import { SalesNav } from "@/components/sales/SalesNav";
 import { SalesAccessProvider } from "@/components/sales/SalesAccess";
 import { apiGet, apiSession } from "@/lib/server-api";
 import type { Me } from "@/lib/users";
+import { isLimited } from "@/lib/sales/access";
 import type { SalesMonth, SyncStatus } from "@/lib/sales/types";
 
 /**
@@ -21,11 +22,13 @@ export default async function SalesLayout({ children }: { children: React.ReactN
   ]);
 
   return (
-    <SalesAccessProvider canExport={!!me?.permissions.includes("sales.export")}>
+    // Выгрузки Excel и акт — только всей организации (сервер: SalesOrganizationOnly); РМ видит «Рек. остаток» своих регионов без них.
+    <SalesAccessProvider canExport={!!me?.permissions.includes("sales.export") && !isLimited(me?.salesScope)} limited={isLimited(me?.salesScope)}>
     <PlanAvailabilityProvider>
       <MonthExitProvider>
-        {/* data-sales-bar — на «Вторичке» полоса в палитре ТЗ (globals.css). */}
-        <div data-sales-bar className="border-b border-line bg-surface">
+        {/* data-sales-bar — на «Вторичке» полоса в палитре ТЗ (globals.css); страница без полосы на телефоне («График отгрузок») помечает
+            её содержимое data-sales-bar-mobile-off. */}
+        <div data-sales-bar className="border-b border-line bg-surface max-lg:has-[[data-sales-bar-mobile-off]]:hidden">
           <div className="mx-auto max-w-[1800px] px-4 py-3 sm:px-6">
             <Suspense fallback={<div className="h-9" />}>
               <SalesNav months={months} status={status} />

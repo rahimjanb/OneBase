@@ -48,6 +48,13 @@ public class HiringRequest : Entity
     public Guid? VacancyId { get; set; }
 }
 
+/// <summary>Откуда вакансия: создана в OneBase или импортирована из HeadHunter (hh.uz). Задаётся при создании и не меняется.</summary>
+public enum VacancySource
+{
+    OneBase,
+    HeadHunter,
+}
+
 public enum VacancyStatus
 {
     Draft,
@@ -97,6 +104,30 @@ public class Vacancy : Entity
 
     /// <summary>Вакансия на HH.uz, с которой берутся отклики (ID вакансии HH).</summary>
     public string? HhVacancyId { get; set; }
+
+    /// <summary>Источник: OneBase или HeadHunter (импорт). Не меняется.</summary>
+    public VacancySource Source { get; set; } = VacancySource.OneBase;
+
+    /// <summary>Работодатель HH (организация), которому принадлежит HhVacancyId: пара (HhEmployerId, HhVacancyId) уникальна — защита от дублей.</summary>
+    public string? HhEmployerId { get; set; }
+
+    /// <summary>
+    /// Состояние на HH по последней синхронизации (<see cref="VacancyHhStates"/>): active, closed (закрыта для откликов), archived, hidden (удалена),
+    /// missing (HH не нашёл); null — ещё не синхронизировалась.
+    /// </summary>
+    public string? HhState { get; set; }
+
+    /// <summary>Последняя успешная сверка с HH.</summary>
+    public DateTimeOffset? HhSyncedAt { get; set; }
+
+    /// <summary>Ошибка последней синхронизации (null — без ошибок).</summary>
+    public string? HhSyncError { get; set; }
+
+    /// <summary>Отпечаток полей HH (название, город, зарплата) — поля HH обновляются, только когда изменились на HH.</summary>
+    public string? HhDataHash { get; set; }
+
+    /// <summary>В архиве: вакансия закрыта и убрана из рабочих списков (HH-вакансия — автоматически, когда её закрыли или удалили на HH). История сохраняется.</summary>
+    public DateTimeOffset? ArchivedAt { get; set; }
 
     /// <summary>Критерии оценки кандидатов AI — по одному в строке; пусто — стандартные (опыт, навыки, образование, достижения, зарплата, требования).</summary>
     public string? Criteria { get; set; }
@@ -625,6 +656,63 @@ public class HhConnection
     /// передавать полученные через сервис данные третьим сервисам; включает HR после подтверждения юриста. Резюме, загруженные HR файлом, — не про это.
     /// </summary>
     public bool AiOnHhData { get; set; }
+
+    /// <summary>Импортировать опубликованные вакансии HH в общий список OneBase (источник HeadHunter) при каждой синхронизации.</summary>
+    public bool ImportVacancies { get; set; } = true;
+
+    /// <summary>Отдел OneBase для импортированных вакансий (потом меняется у вакансии); null — HR, если такой отдел есть, иначе первый по имени.</summary>
+    public Guid? ImportDepartmentId { get; set; }
+}
+
+/// <summary>Состояния вакансии на HH (Vacancy.HhState).</summary>
+public static class VacancyHhStates
+{
+    public const string Active = "active";
+
+    /// <summary>Опубликована, но закрыта для откликов (closed_for_applicants).</summary>
+    public const string Closed = "closed";
+
+    public const string Archived = "archived";
+
+    /// <summary>Удалена из архива (скрытые вакансии HH).</summary>
+    public const string Hidden = "hidden";
+
+    /// <summary>HH не вернул вакансию ни в одном списке и не нашёл по ID (другой менеджер, нет прав, удалена совсем).</summary>
+    public const string Missing = "missing";
+}
+
+/// <summary>
+/// Журнал синхронизации вакансий с HH: импорт, обновление полей HH, смена статуса на HH и в OneBase, закрытие на HH из OneBase (подтверждено
+/// или нет), ошибки. VacancyId null — ошибка списка вакансий целиком. История не удаляется вместе с архивом.
+/// </summary>
+public class VacancyHhEvent
+{
+    public long Id { get; set; }
+    public Guid? VacancyId { get; set; }
+    public string? HhVacancyId { get; set; }
+    public DateTimeOffset At { get; set; }
+
+    /// <summary><see cref="VacancyHhEventKinds"/>.</summary>
+    public required string Kind { get; set; }
+
+    public required string Message { get; set; }
+
+    /// <summary>Кто запустил: null — синхронизация по расписанию.</summary>
+    public Guid? ActorId { get; set; }
+
+    public bool Error { get; set; }
+}
+
+public static class VacancyHhEventKinds
+{
+    public const string Imported = "imported";
+    public const string Updated = "updated";
+    public const string State = "state";
+    public const string Archived = "archived";
+    public const string Restored = "restored";
+    public const string ClosedOnHh = "closed_on_hh";
+    public const string CloseFailed = "close_failed";
+    public const string Error = "error";
 }
 
 /// <summary>

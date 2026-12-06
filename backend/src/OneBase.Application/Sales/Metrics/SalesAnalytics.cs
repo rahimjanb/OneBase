@@ -718,8 +718,12 @@ public sealed partial class SalesAnalytics
         return new UnitRow(id, name, subtitle, kpi.PlanKg, kpi.FactKg, kpi.Execution, kpi.ForecastKg, kpi.ForecastExecution,
             kpi.Revenue, kpi.Akb, kpi.Conversion.Value, kpi.VisitsWithoutOrder, agents.Count(a => !IsVacancy(a) && IsSalesRep(a)),
             regionNames.Count, regionNames, FlagCountsOf(agents), kpi.PlanFactKg, kind, kpi.ExecutionLevel, SalesMath.ExecutionLevelOf(kpi.ForecastExecution),
-            AkbPlan: kpi.AkbPlan);
+            AkbPlan: kpi.AkbPlan, InTransitKg: InTransitKg(set));
     }
+
+    /// <summary>«У курьера, кг» области (null — вся страна): строки «отдан» идущего месяца по региону строки; закрытый месяц — null.</summary>
+    private decimal? InTransitKg(IReadOnlySet<Guid>? scope) =>
+        _d.Closed ? null : _d.InTransit.Where(l => scope is null || scope.Contains(RegionOf(l))).Sum(l => l.Kg);
 
     private UnassignedFact Unassigned(IReadOnlySet<Guid>? scope)
     {
@@ -899,6 +903,56 @@ public sealed partial class SalesAnalytics
             .GroupBy(x => x.Market)
             .ToDictionary(g => g.Key, g => g.MaxBy(x => x.Revenue).Agent);
 
+    /// <summary>Сколько товаров «что брал» показывать у точки (остальные — «+N ещё»), как «Полевой контроль».</summary>
+    public const int SilentItemsTop = 8;
+
+    /// <summary>Сколько крупнейших молчащих точек отдавать без all: у большого региона их больше тысячи.</summary>
+    public const int SilentStoresTop = 300;
+
+    /// <summary>
+    /// «Ещё не купили» — молчащие магазины региона: ТТ прошлого месяца, которые в этом ещё не купили (как строка региона), с ТП и «что
+    /// брал» — товары прошлого месяца по убыванию кг (первые <see cref="SilentItemsTop"/>). agent — только точки этого ТП (как строка ТП
+    /// на странице региона: точка за тем, кто продал ей больше всех). Крупные по выручке прошлого месяца — сверху.
+    /// </summary>
+    public SilentStoresView SilentStores(Guid id, long? agent = null, bool all = false)
+    {
+        var prev = _previousByRegion[id].ToList();
+        var withAgent = prev.Where(l => l.AgentId != null && l.MarketId != null).ToList();
+        var nowMarkets = SalesMath.ActiveMarkets(_currentByRegion[id]);
+        var owner = OwnerOf(withAgent);
+        var baseMarkets = agent is { } a
+            ? SalesMath.ActiveMarkets(withAgent).Where(m => owner.GetValueOrDefault(m) == a).ToHashSet()
+            : SalesMath.ActiveMarkets(prev);
+        var silent = baseMarkets.Where(m => !nowMarkets.Contains(m)).ToHashSet();
+        var byMarket = prev.Where(l => l.MarketId is { } m && silent.Contains(m)).ToLookup(l => l.MarketId!.Value);
+
+        var markets = silent
+            .Select(m =>
+            {
+                var lines = byMarket[m].ToList();
+                var items = lines.Where(l => l.ProductId != null)
+                    .GroupBy(l => l.ProductId!.Value)
+                    .Select(g => new BoughtItem(g.Key, g.Sum(l => l.Kg), g.Sum(l => l.Revenue)))
+                    .Where(i => i.Kg > 0 || i.Revenue > 0)
+                    .OrderByDescending(i => i.Kg)
+                    .ThenByDescending(i => i.Revenue)
+                    .ToList();
+                return new SilentMarket(m, MarketName(m), lines.Sum(l => l.Kg), lines.Sum(l => l.Revenue), items.Count,
+                    owner.TryGetValue(m, out var who) ? AgentName(who) : null, items.Take(SilentItemsTop).ToList());
+            })
+            .OrderByDescending(s => s.PrevRevenue)
+            .ThenBy(s => s.Name)
+            .ToList();
+        var truncated = !all && markets.Count > SilentStoresTop;
+        if (truncated)
+        {
+            markets = markets.Take(SilentStoresTop).ToList();
+        }
+
+        var products = markets.SelectMany(m => m.Items ?? []).Select(i => i.ProductId).Distinct().ToDictionary(p => p, ProductName);
+        return new SilentStoresView(id.ToString(), _regions[id].Name, agent, baseMarkets.Count, silent.Count, markets, products, truncated);
+    }
+
     private SilentMarket SilentOf(long market, IEnumerable<SaleLine> prevLines)
     {
         var lines = prevLines.Where(l => l.MarketId == market).ToList();
@@ -957,7 +1011,7 @@ public sealed partial class SalesAnalytics
             .OrderByDescending(x => x.Revenue)
             .ToList();
         return new DataQualityView(q.DeliveredWithoutAcceptance, q.ZeroHeaderReturns, q.ZeroHeaderReturnsKg, q.ReturnsWithoutLines,
-            q.ReturnsWithoutLinesHeaderKg, uncategorized, q.AcceptedInFuture, scope is null ? _d.OtherCurrency : null);
+            q.ReturnsWithoutLinesHeaderKg, uncategorized, q.AcceptedInFuture, scope is null ? _d.OtherCurrency : null, q.InTransit, q.InTransitKg);
     }
 
     /// <summary>Исключённые филиалы («Завод»): экспорт и опт — отдельно от вторички, чтобы не завышать республику.</summary>
@@ -1059,7 +1113,9 @@ public sealed partial class SalesAnalytics
                 var before = previous[category].ToList();
                 var soldNow = Sold(now);
                 var soldBefore = Sold(before);
-                var universe = assortment[category].Concat(soldNow).Concat(soldBefore).ToHashSet();
+                // Выведенные SKU (Sales:RetiredProducts) в каталог не входят — ни в «продаётся N из M», ни в «молчат» и «пропало»; их продажи
+                // остаются в итогах категории (как в «Полевом контроле»).
+                var universe = assortment[category].Concat(soldNow).Concat(soldBefore).Where(Live).ToHashSet();
                 var fact = now.Sum(l => l.Kg);
                 var revenue = now.Sum(l => l.Revenue);
 
@@ -1091,7 +1147,7 @@ public sealed partial class SalesAnalytics
                 return new CategoryCard(
                     category?.ToString() ?? "none",
                     _cats.NameOf(category),
-                    soldNow.Count,
+                    soldNow.Count(universe.Contains),
                     universe.Count,
                     fact,
                     SalesMath.Ratio(fact, totalKg),
@@ -1102,8 +1158,8 @@ public sealed partial class SalesAnalytics
                     ForecastOf(revenue),
                     prevKg,
                     SalesMath.VsPreviousMonth(prevKg, fact, forecast, _d.Closed),
-                    universe.Count - soldNow.Count,
-                    soldBefore.Count(p => !soldNow.Contains(p)),
+                    universe.Count(p => !soldNow.Contains(p)),
+                    soldBefore.Count(p => !soldNow.Contains(p) && universe.Contains(p)),
                     skus);
             })
             .Where(c => c.FactKg != 0 || c.PrevMonthKg != 0 || c.Revenue != 0) // категория без продаж в обоих месяцах — не показываем
@@ -1774,19 +1830,36 @@ public sealed partial class SalesAnalytics
         var previousMonths = Enumerable.Range(1, 3).Select(i => _d.MonthStart.AddMonths(-i)).ToList();
         var history = _d.History.Where(h => h.AgentId != null).ToLookup(h => h.AgentId!.Value);
 
+        // Категории ТП для «Узкого ассортимента» — как «Полевой контроль»: категории отчёта, проданные за месяц (чистый вес больше нуля), без
+        // Sales:Flags:NarrowAssortmentSkipCategories («Песочный»); «бонус», импорт и прочие типы Linko ассортимент не расширяют.
+        var skipCategories = _d.Thresholds.NarrowAssortmentSkipCategories.Select(c => c.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        HashSet<long?> SoldCategories(IEnumerable<SaleLine> agentLines) =>
+            agentLines.Where(l => l.CategoryId != null && InReport(GroupOf(l.CategoryId)))
+                .GroupBy(l => GroupOf(l.CategoryId))
+                .Where(g => g.Sum(l => l.Kg) > 0 && !skipCategories.Contains(_cats.NameOf(g.Key)))
+                .Select(g => g.Key)
+                .ToHashSet();
+        var agentCategories = new Dictionary<long, HashSet<long?>>();
+
         foreach (var agent in _roster)
         {
             var lines = _currentByAgent[agent].ToList();
             // Заказы — те же, что дали факт (принятые в месяце); сшивка визита с заказом по дню ввода — только для справки.
             var visits = VisitSummary.Of(VisitsOf(agent), _visitByAgent[agent], lines);
             var kg = lines.Sum(l => l.Kg);
-            var past = previousMonths.Select(m => history[agent].Where(h => h.Year == m.Year && h.Month == m.Month).Sum(h => h.Kg));
-            // Категорий — только категории отчёта: «бонус», импорт и прочие типы Linko ассортимент ТП не расширяют.
-            var categories = SalesMath.CategoryCount(lines.Where(l => InReport(GroupOf(l.CategoryId))), GroupOf);
+            var revenue = lines.Sum(l => l.Revenue);
+            // Темп к своему среднему — по выручке, как «Полевой контроль» (выручка месяца к средней; у нас средняя — за 3 прошлых месяца).
+            var past = previousMonths.Select(m => history[agent].Where(h => h.Year == m.Year && h.Month == m.Month).Sum(h => h.Revenue));
+            var categories = agentCategories[agent] = SoldCategories(lines);
 
-            _stats[agent] = new AgentStats(agent, kg, lines.Sum(l => l.Revenue), SalesMath.Akb(lines), categories,
-                visits, SalesMath.TempoToOwnAverage(kg, _elapsed, _d.DaysInMonth, past), IsVacancy(agent));
+            _stats[agent] = new AgentStats(agent, kg, revenue, SalesMath.Akb(lines), categories.Count,
+                visits, SalesMath.TempoToOwnAverage(revenue, _elapsed, _d.DaysInMonth, past), IsVacancy(agent));
         }
+
+        // Категории региона — проданные хотя бы двумя его ТП (одна случайная продажа не делает категорию региональной), как эталон.
+        var regionCategories = _stats.Keys.Where(IsSalesRep)
+            .GroupBy(a => _agentRegion.GetValueOrDefault(a, NoRegionId))
+            .ToDictionary(g => g.Key, g => g.SelectMany(a => agentCategories[a]).GroupBy(c => c).Count(c => c.Count() >= 2));
 
         // Медиана региона — по ТП: операторы и супервайзеры с их «визитами» сдвинули бы базу сравнения;
         // из ТП — только оцениваемые (не меньше MinVisits визитов) и без флага «данные не сходятся».
@@ -1799,7 +1872,8 @@ public sealed partial class SalesAnalytics
         foreach (var (agent, stats) in _stats)
         {
             var medians = _medians.GetValueOrDefault(_agentRegion.GetValueOrDefault(agent, NoRegionId)) ?? new RegionMedians(null, null, null);
-            _flags[agent] = AgentFlags.Evaluate(stats, medians, _d.Thresholds, categoryTarget, _elapsed, _d.DaysInMonth);
+            _flags[agent] = AgentFlags.Evaluate(stats, medians, _d.Thresholds, categoryTarget, _elapsed, _d.DaysInMonth,
+                regionCategories.GetValueOrDefault(_agentRegion.GetValueOrDefault(agent, NoRegionId)));
         }
     }
 }

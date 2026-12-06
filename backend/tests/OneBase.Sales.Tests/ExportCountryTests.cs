@@ -35,6 +35,8 @@ public class ExportCountryTests
     [InlineData("Сентябрь Могуль + Шоколад Шахрисабз Самарканд", "Помадка,Шоколад")]
     [InlineData("Сентябрь Трубочка + Печение Шахрисабз Самарканд", "Трубочки,Печенье")]
     [InlineData("Сентябрь план Самарканд", "")]
+    [InlineData("Ноябрь Фрулли Термез 700", "Печенье")] // печенье FRULLI; без этого — «без разбивки» и двойной счёт в «Итого с планом»
+    [InlineData("AZALIYA + MISNAT + MANZUR+FRULLER+ROLLER (Термиз)", "")] // FRULLER — не FRULLI
     public void Plan_indicator_is_split_into_report_categories(string indicator, string categories) =>
         Assert.Equal(categories.Split(',', StringSplitOptions.RemoveEmptyEntries), Options.PlanCategoriesOf(indicator));
 

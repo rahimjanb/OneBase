@@ -21,10 +21,15 @@ namespace OneBase.AI.Tests;
 /// резюме (повтор не списывает), защита от двойного и одновременного нажатия, скрытые контакты, запрет связи и суточное число — без запроса в
 /// HH, «без ответа HH» — без повтора вслепую, «Проверить» — без нового списания, отказ HH — не списано и можно снова, журнал.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhContactsTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private static readonly MethodInfo Parse = typeof(TelegramAccountService).Assembly.GetType("OneBase.Infrastructure.Recruitment.HhClient")!
         .GetMethod("Resume", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>Сервис отраслевого анализа на том же контексте базы (тесты собирают сервисы вручную).</summary>
+    internal static HhMatchEvaluator Evaluator(OneBaseDbContext db, HhSearchStore store, IServiceProvider sp) =>
+        new(db, store, sp.GetRequiredService<IAuditLogger>(), TimeProvider.System, NullLogger<HhMatchEvaluator>.Instance);
 
     private static HhResumeData Found(string id, bool hidden = false) =>
         (HhResumeData)Parse.Invoke(null, [JsonSerializer.SerializeToElement(FakeHh.FoundResume(id, false, hidden)), false])!;
@@ -76,13 +81,18 @@ public class RecruitmentHhContactsTests(DataManagerDb fixture) : IClassFixture<D
             "Ташкент", "full", 1, null), default);
         await recruitment.SetVacancyStatusAsync(hr, vacancy.Id, VacancyStatus.Open, default);
         var store = sp.GetRequiredService<HhSearchStore>();
+        // Здесь проверяется механика открытия контактов: пороги вакансии допускают всех (отбор по отраслевому анализу — HhContactEligibilityTests).
+        await store.SaveVacancySearchAsync(hr, vacancy.Id, new HhVacancySearchInput(Thresholds: new MatchThresholds(3, 2, 1, 0)), default);
         var s1 = await store.UpsertFoundAsync(Found("s1"), vacancy.Id, null, 1, default);
         var s2 = await store.UpsertFoundAsync(Found("s2"), vacancy.Id, null, 2, default);
         db.ChangeTracker.Clear();
 
-        HhContacts Contacts(OneBaseDbContext context, HhService service) => new(context, new HhSearchStore(context, sp.GetRequiredService<IDataProtectionProvider>(),
-            sp.GetRequiredService<IAuditLogger>(), fixture.Clock), service, new HhQuotaGuard(context, fixture.Clock, NullLogger<HhQuotaGuard>.Instance),
-            sp.GetRequiredService<IAuditLogger>(), fixture.Clock, NullLogger<HhContacts>.Instance);
+        HhContacts Contacts(OneBaseDbContext context, HhService service)
+        {
+            var contactsStore = new HhSearchStore(context, sp.GetRequiredService<IDataProtectionProvider>(), sp.GetRequiredService<IAuditLogger>(), fixture.Clock);
+            return new(context, contactsStore, Evaluator(context, contactsStore, sp), service, new HhQuotaGuard(context, fixture.Clock, NullLogger<HhQuotaGuard>.Instance),
+                sp.GetRequiredService<IAuditLogger>(), fixture.Clock, NullLogger<HhContacts>.Instance);
+        }
         HhContacts Fresh()
         {
             var other = fixture.Services.CreateScope().ServiceProvider.GetRequiredService<OneBaseDbContext>();

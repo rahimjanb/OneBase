@@ -60,6 +60,25 @@ public sealed class FakeHh : HttpMessageHandler
     /// <summary>Ответ поиска по базе: ok, payment (403 api_access_payment — нет услуги), limit (429 дневной лимит поиска), busy (429 + Retry-After 120 с).</summary>
     public string Search = "ok";
 
+    /// <summary>Вакансии работодателя 777 на HH (опубликованные, закрытые для откликов, в архиве, удалённые) — для импорта и статусов.</summary>
+    public Dictionary<string, FakeHhVacancy> HhVacancies { get; } = new() { ["9001"] = new FakeHhVacancy("Водитель-экспедитор", "Ташкент") };
+
+    /// <summary>Ответ на «перенести в архив»: ok (204), forbidden (403), error500.</summary>
+    public string Archive = "ok";
+
+    /// <summary>Сколько раз подряд список опубликованных вакансий ответит 503.</summary>
+    public int VacancyListFailures;
+
+    private object VacancyItem(string id, FakeHhVacancy v) => new
+    {
+        id, name = v.Name, area = new { name = v.Area }, salary_range = v.From is null && v.To is null ? null : new { from = v.From, to = v.To, currency = v.Currency },
+        created_at = "2026-11-20T10:00:00+0500", closed_for_applicants = v.State == "closed", archived = v.State is "archived" or "hidden",
+        archived_at = v.State is "archived" or "hidden" ? "2026-12-01T10:00:00+0500" : null,
+    };
+
+    private HttpResponseMessage VacancyList(params string[] states) =>
+        Json(new { items = HhVacancies.Where(x => states.Contains(x.Value.State)).Select(x => VacancyItem(x.Key, x.Value)).ToArray(), page = 0, pages = 1 });
+
     private static HttpResponseMessage Json(object body, HttpStatusCode code = HttpStatusCode.OK) =>
         new(code) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
 
@@ -156,8 +175,47 @@ public sealed class FakeHh : HttpMessageHandler
                 var rid = p["/resumes/".Length..];
                 return Json(FoundResume(rid, true, false, contacts: Opened.Contains(rid)));
             }
+            case ("GET", "/employers/777/vacancies/active") when VacancyListFailures > 0:
+                VacancyListFailures--;
+                return Json(new { errors = new[] { new { type = "service_unavailable" } } }, HttpStatusCode.ServiceUnavailable);
             case ("GET", "/employers/777/vacancies/active"):
-                return Json(new { items = new[] { new { id = "9001", name = "Водитель-экспедитор", area = new { name = "Ташкент" } } }, page = 0, pages = 1 });
+                return VacancyList("active", "closed");
+            case ("GET", "/employers/777/vacancies/archived"):
+                return VacancyList("archived");
+            case ("GET", "/employers/777/vacancies/hidden"):
+                return VacancyList("hidden");
+            case ("GET", var p) when p.StartsWith("/vacancies/", StringComparison.Ordinal):
+            {
+                if (!HhVacancies.TryGetValue(p["/vacancies/".Length..], out var v) || v.State == "gone")
+                {
+                    return Json(new { errors = new[] { new { type = "not_found" } } }, HttpStatusCode.NotFound);
+                }
+
+                return Json(new
+                {
+                    id = p["/vacancies/".Length..], name = v.Name, area = new { name = v.Area }, description = v.Description,
+                    key_skills = v.Skills.Select(k => new { name = k }).ToArray(), employment_form = new { id = "FULL" }, work_format = new[] { new { id = "ON_SITE" } },
+                    salary_range = v.From is null && v.To is null ? null : new { from = v.From, to = v.To, currency = v.Currency },
+                    archived = v.State is "archived" or "hidden", closed_for_applicants = v.State == "closed", created_at = "2026-11-20T10:00:00+0500",
+                });
+            }
+            case ("PUT", var p) when p.StartsWith("/employers/777/vacancies/archived/", StringComparison.Ordinal):
+            {
+                switch (Archive)
+                {
+                    case "forbidden":
+                        return Json(new { errors = new[] { new { type = "forbidden" } } }, HttpStatusCode.Forbidden);
+                    case "error500":
+                        return Json(new { errors = new[] { new { type = "server_error" } } }, HttpStatusCode.InternalServerError);
+                }
+
+                if (HhVacancies.TryGetValue(p["/employers/777/vacancies/archived/".Length..], out var v))
+                {
+                    v.State = "archived";
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
             case ("GET", "/negotiations/response") when PaymentRequired:
                 return Json(new { errors = new[] { new { type = "api_access_payment", value = "action_must_be_payed" } } }, HttpStatusCode.Forbidden);
             case ("GET", "/negotiations/response"):
@@ -276,6 +334,7 @@ public sealed class FakeHh : HttpMessageHandler
 /// HH, обновление токена), AI-рекрутер (выключатель, ответ без вопроса о согласии, просьба о человеке, ответ и выбор времени, неверный формат — человеку), оценка с
 /// проверкой цитат, собеседования (занятость по календарю, запись, напоминание), исключения, напоминание не ответившему, аналитика.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private static readonly TelegramPeerRef Candidate = new(7101, TelegramChatType.Private, false, 81);
@@ -722,4 +781,17 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
         Assert.Contains(analytics.Sources, s => s.Source == "manual" && s.Candidates == 1);
         fixture.Clock.Now = null;
     }
+}
+
+/// <summary>Вакансия на подставном HH: state — active, closed (закрыта для откликов), archived, hidden (удалена), gone (нет совсем).</summary>
+public sealed class FakeHhVacancy(string name, string area)
+{
+    public string Name { get; set; } = name;
+    public string Area { get; set; } = area;
+    public decimal? From { get; set; }
+    public decimal? To { get; set; }
+    public string Currency { get; set; } = "UZS";
+    public string State { get; set; } = "active";
+    public string Description { get; set; } = "<p>Развозка товара по <strong>Ташкенту</strong>.</p><ul><li>Права категории C</li><li>Опыт от 2 лет</li></ul>";
+    public string[] Skills { get; set; } = ["Категория C", "Знание города"];
 }

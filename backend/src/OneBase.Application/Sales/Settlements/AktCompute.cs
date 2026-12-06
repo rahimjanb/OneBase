@@ -107,7 +107,7 @@ public static class AktCompute
             }
 
             rows.Add((book, row));
-            var cashback = SettlementMath.Cashback(fifo, start.Year, start.Month, book.Norm)
+            var cashback = SettlementMath.CashbackOf(book, fifo, start.Year, start.Month)
                 .Select(c => new AktLine(c.Item.Closed!.Value, "cashback", c.Amount,
                     $"Отгрузка {c.Item.Date:dd.MM.yyyy}, сумма {c.Item.Amount.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"))}, закрыта {c.Item.Closed:dd.MM.yyyy} (DSO {c.Dso}), норма {book.Norm ?? SettlementMath.DefaultNorm}"))
                 .ToList();
@@ -186,7 +186,7 @@ public static class AktCompute
         var docs = book.Docs.Where(d => d.Date >= start && d.Date < end).ToList();
         var pays = book.Payments.Where(p => p.Date >= start && p.Date < end).ToList();
         var exps = book.Expenses.Where(e => e.Date >= start && e.Date < end).ToList();
-        var cashback = SettlementMath.Cashback(fifo, start.Year, start.Month, book.Norm).Sum(c => c.Amount);
+        var cashback = SettlementMath.CashbackOf(book, fifo, start.Year, start.Month).Sum(c => c.Amount);
         var retro601 = exps.Where(e => e.Code == "601").Sum(e => e.Amount);
         var expenses = new Dictionary<string, decimal>
         {

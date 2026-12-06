@@ -21,7 +21,9 @@ public static partial class PromoCompute
     /// <summary>Имя агента без кода Linko в начале: «371 Санжар Сатторов» → «Санжар Сатторов».</summary>
     public static string WithoutCode(string name) => Code().Replace(name.Trim(), "") is { Length: > 0 } x ? x : name.Trim();
 
-    public static PromoView Build(PromoBase data, PromoMonth month, string? rm, IReadOnlyCollection<long> selected, PromoSalesBasis basis)
+    /// <param name="allowedRegions">Регионы охвата РМ (названия; null — вся организация): все строки, итоги, выводы и списки — только по ним.</param>
+    public static PromoView Build(PromoBase data, PromoMonth month, string? rm, IReadOnlyCollection<long> selected, PromoSalesBasis basis,
+        IReadOnlySet<string>? allowedRegions = null)
     {
         var mk = month.Key;
         var monthIndex = data.Months.ToList().FindIndex(m => m.Key == mk);
@@ -29,7 +31,8 @@ public static partial class PromoCompute
         // «Кг (сум) в день» идущего месяца — по прошедшим дням: неполный сегодняшний день не считается целым (1-го числа — 0, роста ещё нет).
         var paceDay = basis.ElapsedDays is { } elapsed && elapsed < sDay ? elapsed : sDay;
         var pk = selected.ToHashSet();
-        bool RegOk(string region) => rm is null || (data.RmOfRegion.TryGetValue(region, out var r) && r == rm);
+        bool Own(string region) => allowedRegions is null || allowedRegions.Contains(region);
+        bool RegOk(string region) => Own(region) && (rm is null || (data.RmOfRegion.TryGetValue(region, out var r) && r == rm));
         bool PkOk(long promo) => pk.Count == 0 || pk.Contains(promo);
         string Agent(long? id) => id is { } a && data.Agents.TryGetValue(a, out var n) ? n : id is { } x ? $"Агент {x}" : "—";
         string Market(long? id) => id is { } m && data.Markets.TryGetValue(m, out var n) ? n : id is { } x ? $"Точка {x}" : "—";
@@ -95,7 +98,11 @@ public static partial class PromoCompute
             {
                 var sl = monthSales?.GetValueOrDefault(g.Key) is { } x and not 0 ? x : (decimal?)null;
                 var pv = prevSales?.GetValueOrDefault(g.Key) is { } y and not 0 ? y : (decimal?)null;
-                decimal? growth = sl is { } a && pv is { } b && prev is not null && paceDay > 0 ? (a / paceDay) / (b / prev.Days) - 1 : null;
+                // База прошлого месяца в день меньше 20% текущей — прочерк, как «Полевой контроль» («Пскент +18 103%» — в прошлом месяце регион
+                // почти не продавал).
+                decimal? growth = sl is { } a && pv is { } b && prev is not null && paceDay > 0 && b / prev.Days >= 0.2m * (a / paceDay)
+                    ? (a / paceDay) / (b / prev.Days) - 1
+                    : null;
                 return (Region: g.Key, S: g.Sum(r => r.Discount), STo: g.Where(r => r.Day <= sDay).Sum(r => r.Discount),
                     Man: g.Where(r => r.Promo == PromoMatch.Manual).Sum(r => r.Discount), Sl: sl, Growth: growth,
                     P: sl is { } s ? g.Where(r => r.Day <= sDay).Sum(r => r.Discount) / s : (decimal?)null);
@@ -231,7 +238,7 @@ public static partial class PromoCompute
             waiting.Shops, waiting.Only, waiting.Wait, waiting.OnlyTotal, PromoName, Out);
 
         var options = data.Months.Select(m => new PromoMonthOption(m.Key, m.Year, m.Month, m.Days, m.Days < DateTime.DaysInMonth(m.Year, m.Month))).ToList();
-        var rmOptions = data.RmOrder.Where(r => month.Rows.Any(x => data.RmOfRegion.GetValueOrDefault(x.Region) == r)).ToList();
+        var rmOptions = data.RmOrder.Where(r => month.Rows.Any(x => Own(x.Region) && data.RmOfRegion.GetValueOrDefault(x.Region) == r)).ToList();
         return new PromoView(
             data.AsOf,
             options,
@@ -334,6 +341,12 @@ public static partial class PromoCompute
             var bs = BaseDay(skus, regs);
             var kgM = Kg(skus, regs, mi);
             var cur = kgM / days[mi];
+            if (bs < 1 || bs < cur * 0.05m)
+            {
+                // База почти ноль (меньше 1 кг в день или 5% текущего) — рост в разы бессмыслен, как «Полевой контроль» («10+1 248 бамбук»).
+                result.Add(new PromoEffect(x.Id, x.Name, "nobase", regs.Count, skus.Count, null, null, null, null, null, disc, null));
+                continue;
+            }
 
             // Контроль: остальные товары тех же регионов; если их база мала (акция почти на всё) — те же товары в других регионах.
             var others = allRegions.Except(regs).ToList();
@@ -533,7 +546,9 @@ public static partial class PromoCompute
         var withP = regions.Where(r => r.P is not null).ToList();
         if (withP.Count > 0)
         {
-            var avg = withP.Average(r => r.P!.Value);
+            // «Среднее» — доля скидок в продажах из плитки (скидки по день вторички ÷ вторичка охвата), как «Полевой контроль»; невзвешенное
+            // среднее долей регионов завышало порог (ноябрь 2026: 1,14% против 0,91%).
+            var avg = tiles.ToSales ?? withP.Average(r => r.P!.Value);
             var weak = withP.Where(r => r.P > avg && r.Growth is { } g && g <= 0).OrderByDescending(r => r.P).Take(4).ToList();
             if (weak.Count > 0)
             {

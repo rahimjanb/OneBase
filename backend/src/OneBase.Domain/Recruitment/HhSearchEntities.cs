@@ -55,6 +55,13 @@ public class HhSearchSettings
     public string? AccessJson { get; set; }
 
     public DateTimeOffset? AccessCheckedAt { get; set; }
+
+    /// <summary>
+    /// Профиль компании (JSON CompanyProfile): что компания продаёт, по каким каналам и как. Подставляется в профиль вакансии продаж, если в её
+    /// тексте товары и каналы не указаны (например, «Торговый агент» без описания у производителя сладостей).
+    /// </summary>
+    public string? CompanyProfileJson { get; set; }
+
     public DateTimeOffset? UpdatedAt { get; set; }
     public Guid? UpdatedById { get; set; }
 }
@@ -93,6 +100,21 @@ public class HhVacancySearch
     public string? WeightsJson { get; set; }
 
     public int? MinScore { get; set; }
+
+    /// <summary>Профиль компетенций вакансии (JSON VacancyCompetencyProfile): роль, отрасль, товары, каналы, обязанности, навыки, веса семи критериев.</summary>
+    public string? ProfileJson { get; set; }
+
+    /// <summary>Откуда профиль: rules — по тексту вакансии, ai — модель по тексту вакансии, hr — правлен HR (тогда не пересоставляется сам).</summary>
+    public string? ProfileOrigin { get; set; }
+
+    /// <summary>Хеш описания вакансии и профиля компании, по которым составлен профиль: изменились — составить заново (если не правил HR).</summary>
+    public string? ProfileSourceHash { get; set; }
+
+    public DateTimeOffset? ProfileBuiltAt { get; set; }
+
+    /// <summary>Пороги групп A/B/C и достоверности для допуска к платным контактам (JSON MatchThresholds); null — 80/65/50, достоверность 50.</summary>
+    public string? ThresholdsJson { get; set; }
+
     public HhVacancySearchStatus Status { get; set; }
     public DateTimeOffset? LastRunAt { get; set; }
     public DateTimeOffset? LastSuccessAt { get; set; }
@@ -191,7 +213,7 @@ public class HhProspect : Entity
 
 /// <summary>
 /// Резюме HH найденного человека (ResumeId — уникально): из выдачи поиска (Full = false) или полное (Full = true). DataJson — разобранное
-/// резюме без ФИО и контактов; RawJson — ответ HH без защищённых признаков (вкладка «Оригинальное резюме»); DataHash — изменилось ли резюме
+/// резюме без ФИО и контактов; RawJson — ответ HH без защищённых признаков (раздел «Ответ API HH» в карточке); DataHash — изменилось ли резюме
 /// (пересчитать соответствие). ContactUrl — ссылка HH со списанием контакта (используется только при подтверждённом открытии).
 /// </summary>
 public class HhProspectResume : Entity
@@ -274,7 +296,43 @@ public class HhMatch : Entity
     public DateTimeOffset? ReviewedAt { get; set; }
     public Guid? ReviewedById { get; set; }
     public string? ReviewNote { get; set; }
+
+    /// <summary>Причина отказа HR (код: industry, skills, experience, management, salary, location, other) — для обратной связи по правилам оценки.</summary>
+    public string? ReviewReason { get; set; }
+
     public Guid? ApplicationId { get; set; }
+
+    // ---------- Отраслевой анализ (AdvancedCandidateMatchingService) ----------
+
+    /// <summary>Группа: A — Highly Recommended, B — Recommended, C — Needs Review, D — Low Match (пороги вакансии).</summary>
+    public string? MatchGroup { get; set; }
+
+    /// <summary>Допуск к платному открытию контактов: eligible, needs_review, not_eligible, insufficient_data, already_unlocked.</summary>
+    public string? Eligibility { get; set; }
+
+    public string? EligibilityReason { get; set; }
+
+    /// <summary>Отраслевая совместимость 0–100 (null — оценить нельзя).</summary>
+    public int? IndustryScore { get; set; }
+
+    /// <summary>Достоверность выводов 0–100: насколько оценка подтверждена сведениями резюме.</summary>
+    public int? Confidence { get; set; }
+
+    /// <summary>Разбор (JSON MatchScoreBreakdown): критерии с доказательствами, профиль кандидата, совместимость, «почему», пробелы, допуск.</summary>
+    public string? BreakdownJson { get; set; }
+
+    /// <summary>Отпечаток входных данных оценки (резюме, AI-разбор, профиль и пороги вакансии, контакты, решение HR, версия правил): изменился — пересчитать.</summary>
+    public string? EvaluatedHash { get; set; }
+
+    public int EngineVersion { get; set; }
+    public DateTimeOffset? EvaluatedAt { get; set; }
+
+    /// <summary>Ручная проверка HR кандидата из «нужна проверка»: approve — допустить к открытию контакта, reject — не подходит.</summary>
+    public string? EligibilityDecision { get; set; }
+
+    public Guid? EligibilityDecisionById { get; set; }
+    public DateTimeOffset? EligibilityDecisionAt { get; set; }
+    public string? EligibilityDecisionNote { get; set; }
 }
 
 /// <summary>Версия оценки соответствия (история: «предыдущие оценки»).</summary>
@@ -292,6 +350,15 @@ public class HhMatchScore : Entity
     public string? WeightsJson { get; set; }
     public string? Model { get; set; }
     public string? ResumeHash { get; set; }
+
+    /// <summary>Итог оценки этой версии: группа, допуск и причина, отраслевая совместимость, достоверность, разбор — история «почему допущен или нет».</summary>
+    public string? MatchGroup { get; set; }
+
+    public string? Eligibility { get; set; }
+    public string? EligibilityReason { get; set; }
+    public int? IndustryScore { get; set; }
+    public int? Confidence { get; set; }
+    public string? BreakdownJson { get; set; }
 }
 
 /// <summary>

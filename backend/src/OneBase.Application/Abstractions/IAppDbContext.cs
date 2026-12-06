@@ -94,6 +94,9 @@ public interface IAppDbContext
     DbSet<SalesStaffIndicator> SalesStaffIndicators { get; }
     DbSet<SalesDealerLedgerEntry> SalesDealerLedger { get; }
     DbSet<SalesDealerTerm> SalesDealerTerms { get; }
+    DbSet<SalesDealerSchedule> SalesDealerSchedules { get; }
+    DbSet<SalesStockMorning> SalesStockMornings { get; }
+    DbSet<SalesChannelPlan> SalesChannelPlans { get; }
 
     DbSet<FieldMember> FieldMembers { get; }
     DbSet<FieldTeam> FieldTeams { get; }
@@ -270,6 +273,7 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Telegram.TelegramConversationMessage> TelegramConversationMessages { get; }
     DbSet<OneBase.Domain.Telegram.TelegramOutgoingMessage> TelegramOutgoingMessages { get; }
     DbSet<OneBase.Domain.Recruitment.HhConnection> HhConnections { get; }
+    DbSet<OneBase.Domain.Recruitment.VacancyHhEvent> VacancyHhEvents { get; }
     DbSet<OneBase.Domain.Recruitment.HhNegotiation> HhNegotiations { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateScore> CandidateScores { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateSkill> CandidateSkills { get; }

@@ -26,7 +26,28 @@ public static class SkuSalesTop
 }
 
 /// <summary>Фильтры страницы: регион (null — вся страна), ТОП, группа ABC («all» — все), категории отчёта по названию (пусто — все).</summary>
-public sealed record SkuSalesFilter(Guid? Region, string Top, string Abc, IReadOnlyList<string> Categories);
+public sealed record SkuSalesFilter(Guid? Region, string Top, string Abc, IReadOnlyList<string> Categories, IReadOnlyList<long>? Skus = null);
+
+/// <summary>
+/// Прошлый период для сравнения: отрезок той же длины сразу перед выбранным (From, To — «ГГГГ-ММ», Days — его дни), Aggregate — его вторичка.
+/// Месяц прямо перед отрезком (последний месяц прошлого периода) — база «к прошлому месяцу» первого месяца графика.
+/// </summary>
+public sealed record SkuSalesPreviousInput(string From, string To, int Days, int BeforeYear, int BeforeMonth, int BeforeDays, SkuSalesAggregate Aggregate)
+{
+    /// <summary>Месяц внутри прошлого периода (строки агрегата за другие месяцы не считаются).</summary>
+    public bool Contains(int year, int month)
+    {
+        static int Index(string ym) => int.Parse(ym[..4], System.Globalization.CultureInfo.InvariantCulture) * 12 + int.Parse(ym[5..], System.Globalization.CultureInfo.InvariantCulture);
+        var i = year * 12 + month;
+        return i >= Index(From) && i <= Index(To);
+    }
+}
+
+/// <summary>Итог прошлого периода по строкам таблицы: кг и изменение кг в день (Change; null — в прошлом периоде продаж не было).</summary>
+public sealed record SkuSalesPrevious(string From, string To, int Days, decimal Kg, decimal? Change, int BeforeYear, int BeforeMonth, int BeforeDays);
+
+/// <summary>SKU для выбора («Все SKU» / свои): строки охвата без фильтра SKU — кг в охвате; выбранные без продаж — с Kg = 0.</summary>
+public sealed record SkuSalesOption(long ProductId, string Name, string? Code, bool IsTop, decimal Kg);
 
 /// <summary>Справочники расчёта: товары, категории отчёта (Sales:Categories), регионы вторички, список ТОП.</summary>
 public sealed record SkuSalesCatalog(
@@ -49,7 +70,9 @@ public sealed record SkuSalesQuarters(string First, string Last, int FirstDays, 
 /// (различные ТТ с положительной месячной строкой). Regions — регионов с кг больше нуля (вся страна). FirstKgPerDay / LastKgPerDay —
 /// кг в день в первом и последнем квартале отрезка (SkuSalesQuarters), Dynamics — изменение, только если в первом квартале кг в день
 /// больше нуля (отрицательное нетто — не база); IsNew — в первом квартале продаж не было (кг в день не больше нуля), а в последнем есть.
-/// Months — кг по месяцам отрезка.
+/// Months — кг по месяцам отрезка, MonthsRevenue — сумма по ним. PrevKg — кг прошлого периода той же длины (null — сравнения нет), PrevChange —
+/// изменение кг в день к нему (null — в прошлом периоде продаж не было: тогда при продажах сейчас PrevNew). BeforeKg и BeforeRevenue — месяц
+/// прямо перед отрезком (база «к прошлому месяцу» графика по месяцам).
 /// </summary>
 public sealed record SkuSalesRow(
     long ProductId,
@@ -70,7 +93,13 @@ public sealed record SkuSalesRow(
     decimal? LastKgPerDay,
     decimal? Dynamics,
     bool IsNew,
-    IReadOnlyList<decimal> Months);
+    IReadOnlyList<decimal> Months,
+    IReadOnlyList<decimal>? MonthsRevenue = null,
+    decimal? PrevKg = null,
+    decimal? PrevChange = null,
+    bool PrevNew = false,
+    decimal? BeforeKg = null,
+    decimal? BeforeRevenue = null);
 
 /// <summary>Итог месяца по строкам таблицы: кг и кг в день (дней с данными).</summary>
 public sealed record SkuSalesMonthTotal(int Year, int Month, decimal Kg, decimal? KgPerDay, bool Partial);
@@ -163,7 +192,10 @@ public sealed record SkuSalesView(
     SkuSalesCategoryMatrix CategoryRegions,
     IReadOnlyList<SkuSalesTopRegion> TopRegions,
     SkuSalesFacts Facts,
-    int OutsideReport);
+    int OutsideReport,
+    SkuSalesPrevious? Previous = null,
+    IReadOnlyList<SkuSalesOption>? SkuOptions = null,
+    IReadOnlyList<long>? SelectedSkus = null);
 
 /// <summary>Расчёт страницы «Продажи по SKU» по агрегату — чистые функции.</summary>
 public static class SkuSalesReport
@@ -240,7 +272,8 @@ public static class SkuSalesReport
         DateOnly? dataThrough,
         SkuSalesFilter filter,
         SkuSalesCatalog catalog,
-        SkuSalesAggregate aggregate)
+        SkuSalesAggregate aggregate,
+        SkuSalesPreviousInput? previous = null)
     {
         var monthIndex = months.Select((m, i) => (m, i)).ToDictionary(x => (x.m.Year, x.m.Month), x => x.i);
         var allMonths = Enumerable.Range(0, months.Count).ToList();
@@ -341,12 +374,42 @@ public static class SkuSalesReport
         };
         bool CategoryOk(Sku s) => chosen.Count == 0 || chosen.Contains(s.Category);
         bool AbcOk(Ranked x) => filter.Abc is not (AbcGroups.A or AbcGroups.B or AbcGroups.C) || x.Abc == filter.Abc;
+        // Выбранные SKU — фильтр поверх остальных (после ABC: ранг и группа остаются по всей выборке, как у эталона).
+        var pickedSkus = (filter.Skus ?? []).Distinct().ToList();
+        var pickedSet = pickedSkus.ToHashSet();
+        bool SkuOk(Ranked x) => pickedSet.Count == 0 || pickedSet.Contains(x.Sku.Id);
 
         // Охват: строки с продажами в регионе (или по стране), ТОП и категории; ABC — по этому набору, до фильтра ABC.
         var based = Rank(skus.Values.Where(s => TopOk(s) && CategoryOk(s)), scope, allMonths);
-        var rows = based.Where(AbcOk).ToList();
+        var unpicked = based.Where(AbcOk).ToList();
+        var rows = unpicked.Where(SkuOk).ToList();
         var national = scope < 0 ? based : Rank(skus.Values.Where(s => TopOk(s) && CategoryOk(s)), -1, allMonths);
-        var nationalRows = national.Where(AbcOk).ToList();
+        var nationalRows = national.Where(AbcOk).Where(SkuOk).ToList();
+
+        // Прошлый период той же длины: кг SKU в охвате (страна — все строки; регион — его строки) и месяц прямо перед отрезком.
+        var prevKg = new Dictionary<long, decimal>();
+        var before = new Dictionary<long, (decimal Kg, decimal Revenue)>();
+        if (previous is not null)
+        {
+            foreach (var row in previous.Aggregate.Months)
+            {
+                if (!previous.Contains(row.Year, row.Month) || !InReport(row.ProductId) || (scope >= 0 && RegionOf(row.RegionId) != scope))
+                {
+                    continue;
+                }
+
+                prevKg[row.ProductId] = prevKg.GetValueOrDefault(row.ProductId) + row.Kg;
+                if (row.Year == previous.BeforeYear && row.Month == previous.BeforeMonth)
+                {
+                    var b = before.GetValueOrDefault(row.ProductId);
+                    before[row.ProductId] = (b.Kg + row.Kg, b.Revenue + row.Revenue);
+                }
+            }
+        }
+
+        var currentDays = allMonths.Sum(i => months[i].Days);
+        decimal? Change(decimal now, decimal prev) =>
+            previous is null || prev <= 0 || currentDays <= 0 || previous.Days <= 0 ? null : now * previous.Days / (prev * currentDays) - 1; // кг в день к кг в день
 
         // Динамика — кг в день в первом и последнем квартале отрезка (если отрезок захватывает два квартала и больше).
         var quarterGroups = allMonths.GroupBy(i => (months[i].Year, Quarter: (months[i].Month - 1) / 3)).ToList();
@@ -369,7 +432,13 @@ public static class SkuSalesReport
                 x.Share, x.Cumulative, x.Abc, x.Akb, regionCount[x.Sku.Id], firstPerDay, lastPerDay,
                 firstPerDay is > 0 && lastPerDay is { } l ? SalesMath.Delta(firstPerDay.Value, l) : null,
                 firstPerDay is <= 0 && lastPerDay > 0m,
-                allMonths.Select(m => x.Sku.KgOf(scope, [m])).ToList());
+                allMonths.Select(m => x.Sku.KgOf(scope, [m])).ToList(),
+                allMonths.Select(m => x.Sku.RevenueOf(scope, [m])).ToList(),
+                previous is null ? null : prevKg.GetValueOrDefault(x.Sku.Id),
+                Change(x.Kg, prevKg.GetValueOrDefault(x.Sku.Id)),
+                previous is not null && prevKg.GetValueOrDefault(x.Sku.Id) <= 0 && x.Kg > 0,
+                previous is null ? null : before.GetValueOrDefault(x.Sku.Id).Kg,
+                previous is null ? null : before.GetValueOrDefault(x.Sku.Id).Revenue);
         }).ToList();
 
         var monthTotals = allMonths.Select(m =>
@@ -380,7 +449,7 @@ public static class SkuSalesReport
 
         // Карточки категорий — как у эталона: фильтры региона, ТОП и ABC (ABC — внутри набора без фильтра категорий), без фильтра категорий
         // (иначе выбрав одну, на другую не переключиться). «Доля выборки» плиток — вес строк таблицы к весу этого же набора.
-        var cardRows = Rank(skus.Values.Where(TopOk), scope, allMonths).Where(AbcOk).ToList();
+        var cardRows = Rank(skus.Values.Where(TopOk), scope, allMonths).Where(AbcOk).Where(SkuOk).ToList();
         var cardKg = cardRows.Sum(x => x.Kg);
         var cardRevenue = cardRows.Sum(x => x.Revenue);
         var categories = cardRows.GroupBy(x => x.Sku.Category)
@@ -421,7 +490,18 @@ public static class SkuSalesReport
             CategoryMatrix(nationalRows, regionIds.Count, allMonths),
             TopRegions(nationalRows, regionIds, regionNames, scope, allMonths),
             FactsOf(based, scope, realRegions, allMonths),
-            outside.Count);
+            outside.Count,
+            previous is null
+                ? null
+                : new SkuSalesPrevious(previous.From, previous.To, previous.Days, rows.Sum(x => prevKg.GetValueOrDefault(x.Sku.Id)),
+                    Change(kgTotal, rows.Sum(x => prevKg.GetValueOrDefault(x.Sku.Id))), previous.BeforeYear, previous.BeforeMonth, previous.BeforeDays),
+            unpicked.Select(x => new SkuSalesOption(x.Sku.Id, x.Sku.Name, x.Sku.Code, x.Sku.IsTop, x.Kg))
+                .Concat(pickedSkus.Where(id => unpicked.All(x => x.Sku.Id != id))
+                    .Select(id => catalog.Products.GetValueOrDefault(id) is { } p
+                        ? new SkuSalesOption(id, p.Name, p.Code, catalog.Top.Contains(p.Code), 0)
+                        : new SkuSalesOption(id, $"Товар {id}", null, false, 0)))
+                .ToList(),
+            pickedSkus);
     }
 
     /// <summary>

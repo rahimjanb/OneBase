@@ -65,7 +65,7 @@ export default async function RegionPage({
       <CategoryCards cards={data.categoryCards} scope={t("регионе")} query={queryWith(q, { region: id })} plans={data.categoryPlans} rest={data.categoryRest} />
 
       {/* План и факт по категориям и АКБ по месяцам — сразу под карточками, на широком экране рядом. */}
-      <div key={`charts-${period.year}-${period.month}`} className={`grid items-start gap-x-6 ${data.categoryPlans.length > 0 ? "2xl:grid-cols-2" : ""}`}>
+      <div key={`charts-${period.year}-${period.month}`} className={`grid grid-cols-1 items-start gap-x-6 ${data.categoryPlans.length > 0 ? "2xl:grid-cols-2" : ""}`}>
         <CategoryPlanCard rows={data.categoryPlans} total={data.categoryPlanTotal} source={data.kpi.planSource} plan={period.plan} />
         <AkbMonthsCard data={data.akbMonths} />
       </div>
@@ -99,6 +99,7 @@ export default async function RegionPage({
           workedDays={period.workedDays}
           daysInMonth={period.daysInMonth}
           expandable
+          drill={{ query: q, regionId: id }}
         />
         {data.notInDirectory.length > 0 && <NotInDirectoryTable rows={data.notInDirectory} query={q} />}
         <DataQualityNotes quality={data.quality} period={period} republicWide />

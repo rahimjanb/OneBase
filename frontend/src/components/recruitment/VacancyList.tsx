@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   Briefcase,
   Building,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   CirclePlay,
   Ellipsis,
   FilePen,
+  Globe,
   Layers,
   Plus,
   RotateCw,
@@ -24,15 +26,18 @@ import {
 import { Sheet } from "@/components/field/Sheet";
 import { refreshRecruitingNav } from "@/components/recruitment/RecruitingNav";
 import { emptyInput, VacancyForm } from "@/components/recruitment/Vacancies";
+import { ArchiveBadge, CloseVacancyDialog, HhSyncCell, SourceBadge } from "@/components/recruitment/VacancyHh";
 import { useT } from "@/i18n/client";
 import { hhIntegrationPath } from "@/lib/integrations";
-import { recruitmentApi, vacancyStatusLabel, type RecruitmentContext, type VacancyRow, type VacancyStatus } from "@/lib/recruitment";
+import { day, recruitmentApi, vacancyStatusLabel, when, type RecruitmentContext, type VacancyRow, type VacancyStatus } from "@/lib/recruitment";
 import {
   avatarTone,
   hiredProgress,
   initials,
   matchesQuery,
+  matchesSource,
   matchesStatus,
+  parseSource,
   parseStatus,
   salaryFull,
   salaryShort,
@@ -40,6 +45,7 @@ import {
   sortVacancies,
   statusCounts,
   type AvatarTone,
+  type SourceFilter,
   type StatusFilter,
 } from "@/lib/recruitment-view";
 
@@ -75,7 +81,14 @@ const FILTERS: FilterItem[] = [
   { key: "active", label: "Активные", icon: CirclePlay, tone: "text-ok", dot: "bg-ok" },
   { key: "pause", label: "Пауза", icon: CirclePause, tone: "text-warn", dot: "bg-warn" },
   { key: "closed", label: "Закрытые", icon: CircleCheckBig, tone: "text-ink-3", dot: "bg-ink-3" },
+  { key: "archive", label: "Архивные", icon: Archive, tone: "text-ink-4", dot: "bg-ink-4" },
   { key: "draft", label: "Черновики", icon: FilePen, tone: "text-ink-4", dot: "bg-ink-4" },
+];
+
+const SOURCES: { key: SourceFilter; label: string }[] = [
+  { key: "all", label: "Все источники" },
+  { key: "onebase", label: "OneBase" },
+  { key: "hh", label: "HeadHunter" },
 ];
 
 const candidatesOf = (id: string) => `/hr/recruitment/candidates?vacancyId=${id}`;
@@ -139,8 +152,11 @@ function Progress({ hired, planned }: { hired: number; planned: number }) {
   );
 }
 
-/** Строка под названием: «V4 · Ташкент, Чиланзар · hh.uz · Telegram». */
-const metaLine = (v: VacancyRow) => [v.code, v.city, v.onHh ? "hh.uz" : null, v.inTelegram ? "Telegram" : null].filter(Boolean).join(" · ");
+/** Строка под названием: «V4 · Иванова А. · hh.uz · Telegram» (город — своей колонкой). */
+const metaLine = (v: VacancyRow) =>
+  [v.recruiter ? shortName(v.recruiter) : null, v.onHh && v.source === "OneBase" ? "hh.uz" : null, v.inTelegram ? "Telegram" : null]
+    .filter(Boolean)
+    .join(" · ");
 
 // ---------- Фильтр статуса ----------
 
@@ -197,7 +213,13 @@ function StatusFilters({ value, counts, onChange, mobile = false }: { value: Sta
 
 type MenuAt = { id: string; x: number; y: number; up: boolean };
 
-function RowMenu({ at, row, onClose, onStatus }: { at: MenuAt; row: VacancyRow; onClose: () => void; onStatus: (v: VacancyRow, s: VacancyStatus) => void }) {
+function RowMenu({ at, row, onClose, onStatus, onArchive }: {
+  at: MenuAt;
+  row: VacancyRow;
+  onClose: () => void;
+  onStatus: (v: VacancyRow, s: VacancyStatus) => void;
+  onArchive: (v: VacancyRow, archive: boolean) => void;
+}) {
   const t = useT();
   const router = useRouter();
   const panel = useRef<HTMLDivElement>(null);
@@ -225,7 +247,9 @@ function RowMenu({ at, row, onClose, onStatus }: { at: MenuAt; row: VacancyRow; 
     ...(row.status === "Draft" ? [{ label: "Сделать активной", run: () => onStatus(row, "Open") }] : []),
     ...(row.status === "Closed" ? [{ label: "Открыть снова", run: () => onStatus(row, "Open") }] : []),
     ...(row.status !== "Closed" ? [{ label: "Закрыть", run: () => onStatus(row, "Closed"), tone: "text-bad" }] : []),
-    ...(!row.onHh && row.status !== "Closed" ? [{ label: "Опубликовать на hh.uz", run: () => router.push(hhIntegrationPath) }] : []),
+    ...(row.status === "Closed" && !row.archivedAt ? [{ label: "В архив", run: () => onArchive(row, true) }] : []),
+    ...(row.archivedAt ? [{ label: "Из архива", run: () => onArchive(row, false) }] : []),
+    ...(!row.onHh && row.status !== "Closed" ? [{ label: "Связать с hh.uz", run: () => router.push(hhIntegrationPath) }] : []),
   ];
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -269,35 +293,30 @@ function menuAt(id: string, x: number, top: number, bottom: number): MenuAt {
 
 // ---------- Таблица (компьютер) ----------
 
+/*
+ * Колонки (ТЗ 04.12): вакансия, отдел, источник, город, зарплата, кандидаты, создана, синхронизация с HH, статус, действия. Ширины — у заголовков
+ * (table-fixed по первой строке); область уже 1100 px — без «Создана» (дата есть в карточке вакансии), уже 1000 — карточки.
+ */
 function VacancyTable({ rows, canManage, onMenu }: { rows: VacancyRow[]; canManage: boolean; onMenu: (m: MenuAt) => void }) {
   const t = useT();
   const router = useRouter();
   const th = "px-2 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.3px] text-ink-4";
+  const wide = "@max-[1099px]:hidden";
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-surface">
       <table className="w-full table-fixed border-collapse">
-        <colgroup>
-          <col />
-          <col className="w-[166px] @max-[1239px]:w-[124px]" />
-          <col className="w-[136px] @max-[1239px]:w-[116px]" />
-          <col className="w-[206px] @max-[1239px]:w-[188px]" />
-          <col className="w-[106px] @max-[1239px]:w-[84px]" />
-          <col className="w-[166px] @max-[1239px]:w-[124px]" />
-          <col className="w-[186px] @max-[1239px]:w-[172px] @max-[1099px]:w-[56px]" />
-          <col className="w-[58px] @max-[1239px]:w-[50px]" />
-        </colgroup>
         <thead className="bg-muted">
           <tr>
             <th scope="col" className={`${th} pl-[18px]`}>{t("Вакансия")}</th>
-            <th scope="col" className={th}>{t("Отдел")}</th>
-            <th scope="col" className={th}>{t("Статус")}</th>
-            <th scope="col" className={th}>{t("Зарплата, сум")}</th>
-            <th scope="col" className={`${th} text-right`}>{t("В работе")}</th>
-            <th scope="col" className={th}>{t("Принято")}</th>
-            <th scope="col" className={th}>
-              <span className="@max-[1099px]:sr-only">{t("Рекрутер")}</span>
-            </th>
-            <th scope="col" className={`${th} pr-[18px]`}>
+            <th scope="col" className={`${th} w-[104px]`}>{t("Отдел")}</th>
+            <th scope="col" className={`${th} w-[100px]`}>{t("Источник")}</th>
+            <th scope="col" className={`${th} w-[96px]`}>{t("Город")}</th>
+            <th scope="col" className={`${th} w-[168px] @min-[1300px]:w-[190px]`}>{t("Зарплата, сум")}</th>
+            <th scope="col" className={`${th} w-[80px] text-right`}>{t("Кандидаты")}</th>
+            <th scope="col" className={`${th} w-[88px] ${wide}`}>{t("Создана")}</th>
+            <th scope="col" className={`${th} w-[126px]`}>{t("Синхронизация")}</th>
+            <th scope="col" className={`${th} w-[104px]`}>{t("Статус")}</th>
+            <th scope="col" className={`${th} w-[48px] pr-[14px]`}>
               <span className="sr-only">{t("Действия")}</span>
             </th>
           </tr>
@@ -330,36 +349,32 @@ function VacancyTable({ rows, canManage, onMenu }: { rows: VacancyRow[]; canMana
                 </td>
                 <td className="truncate px-2 py-3 text-[13px] text-ink-2">{t(v.department)}</td>
                 <td className="px-2 py-3">
-                  <StatusPill status={v.status} />
+                  <SourceBadge source={v.source} />
                 </td>
-                <td className="truncate px-2 py-3 text-[13px] font-medium tabular-nums text-ink-2">{t(salary.key, salary.vars)}</td>
+                <td className="truncate px-2 py-3 text-[13px] text-ink-2" title={v.city ?? undefined}>{v.city ?? "—"}</td>
+                <td className="truncate px-2 py-3 text-[13px] font-medium tabular-nums text-ink-2" title={t(salary.key, salary.vars)}>{t(salary.key, salary.vars)}</td>
                 <td className="px-2 py-3 text-right">
                   <Link
                     href={candidatesOf(v.id)}
                     tabIndex={-1}
                     title={t("Кандидаты вакансии")}
-                    className={`text-[13px] font-semibold tabular-nums hover:underline ${v.active > 0 ? "text-ink" : "text-ink-4"}`}
+                    className={`block text-[13px] font-semibold tabular-nums hover:underline ${v.candidates > 0 ? "text-ink" : "text-ink-4"}`}
                   >
-                    {v.active}
+                    {v.candidates}
                   </Link>
+                  <span className="block text-[11px] tabular-nums text-ink-4">{t("в работе {n}", { n: v.active })}</span>
+                </td>
+                <td className={`px-2 py-3 text-[12px] tabular-nums text-ink-2 ${wide}`}>{day(v.createdAt)}</td>
+                <td className="px-2 py-3">
+                  <HhSyncCell v={v} />
                 </td>
                 <td className="px-2 py-3">
-                  <span className="text-[12px] font-semibold tabular-nums text-ink-2">
-                    {v.hired} / {v.headcount}
-                  </span>
-                  <Progress hired={v.hired} planned={v.headcount} />
+                  <div className="flex flex-col items-start gap-1">
+                    <StatusPill status={v.status} />
+                    {v.archivedAt && <ArchiveBadge />}
+                  </div>
                 </td>
-                <td className="px-2 py-3">
-                  {v.recruiter ? (
-                    <span className="flex min-w-0 items-center gap-2" title={v.recruiter}>
-                      <Avatar name={v.recruiter} size={26} />
-                      <span className="truncate text-[13px] text-ink-2 @max-[1099px]:sr-only">{v.recruiter}</span>
-                    </span>
-                  ) : (
-                    <span className="text-[13px] text-ink-4">—</span>
-                  )}
-                </td>
-                <td className="py-3 pl-2 pr-[18px] text-right">
+                <td className="py-3 pl-1 pr-[14px] text-right">
                   {canManage && (
                     <button
                       type="button"
@@ -393,6 +408,7 @@ function VacancyCard({ v, canManage, onMenu }: { v: VacancyRow; canManage: boole
   const salary = salaryShort(v.salaryFrom, v.salaryTo);
   const closed = v.status === "Closed";
   const meta = [t(v.department), v.city].filter(Boolean).join(" · ");
+  const hhLine = v.hhVacancyId ? (v.hhSyncError ? t(v.hhSyncError) : v.hhSyncedAt ? t("HH: сверено {when}", { when: when(v.hhSyncedAt) }) : null) : null;
 
   // Долгое нажатие (или правая кнопка мыши) — меню действий; обычное нажатие — открыть вакансию.
   const cancel = () => {
@@ -422,7 +438,7 @@ function VacancyCard({ v, canManage, onMenu }: { v: VacancyRow; canManage: boole
         }
         if (!(e.target as HTMLElement).closest("a,button")) router.push(vacancyHref(v.id));
       }}
-      className="flex cursor-pointer select-none flex-col gap-3 rounded-2xl border border-line bg-surface p-3.5 [-webkit-touch-callout:none] active:bg-muted"
+      className="flex min-w-0 cursor-pointer select-none flex-col gap-3 rounded-2xl border border-line bg-surface p-3.5 [-webkit-touch-callout:none] active:bg-muted"
     >
       <div className="flex items-start gap-3">
         <span aria-hidden className="grid size-[38px] shrink-0 place-items-center rounded-[10px] bg-muted">
@@ -435,8 +451,16 @@ function VacancyCard({ v, canManage, onMenu }: { v: VacancyRow; canManage: boole
             </Link>
           </h3>
           {meta && <p className="mt-0.5 truncate text-[12px] text-ink-3">{meta}</p>}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <SourceBadge source={v.source} />
+            <span className="text-[11px] text-ink-4">{t("создана {date}", { date: day(v.createdAt) })}</span>
+          </div>
+          {hhLine && <p className={`mt-1 truncate text-[11px] ${v.hhSyncError ? "text-bad" : "text-ink-4"}`}>{hhLine}</p>}
         </div>
-        <StatusPill status={v.status} />
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <StatusPill status={v.status} />
+          {v.archivedAt && <ArchiveBadge />}
+        </div>
       </div>
       <dl className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <div className="min-w-0 rounded-[10px] bg-muted px-2.5 py-2">
@@ -444,8 +468,11 @@ function VacancyCard({ v, canManage, onMenu }: { v: VacancyRow; canManage: boole
           <dd className="mt-0.5 truncate text-[14px] font-bold tabular-nums text-ink">{t(salary.key, salary.vars)}</dd>
         </div>
         <div className="min-w-0 rounded-[10px] bg-muted px-2.5 py-2">
-          <dt className="text-[10px] font-semibold uppercase tracking-[0.3px] text-ink-4">{t("В работе")}</dt>
-          <dd className={`mt-0.5 text-[14px] font-bold tabular-nums ${v.active > 0 ? "text-ink" : "text-ink-4"}`}>{v.active}</dd>
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.3px] text-ink-4">{t("Кандидаты")}</dt>
+          <dd className={`mt-0.5 text-[14px] font-bold tabular-nums ${v.candidates > 0 ? "text-ink" : "text-ink-4"}`}>
+            {v.candidates}
+            <span className="block text-[10px] font-medium text-ink-4">{t("в работе {n}", { n: v.active })}</span>
+          </dd>
         </div>
         <div className="min-w-0 rounded-[10px] bg-muted px-2.5 py-2">
           <dt className="text-[10px] font-semibold uppercase tracking-[0.3px] text-ink-4">{t("Принято")}</dt>
@@ -550,6 +577,7 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const status = parseStatus(params.get("status"));
+  const source = parseSource(params.get("source"));
   const department = params.get("department") ?? "";
   const [q, setQ] = useState(params.get("q") ?? "");
   const [rows, setRows] = useState<VacancyRow[] | null>(null);
@@ -559,6 +587,8 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
   const [creating, setCreating] = useState(params.get("new") === "1" && ctx.canManage);
   const [departmentsOpen, setDepartmentsOpen] = useState(false);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  const [closing, setClosing] = useState<VacancyRow | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -599,10 +629,10 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
     return () => window.removeEventListener(NEW_VACANCY, open);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const scoped = useMemo(() => sortVacancies((rows ?? []).filter((v) => matchesQuery(v, q, department))), [rows, q, department]);
+  const scoped = useMemo(() => sortVacancies((rows ?? []).filter((v) => matchesQuery(v, q, department) && matchesSource(v, source))), [rows, q, department, source]);
   const counts = useMemo(() => statusCounts(scoped), [scoped]);
   const visible = useMemo(() => scoped.filter((v) => matchesStatus(v, status)), [scoped, status]);
-  const filtered = !!(q.trim() || department || status !== "all");
+  const filtered = !!(q.trim() || department || status !== "all" || source !== "all");
   const departments = useMemo(() => {
     const present = new Set((rows ?? []).map((v) => v.departmentId));
     return ctx.departments.filter((d) => present.has(d.id) || d.id === department);
@@ -611,16 +641,33 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
 
   const reset = () => {
     setQ("");
-    setParam({ q: null, status: null, department: null });
+    setParam({ q: null, status: null, department: null, source: null });
   };
 
   const changeStatus = async (v: VacancyRow, next: VacancyStatus) => {
-    if (next === "Closed" && v.active > 0 && !confirm(t("Закрыть вакансию? Кандидаты в работе ({n}) получат отказ «вакансия закрыта».", { n: v.active }))) return;
+    if (next === "Closed") {
+      setClosing(v); // окно: отказ кандидатам в работе и «Закрыть и на HH»
+      return;
+    }
+    if (next === "Open" && (v.hhState === "archived" || v.hhState === "hidden")
+        && !confirm(t("На hh.uz вакансия в архиве: вернуть её туда можно только повторной публикацией на hh.ru (платно). Открыть вакансию в OneBase?"))) return;
     try {
       setActionError(null);
+      setNotice(null);
       await recruitmentApi.vacancyStatus(v.id, next);
       await load();
       refreshRecruitingNav();
+    } catch (e) {
+      setActionError((e as Error).message);
+    }
+  };
+
+  const changeArchive = async (v: VacancyRow, archive: boolean) => {
+    try {
+      setActionError(null);
+      await recruitmentApi.archiveVacancy(v.id, archive);
+      setNotice({ ok: true, text: archive ? "Вакансия в архиве: её кандидаты и история сохранены." : "Вакансия возвращена из архива (закрыта)." });
+      await load();
     } catch (e) {
       setActionError((e as Error).message);
     }
@@ -663,7 +710,7 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
   return (
     <div className="@container flex flex-col gap-4 max-md:gap-3.5">
       {/* Компьютер и планшет: поиск, статус, отдел, «Новая вакансия». */}
-      <div className="flex flex-wrap items-center gap-2.5 max-md:hidden @min-[1000px]:flex-nowrap">
+      <div className="flex flex-wrap items-center gap-2.5 max-md:hidden">
         {search(false)}
         <div className="order-3 @min-[1000px]:order-2">
           <StatusFilters value={status} counts={counts} onChange={(s) => setParam({ status: s === "all" ? null : s })} />
@@ -685,6 +732,22 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
           </select>
           <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-ink-3" />
         </label>
+        <label className="relative order-5 flex h-10 shrink-0 items-center @min-[1000px]:order-3">
+          <span className="sr-only">{t("Источник")}</span>
+          <Globe aria-hidden className="pointer-events-none absolute left-3 size-4 text-ink-3" />
+          <select
+            value={source}
+            onChange={(e) => setParam({ source: e.target.value === "all" ? null : e.target.value })}
+            className="h-full appearance-none rounded-[10px] border border-line bg-surface pl-9 pr-9 text-[13px] font-medium text-ink-2 outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+          >
+            {SOURCES.map((x) => (
+              <option key={x.key} value={x.key}>
+                {t(x.label)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-ink-3" />
+        </label>
         {ctx.canManage && (
           <div className="order-2 ml-auto @min-[1000px]:order-4">
             <NewVacancyButton />
@@ -696,6 +759,20 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
       <div className="flex flex-col gap-3.5 md:hidden">
         {search(true)}
         <StatusFilters value={status} counts={counts} onChange={(s) => setParam({ status: s === "all" ? null : s })} mobile />
+        <div role="radiogroup" aria-label={t("Источник")} className="-mt-1.5 flex gap-[5px]">
+          {SOURCES.map((x) => (
+            <button
+              key={x.key}
+              type="button"
+              role="radio"
+              aria-checked={source === x.key}
+              onClick={() => setParam({ source: x.key === "all" ? null : x.key })}
+              className={`rounded-[10px] border px-2.5 py-[5px] text-[12px] font-semibold ${source === x.key ? "border-transparent bg-accent-soft text-accent-strong" : "border-line bg-surface text-ink-2"}`}
+            >
+              {t(x.label)}
+            </button>
+          ))}
+        </div>
         {department && (
           <button
             type="button"
@@ -706,6 +783,15 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
           </button>
         )}
       </div>
+
+      {notice && (
+        <div role="status" className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${notice.ok ? "border-ok/25 bg-ok-soft" : "border-bad/25 bg-bad-soft"}`}>
+          <p className={`min-w-0 flex-1 text-[13px] ${notice.ok ? "text-ok" : "text-bad"}`}>{t(notice.text)}</p>
+          <button type="button" onClick={() => setNotice(null)} className="text-[13px] font-semibold text-ink-3 hover:text-ink">
+            {t("Закрыть")}
+          </button>
+        </div>
+      )}
 
       {(loadError || actionError) && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-bad/25 bg-bad-soft px-4 py-3">
@@ -746,7 +832,20 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
         </>
       )}
 
-      {menu && menuRow && <RowMenu at={menu} row={menuRow} onClose={closeMenu} onStatus={(v, s) => void changeStatus(v, s)} />}
+      {menu && menuRow && (
+        <RowMenu at={menu} row={menuRow} onClose={closeMenu} onStatus={(v, s) => void changeStatus(v, s)} onArchive={(v, a) => void changeArchive(v, a)} />
+      )}
+
+      <CloseVacancyDialog
+        vacancy={closing}
+        onClose={() => setClosing(null)}
+        onDone={(result) => {
+          setClosing(null);
+          setNotice(result);
+          void load();
+          refreshRecruitingNav();
+        }}
+      />
 
       <Sheet open={departmentsOpen} onClose={() => setDepartmentsOpen(false)} title={t("Отдел")}>
         <div role="radiogroup" aria-label={t("Отдел")} className="flex flex-col pb-2">

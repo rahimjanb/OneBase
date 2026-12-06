@@ -20,8 +20,14 @@ public enum LossOwner
 /// </summary>
 public static class OutstockMath
 {
-    /// <summary>Товар «есть», если утром на складе больше этого веса.</summary>
-    public const decimal PresenceKg = 0.5m;
+    /// <summary>
+    /// Товар «есть», если утром на складе больше этого веса; 10 кг и меньше — «в нуле» (у дилера и у завода). Как «Полевой контроль» с
+    /// 30.10.2026 (ZERO_KG, было 0,5): пара коробок на складе — это уже нехватка для продаж.
+    /// </summary>
+    public const decimal PresenceKg = 10m;
+
+    /// <summary>Сколько дней до дня без товара у дилера смотрим на склад завода: товар, появившийся на заводе позже, дилер получить не успел бы.</summary>
+    public const int FactoryLeadDays = 2;
 
     /// <summary>Ядро потерь — пары, которые набирают эту долю всех потерь.</summary>
     public const decimal CoreShare = 0.8m;
@@ -35,11 +41,23 @@ public static class OutstockMath
     /// и день помечается, но сам ход назад продолжается от отрицательного остатка — иначе один сдвиг проводки стирал бы весь
     /// предшествующий аутсток («Полевой контроль»: минус → 0 только на экране).
     /// </summary>
-    public static (decimal[] Morning, bool[] Negative) Reconstruct(decimal snapshotKg, IReadOnlyList<decimal> sold, IReadOnlyList<decimal> received)
+    public static (decimal[] Morning, bool[] Negative) Reconstruct(decimal snapshotKg, IReadOnlyList<decimal> sold, IReadOnlyList<decimal> received) =>
+        Reconstruct(snapshotKg, sold, received, null);
+
+    /// <summary>
+    /// То же с опорами: anchors[i] — утро дня i, известное по своему снимку (StockMornings), null — дня в истории нет. Утро с опорой
+    /// берётся как есть, и ход назад к предыдущим дням идёт уже от него: ошибка (например, выпуск завода, которого нет в перемещениях)
+    /// не копится через весь месяц, а живёт только до ближайшего записанного утра.
+    /// </summary>
+    public static (decimal[] Morning, bool[] Negative) Reconstruct(
+        decimal snapshotKg,
+        IReadOnlyList<decimal> sold,
+        IReadOnlyList<decimal> received,
+        IReadOnlyList<decimal?>? anchors)
     {
-        if (sold.Count != received.Count)
+        if (sold.Count != received.Count || anchors is not null && anchors.Count != sold.Count)
         {
-            throw new ArgumentException("У продаж и прихода должно быть одинаковое число дней.");
+            throw new ArgumentException("У продаж, прихода и опор должно быть одинаковое число дней.");
         }
 
         var n = sold.Count;
@@ -48,7 +66,7 @@ public static class OutstockMath
         var evening = snapshotKg;
         for (var i = n - 1; i >= 0; i--)
         {
-            var m = evening + sold[i] - received[i];
+            var m = anchors?[i] ?? evening + sold[i] - received[i];
             negative[i] = m < 0;
             morning[i] = Math.Max(0, m);
             evening = m;
@@ -65,9 +83,28 @@ public static class OutstockMath
     /// </summary>
     public static bool ReceiptCounts(DateTime? acceptedAt, DateTime snapshotLocal) => acceptedAt is { } at && at <= snapshotLocal;
 
-    /// <summary>Чья потеря в день без товара: на заводе было больше 0,5 кг — дилера; не больше — завода; нет данных по заводу — неизвестно.</summary>
-    public static LossOwner Blame(decimal? factoryMorningKg) =>
-        factoryMorningKg is not { } f ? LossOwner.Unknown : InStock(f) ? LossOwner.Dealer : LossOwner.Factory;
+    /// <summary>
+    /// Чья потеря в день day без товара у дилера (как «Полевой контроль» и книга компенсации): на заводе товар был (больше <see cref="PresenceKg"/>)
+    /// и в этот день, и за <see cref="FactoryLeadDays"/> дня до него — потеря дилера; хоть в один из этих дней на заводе не было — завода (дилер
+    /// не успел бы получить); дней до начала периода не смотрим. Нет данных склада завода по товару — неизвестно.
+    /// </summary>
+    public static LossOwner Blame(IReadOnlyList<decimal>? factoryMorningKg, int day)
+    {
+        if (factoryMorningKg is null)
+        {
+            return LossOwner.Unknown;
+        }
+
+        for (var d = day; d >= Math.Max(0, day - FactoryLeadDays); d--)
+        {
+            if (d < factoryMorningKg.Count && !InStock(factoryMorningKg[d]))
+            {
+                return LossOwner.Factory;
+            }
+        }
+
+        return LossOwner.Dealer;
+    }
 
     /// <summary>Упущено, кг = дней в нуле × (продажи за период ÷ дней периода).</summary>
     public static decimal LostKg(int zeroDays, decimal periodKg, int periodDays) =>

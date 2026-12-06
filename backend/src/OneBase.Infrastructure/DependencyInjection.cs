@@ -119,6 +119,8 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Sales.Stock.StockService>();
         services.AddScoped<OneBase.Application.Sales.Stock.OutstockService>();
         services.AddScoped<OneBase.Application.Sales.Primary.PrimaryService>();
+        // График отгрузок постоянным дилерам: дни машин, рейсы, состав по товарам и «Производству» (первичка + остатки).
+        services.AddScoped<OneBase.Application.Sales.Primary.ShipmentScheduleService>();
         services.AddScoped<OneBase.Application.Sales.SkuSales.SkuSalesService>();
         services.AddScoped<OneBase.Application.Sales.Promo.PromoService>();
         services.AddScoped<OneBase.Application.Sales.Dmp.DmpService>();
@@ -343,6 +345,7 @@ public static class DependencyInjection
         services.AddScoped<Recruitment.HhSearchStore>();
         services.AddScoped<Recruitment.HhSearchRunner>();
         services.AddScoped<Recruitment.HhMatchAnalysis>();
+        services.AddScoped<Recruitment.HhMatchEvaluator>();
         services.AddScoped<Recruitment.HhProspects>();
         services.AddScoped<Recruitment.HhContacts>();
         services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, Recruitment.HhMatchAnalysisJob>();

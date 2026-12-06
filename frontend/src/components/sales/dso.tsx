@@ -105,7 +105,7 @@ function Dealers({ data }: { data: DsoView }) {
     ]);
 
   return (
-    <Section title={t("Дилеры")} hint={t("нажмите на дилера — неоплаченные отгрузки и когда ждать оплату; * — норма не задана, взята {n} дн.", { n: data.defaultNorm })} actions={<CopyButton onCopy={copy} />}>
+    <Section title={t("Дилеры")} hint={t("нажмите на дилера — неоплаченные отгрузки и когда ждать оплату; * — норма не задана, взята {n} дн.", { n: data.defaultNorm })} actions={<CopyButton onCopy={copy} excel={t("Дилеры")} />}>
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-max border-collapse text-sm">
           <thead>
@@ -330,7 +330,7 @@ function Forecast({ weeks, title }: { weeks: DsoWeek[]; title: string }) {
     <Section
       title={t(title)}
       hint={t("по норме — срок по договору; по темпу — по фактическому DSO дилера")}
-      actions={<CopyButton onCopy={copy} />}
+      actions={<CopyButton onCopy={copy} excel={t(title)} />}
     >
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <WeeksTable weeks={weeks} t={t} />
@@ -385,7 +385,7 @@ function Channels({ data }: { data: DsoView }) {
               </option>
             ))}
           </select>
-          <CopyButton onCopy={copy} />
+          <CopyButton onCopy={copy} excel={t("Отгрузки и поступления по каналам")} />
         </>
       }
     >
@@ -471,7 +471,7 @@ function PayByMonth({ data }: { data: DsoView }) {
   const label = (m: DsoPayMonth) => `${monthShort(m.month, t)} ${m.year}`;
   const copy = () => tsv([[t("Месяц"), t("Касса"), t("Банк"), t("Итого")], ...data.payMonths.map((m) => [label(m), m.cash, m.bank, m.cash + m.bank])]);
   return (
-    <Section title={t("Оплаты по месяцам: касса и банк")} hint={t("Kassa Bank — поступления от контрагентов; синим — касса (наличные)")} actions={<CopyButton onCopy={copy} />}>
+    <Section title={t("Оплаты по месяцам: касса и банк")} hint={t("Kassa Bank — поступления от контрагентов; синим — касса (наличные)")} actions={<CopyButton onCopy={copy} excel={t("Оплаты по месяцам: касса и банк")} />}>
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-max border-collapse text-sm">
           <SplitHead first="Месяц" />
@@ -518,7 +518,7 @@ function PayByDealer({ data }: { data: DsoView }) {
               </option>
             ))}
           </select>
-          <CopyButton onCopy={copy} />
+          <CopyButton onCopy={copy} excel={t("Оплаты по контрагентам: касса и банк")} />
         </>
       }
     >
@@ -552,7 +552,7 @@ function OpenShipments({ data }: { data: DsoView }) {
       ...items.map((i) => [i.dealer, date(i.date), i.amount, i.remaining, i.age, i.due ? date(i.due) : "", i.late > 0 ? i.late : "", date(i.expected)]),
     ]);
   return (
-    <Section title={t("Неоплаченные отгрузки")} hint={t("дилеры со сроком, по сроку оплаты; красным — срок по норме прошёл")} actions={<CopyButton onCopy={copy} />}>
+    <Section title={t("Неоплаченные отгрузки")} hint={t("дилеры со сроком, по сроку оплаты; красным — срок по норме прошёл")} actions={<CopyButton onCopy={copy} excel={t("Неоплаченные отгрузки")} />}>
       <div className="max-h-[560px] overflow-auto">
         <OpenTable items={items} gone={false} asOf={data.asOf} t={t} dealer />
       </div>

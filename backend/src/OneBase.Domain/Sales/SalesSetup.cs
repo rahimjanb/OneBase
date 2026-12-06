@@ -106,6 +106,22 @@ public class SalesRegionPlan : Entity
 }
 
 /// <summary>
+/// План региона-канала вторички (Sales:ChannelRegions: «Сети», «Урикзор»), кг за месяц — как SalesRegionPlan, но у канала нет строки в
+/// sales."Regions": ChannelId — его постоянный id (SalesStructure.ChannelRegionId из названия), Channel — название на момент записи.
+/// Загружается тем же планом регионов (Data Manager), в отчётах — только за закрытые месяцы, как и факт канала.
+/// </summary>
+public class SalesChannelPlan : Entity
+{
+    public Guid ChannelId { get; set; }
+    public required string Channel { get; set; }
+    public PlanKind Kind { get; set; }
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public long? CategoryId { get; set; }
+    public decimal PlanKg { get; set; }
+}
+
+/// <summary>
 /// План «Завод» на всю страну: кг категории отчёта за месяц (CategoryId — первый тип товара категории, как в SalesRegionPlan). Завод задаёт
 /// план так, без регионов; по регионам он раскладывается по плану РОП (SalesPlans.Cascade). Ведётся в «Настройках продаж».
 /// </summary>

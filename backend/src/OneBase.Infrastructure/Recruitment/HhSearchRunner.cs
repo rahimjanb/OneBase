@@ -55,6 +55,7 @@ public sealed class HhSearchRunner(
     HhService hh,
     HhSearchStore store,
     HhMatchAnalysis analysis,
+    HhMatchEvaluator evaluator,
     IEnumerable<IHhQueryWriter> writers,
     RecruitmentExceptions exceptions,
     UserNotifier notifier,
@@ -395,6 +396,9 @@ public sealed class HhSearchRunner(
             }
         }
 
+        // Отраслевой анализ по правилам — сразу и бесплатно (без AI): новые и изменившиеся соответствия получают процент, группу и допуск.
+        await evaluator.EvaluateVacancyAsync(vacancy.Id, ct);
+
         // AI-оценка ждущих соответствий вакансии — в очередь (с разрешением на данные HH, в пределах чисел на запуск и в сутки).
         var queued = await analysis.QueueVacancyAsync(vacancy.Id, ct);
         run.Analyzed += queued;
@@ -410,12 +414,15 @@ public sealed class HhSearchRunner(
     private async Task<HhResumeQuery?> QueryAsync(Vacancy vacancy, HhVacancySearch config, CancellationToken ct)
     {
         var hash = HhSearchRules.VacancyHash(vacancy);
-        if (HhSearchRules.Query(config.QueryJson) is { } saved && (config.QueryOrigin == "hr" || config.QuerySourceHash == hash))
+        var saved = HhSearchRules.Query(config.QueryJson) is { } q && (config.QueryOrigin == "hr" || config.QuerySourceHash == hash) ? q : null;
+        // Профиль компетенций от AI — тем же вызовом, что и запрос поиска (один платный вызов на версию описания вакансии).
+        var needProfile = writers.Any() && await evaluator.NeedsAiProfileAsync(vacancy, config, ct);
+        if (saved is not null && !needProfile)
         {
             return saved;
         }
 
-        var area = await hh.AreaIdAsync(vacancy.City, ct);
+        var area = saved is null ? await hh.AreaIdAsync(vacancy.City, ct) : null;
         HhResumeQuery? query = null;
         var origin = "rules";
         if (writers.FirstOrDefault() is { } writer)
@@ -424,6 +431,20 @@ public sealed class HhSearchRunner(
             {
                 var department = await db.Departments.AsNoTracking().Where(d => d.Id == vacancy.DepartmentId).Select(d => d.Name).FirstOrDefaultAsync(ct);
                 var draft = await writer.WriteAsync(HhMatchRules.Brief(vacancy, department), ct);
+                if (draft.Profile is { } profile)
+                {
+                    await evaluator.SaveAiProfileAsync(vacancy, profile, ct);
+                }
+                else if (needProfile)
+                {
+                    await evaluator.MarkAiProfileTriedAsync(vacancy, ct);
+                }
+
+                if (saved is not null)
+                {
+                    return saved;
+                }
+
                 if (HhMatchRules.AiQuery(draft, area) is { } ai)
                 {
                     (query, origin) = (HhSearchRules.ValidQuery(ai), "ai");
@@ -432,7 +453,16 @@ public sealed class HhSearchRunner(
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogInformation("HH: AI-запрос поиска для {Vacancy} не составлен — по названию ({Error})", vacancy.Code, ex.Message);
+                if (needProfile)
+                {
+                    await evaluator.MarkAiProfileTriedAsync(vacancy, ct); // без повторных платных вызовов каждый час; повтор — кнопкой HR
+                }
             }
+        }
+
+        if (saved is not null)
+        {
+            return saved; // AI-профиль не составился — запрос остаётся прежним
         }
 
         query ??= HhSearchRules.RulesQuery(vacancy.Title, area);
@@ -495,14 +525,14 @@ public sealed class HhSearchRunner(
         }
 
         var users = await ((IAppDbContext)db).ActiveUsersWithAsync(Permissions.HrRecruitmentManage, ct);
-        var body = string.Join("\n", withNew.Select(d => $"{d.Code} · {d.Title} — {d.New}"));
+        var body = string.Join("\n", withNew.Select(d => $"{d.Title} — {d.New}"));
         var link = withNew.Count == 1 ? $"/hr/recruitment/hh-search?vacancy={withNew[0].VacancyId}" : "/hr/recruitment/hh-search?status=new";
         foreach (var user in users)
         {
             notifier.Notify(user, UserNotificationKind.RecruitmentAlert, $"HH: найдено новых кандидатов — {run.New}", body, link, clock.GetUtcNow());
             foreach (var d in withNew.Where(d => configs.GetValueOrDefault(d.VacancyId)?.Priority == true))
             {
-                notifier.Notify(user, UserNotificationKind.RecruitmentAlert, $"HH: новые кандидаты по приоритетной вакансии {d.Code}",
+                notifier.Notify(user, UserNotificationKind.RecruitmentAlert, $"HH: новые кандидаты по приоритетной вакансии «{d.Title}»",
                     $"{d.Title} — новых {d.New}", $"/hr/recruitment/hh-search?vacancy={d.VacancyId}", clock.GetUtcNow());
             }
         }

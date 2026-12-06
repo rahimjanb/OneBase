@@ -139,13 +139,15 @@ public static class OutstockScope
 }
 
 /// <summary>Запрос страницы: месяц (пусто — последний закрытый), регион области, ТОП/все/кроме, категории, регион календаря.</summary>
+/// <summary>Allowed — регионы охвата РМ (id; null — вся организация): пары, списки, итоги и выводы — только по ним, как сборка РМ «Полевого контроля».</summary>
 public sealed record OutstockQuery(
     int? Year = null,
     int? Month = null,
     string? RegionId = null,
     string? Scope = null,
     IReadOnlyList<string>? Categories = null,
-    string? CalendarRegionId = null);
+    string? CalendarRegionId = null,
+    IReadOnlySet<string>? Allowed = null);
 
 /// <summary>
 /// Страница аутстока. Calendar — пары региона CalendarRegionId для календаря по дням (итоги и таблицы при этом остаются по области);
@@ -176,7 +178,8 @@ public sealed record OutstockView(
     OutstockMatrix Matrix,
     OutstockInsights Insights,
     string? CalendarRegionId,
-    IReadOnlyList<OutstockPair> Calendar);
+    IReadOnlyList<OutstockPair> Calendar,
+    int FactoryHistoryDays = 0);
 
 /// <summary>Восстановленный месяц целиком — все пары с продажами по всем регионам; регион, ТОП и категории накладываются сверху без пересчёта.</summary>
 public sealed record OutstockBase(
@@ -192,7 +195,8 @@ public sealed record OutstockBase(
     bool TopConfigured,
     string TopHint,
     IReadOnlyList<OutstockRegionRef> Regions,
-    IReadOnlyList<OutstockPair> Pairs);
+    IReadOnlyList<OutstockPair> Pairs,
+    int FactoryHistoryDays = 0);
 
 /// <summary>
 /// Аутсток за месяц — по умолчанию за последний закрытый (месяц перед месяцем снимка остатков). Остаток дилера по дням
@@ -225,7 +229,9 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
     /// <summary>Область страницы поверх восстановленного месяца: регион, ТОП/все/кроме ТОПа, выбранные категории; календарь — отдельным регионом.</summary>
     public static OutstockView Compose(OutstockBase b, OutstockQuery q)
     {
-        var regionId = string.IsNullOrEmpty(q.RegionId) ? null : q.RegionId;
+        var allowed = q.Allowed;
+        bool Own(string region) => allowed is null || allowed.Contains(region);
+        var regionId = string.IsNullOrEmpty(q.RegionId) || !Own(q.RegionId) ? null : q.RegionId;
         var s = b.TopConfigured
             ? q.Scope switch { OutstockScope.All => OutstockScope.All, OutstockScope.Rest => OutstockScope.Rest, _ => OutstockScope.Top }
             : OutstockScope.All;
@@ -233,7 +239,7 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
         var dealerOf = b.Regions.ToDictionary(r => r.Id, r => r.Dealer);
 
         var scoped = b.Pairs
-            .Where(p => (regionId is null || p.RegionId == regionId) && (s == OutstockScope.All || p.Top == (s == OutstockScope.Top)))
+            .Where(p => Own(p.RegionId) && (regionId is null || p.RegionId == regionId) && (s == OutstockScope.All || p.Top == (s == OutstockScope.Top)))
             .ToList();
 
         // Карточки категорий — до фильтра по категориям: по ним и выбирают. Показываются все категории с потерями.
@@ -350,7 +356,7 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
             .ToList();
         var matrix = new OutstockMatrix(cats, rows, cats.Select((_, i) => rows.Sum(r => r.Sum[i])).ToList(), cats.Select((_, i) => rows.Sum(r => r.Kg[i])).ToList());
 
-        var calendarRegion = string.IsNullOrEmpty(q.CalendarRegionId) ? null : q.CalendarRegionId;
+        var calendarRegion = string.IsNullOrEmpty(q.CalendarRegionId) || !Own(q.CalendarRegionId) ? null : q.CalendarRegionId;
         IReadOnlyList<OutstockPair> calendar = calendarRegion is null ? [] : withLoss.Where(p => p.RegionId == calendarRegion).ToList();
 
         return new OutstockView(
@@ -369,7 +375,7 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
             b.TopConfigured,
             b.TopHint,
             b.FactoryKnown,
-            b.Regions,
+            allowed is null ? b.Regions : b.Regions.Where(r => Own(r.Id)).ToList(),
             totals,
             categories,
             withLoss, // пары без дней в нуле — только в итогах и группах, в списке они не нужны
@@ -378,7 +384,8 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
             matrix,
             Insights(byRegion, byProduct, categories, selected, ordered, totals),
             calendarRegion,
-            calendar);
+            calendar,
+            b.FactoryHistoryDays);
     }
 
     /// <summary>Цифры «Выводов» по отфильтрованным парам: регион с самой большой потерей, худший по доле, категория, товар, ядро, доля дилера.</summary>
@@ -539,6 +546,10 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
         }
 
         bool InRange(DateOnly d) => d >= monthStart && d <= snapshotDate;
+
+        // Свои утренние снимки склада завода (StockMornings): опоры хода назад — в записанные дни утро завода известно, а не восстановлено.
+        var factoryMornings = factoryStock is { } fsId ? await StockMornings.LoadAsync(db, fsId, monthStart, snapshotDate, ct) : StockMorningSeries.Empty;
+        var factoryHistoryDays = factoryMornings.Days.Count(d => d <= to);
         foreach (var t in transfers)
         {
             var when = t.GivenAt ?? t.AcceptedAt ?? t.CreatedAt;
@@ -604,14 +615,38 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
             }
 
             var stock = factoryStock is { } fs ? snapshot.KgOf(productId, fs) : null;
-            var known = factoryKnown && (stock is not null && stock != 0 || factoryOut.ContainsKey(productId) || factoryIn.ContainsKey(productId));
+            var anchors = FactoryAnchors(productId);
+            var known = factoryKnown && (stock is not null && stock != 0 || factoryOut.ContainsKey(productId) || factoryIn.ContainsKey(productId)
+                                         || anchors is not null && anchors.Any(a => a is > 0));
             decimal[]? morning = null;
             if (known)
             {
-                (morning, _) = OutstockMath.Reconstruct(stock ?? 0, factoryOut.GetValueOrDefault(productId) ?? new decimal[n], factoryIn.GetValueOrDefault(productId) ?? new decimal[n]);
+                (morning, _) = OutstockMath.Reconstruct(
+                    stock ?? 0,
+                    factoryOut.GetValueOrDefault(productId) ?? new decimal[n],
+                    factoryIn.GetValueOrDefault(productId) ?? new decimal[n],
+                    anchors);
             }
 
             return factoryMorning[productId] = morning;
+        }
+
+        // Утро завода по дням из своих снимков, кг; null — снимков в периоде нет или у товара нет веса единицы.
+        decimal?[]? FactoryAnchors(long productId)
+        {
+            var unitKg = snapshot.Products.GetValueOrDefault(productId)?.UnitKg;
+            if (factoryMornings.Days.Count == 0 || unitKg is null)
+            {
+                return null;
+            }
+
+            var anchors = new decimal?[n];
+            for (var i = 0; i < n; i++)
+            {
+                anchors[i] = factoryMornings.PiecesOf(monthStart.AddDays(i), productId) is { } pieces ? StockMath.Kg(pieces, unitKg) : null;
+            }
+
+            return anchors;
         }
 
         var regionName = regions.ToDictionary(r => r.Id, r => r.Name);
@@ -649,7 +684,7 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
                 }
 
                 zero++;
-                switch (OutstockMath.Blame(factory?[i]))
+                switch (OutstockMath.Blame(factory, i))
                 {
                     case LossOwner.Dealer:
                         dealer++;
@@ -701,6 +736,6 @@ public sealed class OutstockService(IAppDbContext db, SalesOptions options, IMem
         var withSales = pairs.Select(p => p.RegionId).ToHashSet();
         regions = regions.Where(r => withSales.Contains(r.Id)).ToList();
 
-        return new OutstockBase(year, month, monthStart, to, analyzed, daysInMonth, snapshotDate, snapshot.SyncedAt, factoryKnown, topConfigured, topHint, regions, pairs);
+        return new OutstockBase(year, month, monthStart, to, analyzed, daysInMonth, snapshotDate, snapshot.SyncedAt, factoryKnown, topConfigured, topHint, regions, pairs, factoryHistoryDays);
     }
 }

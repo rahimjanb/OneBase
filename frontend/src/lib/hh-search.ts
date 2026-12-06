@@ -39,9 +39,13 @@ export type SearchSettings = {
   criteria: Criterion[];
   ranges: Record<string, { min: number; max: number }>;
   canManage: boolean;
+  company: CompanyProfile | null;
+  taxonomy: Taxonomy | null;
 };
 
-export type SettingsInput = Partial<Omit<SearchSettings, "lastRunAt" | "lastSuccessAt" | "nextRunAt" | "connected" | "hhEnabled" | "aiOnHhData" | "access" | "runningId" | "criteria" | "ranges" | "canManage">>;
+export type SettingsInput = Partial<
+  Omit<SearchSettings, "lastRunAt" | "lastSuccessAt" | "nextRunAt" | "connected" | "hhEnabled" | "aiOnHhData" | "access" | "runningId" | "criteria" | "ranges" | "canManage" | "company" | "taxonomy">
+> & { companyProducts?: string[]; companyChannels?: string[]; companyModel?: string };
 
 export type SearchText = { text: string; logic: string; field: string; period: string };
 
@@ -79,6 +83,11 @@ export type VacancySearch = {
   lastUpdated: number;
   lastError: string | null;
   matches: number;
+  profile: VacancyProfile | null;
+  profileOrigin: "rules" | "ai" | "hr" | "auto" | null;
+  profileBuiltAt: string | null;
+  thresholds: MatchThresholds;
+  defaultThresholds: boolean;
 };
 
 export type RunVacancy = { vacancyId: string; code: string; title: string; status: string; found: number; new: number; updated: number; full: number; error: string | null };
@@ -119,6 +128,12 @@ export type MatchBrief = {
   summary: string | null;
   recommendation: string | null;
   review: "New" | "Shortlisted" | "Rejected" | "Added";
+  group: MatchGroup | null;
+  eligibility: Eligibility | null;
+  industryScore: number | null;
+  confidence: number | null;
+  lastIndustry: string | null;
+  whyShort: string | null;
 };
 
 export type ProspectRow = {
@@ -216,7 +231,20 @@ export type MatchDetails = {
   salary: SalaryComparison;
 };
 
-export type ScoreVersion = { version: number; score: number; completeness: number; unconfirmed: number; basis: string; model: string | null; createdAt: string };
+export type ScoreVersion = {
+  version: number;
+  score: number;
+  completeness: number;
+  unconfirmed: number;
+  basis: string;
+  model: string | null;
+  createdAt: string;
+  group: MatchGroup | null;
+  eligibility: Eligibility | null;
+  eligibilityReason: string | null;
+  industryScore: number | null;
+  confidence: number | null;
+};
 
 export type MatchView = MatchBrief & {
   vacancyCity: string | null;
@@ -236,6 +264,14 @@ export type MatchView = MatchBrief & {
   firstFoundAt: string;
   searchRank: number | null;
   history: ScoreVersion[];
+  breakdown: Breakdown | null;
+  eligibilityReason: string | null;
+  decision: "approve" | "reject" | null;
+  decisionNote: string | null;
+  decisionAt: string | null;
+  decisionBy: string | null;
+  reviewReason: string | null;
+  profile: VacancyProfile | null;
 };
 
 export type Job = { company: string | null; position: string | null; start: string | null; end: string | null; description: string | null; industry: string | null; area: string | null };
@@ -276,7 +312,7 @@ export type ResumeEntry = { id: string; resumeId: string; full: boolean; fullFet
 
 export type ProspectContacts = { firstName: string | null; lastName: string | null; middleName: string | null; contacts: { kind: string; value: string | null; verified: boolean }[]; sites: string[]; fullName: string | null };
 
-export type ProspectEvent = { at: string; kind: string; actor: string | null; vacancyCode: string | null; text: string | null };
+export type ProspectEvent = { at: string; kind: string; actor: string | null; vacancyCode: string | null; vacancyTitle: string | null; text: string | null };
 
 export type ContactOpening = {
   id: string;
@@ -287,6 +323,7 @@ export type ContactOpening = {
   title: string | null;
   resumeId: string;
   vacancyCode: string | null;
+  vacancyTitle: string | null;
   error: string | null;
   completedAt: string | null;
 };
@@ -309,6 +346,10 @@ export type ContactQuote = {
   canOpen: boolean;
   blocked: string | null;
   alreadyOpened: boolean;
+  eligibility: Eligibility | null;
+  eligibilityReason: string | null;
+  group: MatchGroup | null;
+  confidence: number | null;
 };
 
 export type ContactResult = { status: "Opened" | "Failed" | "Uncertain"; message: string; contacts: ProspectContacts | null };
@@ -358,7 +399,207 @@ export type ProspectFilters = {
   status?: string;
   sort?: string;
   page?: number;
+  group?: string;
+  eligibility?: string;
 };
+
+// ---------- Отраслевой анализ (Match Score, допуск к платным контактам) ----------
+
+export type MatchGroup = "A" | "B" | "C" | "D";
+export type Eligibility = "eligible" | "needs_review" | "not_eligible" | "insufficient_data" | "already_unlocked";
+
+export type Evidence = { source: string; text: string; verified: boolean };
+export type ProfileTag = { code: string; label: string; evidence: Evidence[] };
+export type MatchReason = { template: string; params: Record<string, string>; text: string };
+
+export type CandidateJobProfile = {
+  index: number;
+  company: string | null;
+  position: string | null;
+  start: string | null;
+  end: string | null;
+  months: number | null;
+  role: string;
+  products: ProfileTag[];
+  channels: ProfileTag[];
+  model: string | null;
+  duties: string[];
+  teamSize: number | null;
+  management: Evidence[];
+  results: Evidence[];
+  hhIndustry: string | null;
+  area: string | null;
+  recent: boolean;
+  hasDescription: boolean;
+};
+
+export type CandidateIndustryProfile = {
+  jobs: CandidateJobProfile[];
+  lastIndustry: string | null;
+  products: string[];
+  channels: string[];
+  models: string[];
+  salesType: string | null;
+  managementMonths: number;
+  maxTeamSize: number | null;
+  skills: string[];
+  skillEvidence: Evidence[];
+  results: Evidence[];
+  full: boolean;
+  unknown: string[];
+};
+
+export type CriterionScore = {
+  code: string;
+  label: string;
+  weight: number;
+  state: "scored" | "unknown" | "na";
+  ratio: number | null;
+  points: number;
+  source: string;
+  strength: number;
+  evidence: Evidence[];
+  note: string | null;
+};
+
+export type IndustryCompatibility = {
+  score: number | null;
+  products: number | null;
+  channels: number | null;
+  model: number | null;
+  level: string;
+  adaptation: string;
+  relevantMonths: number;
+  knockOut: boolean;
+};
+
+export type MatchThresholds = { highly: number; recommended: number; review: number; minConfidence: number };
+
+export type Breakdown = {
+  score: number;
+  group: MatchGroup;
+  confidence: number;
+  industryMatch: number | null;
+  skillsMatch: number | null;
+  experienceMatch: number | null;
+  dutiesMatch: number | null;
+  managementMatch: number | null;
+  channelMatch: number | null;
+  criteria: CriterionScore[];
+  industry: IndustryCompatibility;
+  candidate: CandidateIndustryProfile;
+  why: MatchReason[];
+  strengths: MatchReason[];
+  gaps: MatchReason[];
+  lowReasons: MatchReason[];
+  eligibility: Eligibility;
+  eligibilityReason: MatchReason;
+  basis: "ai" | "rules";
+  engineVersion: number;
+  thresholds: MatchThresholds;
+};
+
+export type VacancyProfile = {
+  role: string;
+  title: string;
+  department: string | null;
+  products: string[];
+  channels: string[];
+  model: string | null;
+  salesType: string | null;
+  audience: string | null;
+  geography: string | null;
+  duties: string[];
+  mustSkills: string[];
+  skillTerms: string[];
+  preferredExperience: string[];
+  managementRequired: boolean;
+  requiredMonths: number;
+  technical: string[];
+  critical: string[];
+  origin: string;
+  weights: Record<string, number>;
+  evidence: Evidence[];
+};
+
+export type ProfileInput = {
+  role?: string;
+  products?: string[];
+  channels?: string[];
+  model?: string;
+  managementRequired?: boolean;
+  requiredMonths?: number;
+  duties?: string[];
+  mustSkills?: string[];
+  critical?: string[];
+};
+
+export type TaxonomyItem = { code: string; label: string; group: string };
+export type Taxonomy = { roles: TaxonomyItem[]; products: TaxonomyItem[]; channels: TaxonomyItem[]; models: TaxonomyItem[]; duties: TaxonomyItem[]; skills: TaxonomyItem[] };
+export type CompanyProfile = { products: string[]; channels: string[]; model: string | null };
+
+export type FeedbackGroup = { group: MatchGroup; label: string; total: number; shortlisted: number; rejected: number; added: number; interview: number; offer: number; hired: number };
+export type FeedbackCount = { code: string; label: string; count: number };
+export type Feedback = { vacancyId: string | null; groups: FeedbackGroup[]; reasons: FeedbackCount[]; eligibility: FeedbackCount[]; suggestions: MatchReason[] };
+
+export const groupLabel: Record<MatchGroup, string> = { A: "Highly Recommended", B: "Recommended", C: "Needs Review", D: "Low Match" };
+export const groupHint: Record<MatchGroup, string> = {
+  A: "сильное профессиональное и отраслевое соответствие",
+  B: "подходит, есть отдельные пробелы",
+  C: "нужно дополнительное изучение HR",
+  D: "низкая совместимость — платные контакты не предлагаются",
+};
+export const groupTone: Record<MatchGroup, Tone> = { A: "ok", B: "accent", C: "warn", D: "bad" };
+
+export const eligibilityLabel: Record<Eligibility, string> = {
+  eligible: "можно рассматривать открытие контакта",
+  needs_review: "нужна проверка HR",
+  not_eligible: "низкое соответствие — не открывать",
+  insufficient_data: "недостаточно данных для оценки",
+  already_unlocked: "контакт уже открыт",
+};
+export const eligibilityShort: Record<Eligibility, string> = {
+  eligible: "Допущен",
+  needs_review: "Проверка HR",
+  not_eligible: "Не открывать",
+  insufficient_data: "Мало данных",
+  already_unlocked: "Контакт открыт",
+};
+export const eligibilityTone: Record<Eligibility, Tone> = { eligible: "ok", needs_review: "warn", not_eligible: "bad", insufficient_data: "neutral", already_unlocked: "accent" };
+
+export const criterionStateLabel: Record<CriterionScore["state"], string> = { scored: "оценено", unknown: "нет данных", na: "не требуется" };
+
+export const evidenceSourceLabel: Record<string, string> = {
+  vacancy: "вакансия",
+  company: "профиль компании",
+  position: "должность",
+  hh_industry: "отрасль компании (HH)",
+  description: "обязанности",
+  skills: "навыки",
+  about: "о себе",
+  ai: "AI, цитата из резюме",
+  hh: "данные HH",
+  hr: "HR",
+};
+
+export const profileOriginLabel: Record<string, string> = {
+  rules: "по тексту вакансии",
+  ai: "составлен AI по описанию",
+  hr: "уточнён HR",
+  auto: "по тексту вакансии (AI не дал профиль)",
+};
+
+export const reviewReasonLabel: Record<string, string> = {
+  industry: "не та отрасль или модель продаж",
+  skills: "не хватает навыков",
+  experience: "мало опыта",
+  management: "нет управленческого опыта",
+  salary: "зарплатные ожидания",
+  location: "город",
+  other: "другое",
+};
+
+export const industryLevelLabel: Record<string, string> = { very_high: "очень высокая", high: "высокая", medium: "средняя", low: "низкая", unknown: "не определена" };
 
 // ---------- Подписи и цвета ----------
 
@@ -454,6 +695,8 @@ export const eventLabel: Record<string, string> = {
   vacancy_added: "оценка для вакансии",
   dismissed: "скрыт",
   restored: "возвращён",
+  eligibility: "допуск к контактам",
+  eligibility_review: "ручная проверка HR",
 };
 
 /** «4 г. 2 мес.»; нет — «—». */
@@ -493,7 +736,13 @@ const qs = (f: ProspectFilters) => {
 export const hhSearchApi = {
   list: (f: ProspectFilters) => bff<SearchPage>(`${base}/prospects${qs(f)}`),
   prospect: (id: string) => bff<ProspectView>(`${base}/prospects/${id}`),
-  review: (id: string, matchId: string, review: string, note: string | null) => bff<ProspectView>(`${base}/prospects/${id}/review`, send("POST", { matchId, review, note })),
+  review: (id: string, matchId: string, review: string, note: string | null, reason?: string | null) =>
+    bff<ProspectView>(`${base}/prospects/${id}/review`, send("POST", { matchId, review, note, reason: reason ?? null })),
+  eligibility: (matchId: string, decision: "approve" | "reject" | "reset", note: string | null) =>
+    bff<{ id: string; eligibility: Eligibility; eligibilityReason: string | null }>(`${base}/matches/${matchId}/eligibility`, send("POST", { decision, note })),
+  feedback: (vacancyId: string | null) => bff<Feedback>(`${base}/feedback${vacancyId ? `?vacancyId=${vacancyId}` : ""}`),
+  taxonomy: () => bff<Taxonomy>(`${base}/taxonomy`),
+  buildProfile: (vacancyId: string) => bff<VacancySearch[]>(`${base}/vacancies/${vacancyId}/profile`, send("POST")),
   comment: (id: string, text: string) => bff<ProspectView>(`${base}/prospects/${id}/comment`, send("POST", { text })),
   dismiss: (id: string, dismiss: boolean) => bff<ProspectView>(`${base}/prospects/${id}/dismiss`, send("POST", { dismiss })),
   full: (id: string, resumeRowId: string) => bff<ProspectView>(`${base}/prospects/${id}/full`, send("POST", { resumeRowId })),
@@ -507,7 +756,22 @@ export const hhSearchApi = {
   settings: () => bff<SearchSettings>(`${base}/settings`),
   saveSettings: (input: SettingsInput) => bff<SearchSettings>(`${base}/settings`, send("PUT", input)),
   vacancies: () => bff<VacancySearch[]>(`${base}/vacancies`),
-  saveVacancy: (id: string, input: { enabled?: boolean; priority?: boolean; weights?: Record<string, number>; minScore?: number | null; clearMinScore?: boolean; query?: ResumeQuery; resetQuery?: boolean }) =>
+  saveVacancy: (
+    id: string,
+    input: {
+      enabled?: boolean;
+      priority?: boolean;
+      weights?: Record<string, number>;
+      minScore?: number | null;
+      clearMinScore?: boolean;
+      query?: ResumeQuery;
+      resetQuery?: boolean;
+      thresholds?: MatchThresholds;
+      resetThresholds?: boolean;
+      profile?: ProfileInput;
+      resetProfile?: boolean;
+    },
+  ) =>
     bff<VacancySearch[]>(`${base}/vacancies/${id}`, send("PUT", input)),
   run: (vacancyId: string | null) => bff<SearchRun>(`${base}/runs`, send("POST", { vacancyId })),
   runs: () => bff<SearchRun[]>(`${base}/runs?take=20`),

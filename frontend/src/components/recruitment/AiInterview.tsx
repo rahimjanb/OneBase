@@ -63,7 +63,7 @@ function ApplicationInterview({ a, canManage, busy, onReport }: { a: AiInterview
   const asked = a.items.filter((i) => i.category !== "clarifying").length;
   return (
     <Card
-      title={`${a.vacancyCode} · ${a.vacancyTitle}`}
+      title={a.vacancyTitle}
       actions={
         canManage &&
         a.items.length > 0 && (

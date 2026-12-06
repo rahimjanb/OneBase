@@ -567,7 +567,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         await SaveAsync(ct);
         if (slots.Count == 0)
         {
-            await exceptions.RaiseAsync("schedule", $"Нет свободного времени у интервьюеров вакансии {application.Vacancy?.Code} на ближайшие {cfg.HorizonDays} дн.",
+            await exceptions.RaiseAsync("schedule", $"Нет свободного времени у интервьюеров вакансии «{application.Vacancy?.Title}» на ближайшие {cfg.HorizonDays} дн.",
                 application.CandidateId, application.VacancyId, dedupKey: $"schedule:{applicationId:N}", ct: ct);
         }
 
@@ -926,7 +926,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         description.AppendLine($"Кандидат: {candidate.FullName}" + (contacts.Count > 0
             ? " (" + string.Join(", ", contacts.Take(2).Select(c => c.Kind == CandidateContactKind.TelegramUsername ? "Telegram @" + c.Value : c.Value)) + ")"
             : string.Empty));
-        description.AppendLine($"Вакансия: {vacancy.Title} ({vacancy.Code})");
+        description.AppendLine($"Вакансия: {vacancy.Title}");
         description.AppendLine("Формат: " + interview.Format switch { "online" => "онлайн", "phone" => "по телефону", _ => "в офисе" }
                                + (interview.MeetingUrl is { } url ? $", ссылка: {url}" : string.Empty));
         if (cfg.Instructions is { Length: > 0 } instructions)
@@ -934,7 +934,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
             description.AppendLine($"Для кандидата: {instructions}");
         }
 
-        calendar.Title = Cut($"Собеседование: {candidate.FullName} — {vacancy.Title} ({vacancy.Code})", 200);
+        calendar.Title = Cut($"Собеседование: {candidate.FullName} — {vacancy.Title}", 200);
         calendar.Description = description.ToString().TrimEnd();
         calendar.StartsAt = interview.StartsAt!.Value;
         calendar.EndsAt = interview.EndsAt;

@@ -40,7 +40,9 @@ public sealed record HhSearchSettingsView(
     Guid? RunningId,
     IReadOnlyList<HhCriterion> Criteria,
     IReadOnlyDictionary<string, HhRange> Ranges,
-    bool CanManage);
+    bool CanManage,
+    CompanyProfile? Company = null,
+    HhTaxonomyView? Taxonomy = null);
 
 /// <summary>Поиск по открытой вакансии для экрана: участие, приоритет, веса, порог, запрос и откуда он, итог последнего прохода, сколько найдено.</summary>
 public sealed record HhVacancySearchView(
@@ -63,7 +65,12 @@ public sealed record HhVacancySearchView(
     int LastNew,
     int LastUpdated,
     string? LastError,
-    int Matches);
+    int Matches,
+    VacancyCompetencyProfile? Profile = null,
+    string? ProfileOrigin = null,
+    DateTimeOffset? ProfileBuiltAt = null,
+    MatchThresholds? Thresholds = null,
+    bool DefaultThresholds = true);
 
 /// <summary>ФИО и контакты найденного человека после платного открытия (хранятся зашифрованными).</summary>
 public sealed record HhProspectContacts(string? FirstName, string? LastName, string? MiddleName, IReadOnlyList<HhContactItem> Contacts, IReadOnlyList<string> Sites)
@@ -139,13 +146,21 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
             throw new FieldValidationException("Полных резюме автоматически — не больше, чем всего в сутки.");
         }
 
+        if (input.CompanyProducts is not null || input.CompanyChannels is not null || input.CompanyModel is not null)
+        {
+            var current = CompetencyProfiles.CompanyFromJson(row.CompanyProfileJson);
+            var company = CompetencyProfiles.Company(input.CompanyProducts ?? current.Products, input.CompanyChannels ?? current.Channels,
+                input.CompanyModel ?? current.Model);
+            row.CompanyProfileJson = company.IsEmpty ? null : CompetencyProfiles.Json(company);
+        }
+
         row.UpdatedAt = clock.GetUtcNow();
         row.UpdatedById = ctx.UserId;
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh_search.settings", nameof(HhSearchSettings), "1", new
         {
             row.Enabled, row.IntervalMinutes, row.MinScore, row.ResultsPerVacancy, row.SearchRequestsPerDay, row.AutoFullResumesPerDay, row.FullResumesPerDay,
-            row.ContactsPerDay, row.AiPerVacancyRun, row.AiPerDay, row.NotifyNew, row.NotifyMinScore, row.RetentionDays,
+            row.ContactsPerDay, row.AiPerVacancyRun, row.AiPerDay, row.NotifyNew, row.NotifyMinScore, row.RetentionDays, row.CompanyProfileJson,
         }, ct);
         return row;
     }
@@ -180,7 +195,8 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         DateTimeOffset? next = s.Enabled && connected && c!.Enabled ? s.LastRunAt?.AddMinutes(s.IntervalMinutes) ?? clock.GetUtcNow() : null;
         return new HhSearchSettingsView(s.Enabled, s.IntervalMinutes, s.MinScore, s.ResultsPerVacancy, s.SearchRequestsPerDay, s.AutoFullResumesPerDay,
             s.FullResumesPerDay, s.ContactsPerDay, s.AiPerVacancyRun, s.AiPerDay, s.NotifyNew, s.NotifyMinScore, s.RetentionDays, s.LastRunAt, s.LastSuccessAt, next,
-            connected, c?.Enabled ?? false, c?.AiOnHhData ?? false, HhService.CachedAccess(s), running, HhSearchRules.Criteria, HhSearchRules.Ranges, ctx.CanManage);
+            connected, c?.Enabled ?? false, c?.AiOnHhData ?? false, HhService.CachedAccess(s), running, HhSearchRules.Criteria, HhSearchRules.Ranges, ctx.CanManage,
+            CompetencyProfiles.CompanyFromJson(s.CompanyProfileJson), HhTaxonomyView.Instance);
     }
 
     /// <summary>Открытые вакансии и поиск по каждой (настройки по умолчанию — для тех, по которым ещё не искали).</summary>
@@ -201,7 +217,8 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
             var x = configs.GetValueOrDefault(v.Id) ?? new HhVacancySearch { VacancyId = v.Id };
             return new HhVacancySearchView(v.Id, v.Code, v.Title, v.City, x.Enabled, x.Priority, HhSearchRules.Weights(x.WeightsJson), x.WeightsJson is null,
                 x.MinScore, HhSearchRules.Query(x.QueryJson), x.QueryOrigin, x.QueryBuiltAt, x.Status.ToString(), x.LastRunAt, x.LastSuccessAt, x.LastFound, x.LastNew,
-                x.LastUpdated, x.LastError, matches.GetValueOrDefault(v.Id));
+                x.LastUpdated, x.LastError, matches.GetValueOrDefault(v.Id), CompetencyProfiles.VacancyFromJson(x.ProfileJson), x.ProfileOrigin, x.ProfileBuiltAt,
+                AdvancedMatching.Thresholds(x.ThresholdsJson), x.ThresholdsJson is null);
         }).ToList();
     }
 
@@ -225,6 +242,9 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
             : null;
         var minScore = input.MinScore is { } min && !input.ClearMinScore ? HhSearchRules.InRange("minScore", min, "Порог соответствия вакансии") : (int?)null;
         var queryJson = !input.ResetQuery && input.Query is { } query ? HhSearchRules.QueryJson(HhSearchRules.ValidQuery(query)) : null;
+        var thresholdsJson = !input.ResetThresholds && input.Thresholds is { } th
+            ? th.Invalid() is { } thError ? throw new FieldValidationException(thError) : AdvancedMatching.ThresholdsJson(th)
+            : null;
 
         var row = await db.HhVacancySearches.FirstOrDefaultAsync(v => v.VacancyId == vacancyId, ct);
         if (row is null)
@@ -247,11 +267,27 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
             (row.QueryJson, row.QueryOrigin, row.QueryBuiltAt) = (queryJson, "hr", clock.GetUtcNow());
         }
 
+        row.ThresholdsJson = input.ResetThresholds ? null : thresholdsJson ?? row.ThresholdsJson;
+        if (input.ResetProfile)
+        {
+            // HR вернул автоматический профиль: составится заново по описанию вакансии (правилами сразу, AI — при поиске).
+            (row.ProfileJson, row.ProfileOrigin, row.ProfileSourceHash, row.ProfileBuiltAt) = (null, null, null, null);
+        }
+        else if (input.Profile is { } profileInput)
+        {
+            var vacancy = await db.Vacancies.AsNoTracking().Include(v => v.Department).FirstAsync(v => v.Id == vacancyId, ct);
+            var company = CompetencyProfiles.CompanyFromJson((await SettingsAsync(ct)).CompanyProfileJson);
+            var current = CompetencyProfiles.VacancyFromJson(row.ProfileJson)
+                          ?? CompetencyProfiles.Vacancy(HhMatchRules.Brief(vacancy, vacancy.Department?.Name), company);
+            (row.ProfileJson, row.ProfileOrigin, row.ProfileBuiltAt) = (CompetencyProfiles.Json(CompetencyProfiles.WithHr(current, profileInput)), CompetencyProfiles.FromHr,
+                clock.GetUtcNow());
+        }
+
         row.UpdatedAt = clock.GetUtcNow();
         row.UpdatedById = ctx.UserId;
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh_search.vacancy", nameof(HhVacancySearch), vacancyId.ToString(),
-            new { row.Enabled, row.Priority, row.WeightsJson, row.MinScore, row.QueryOrigin }, ct);
+            new { row.Enabled, row.Priority, row.WeightsJson, row.MinScore, row.QueryOrigin, row.ThresholdsJson, row.ProfileOrigin }, ct);
         if (weightsJson is not null)
         {
             await RescoreVacancyAsync(vacancyId, HhSearchRules.Weights(row.WeightsJson), ct);

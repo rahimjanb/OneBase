@@ -157,6 +157,10 @@ public static partial class KpiMath
         return level.Type switch
         {
             "bonus" => level.Bonus,
+            // «Процент от бонуса» (без «для всех») — процент внутри уровня: бонус × (выполнение, не выше «до» уровня, − «от») ÷ 100. Сверено с
+            // начислением Linko 05.12.2026: «Ноябрь Бамбук Термез 600», уровень 70–100%, бонус 600 000 — при 105–251% Linko дал 180 000 (5 из 5),
+            // внутри уровня — 4 из 5; раньше прогноз давал полный бонус.
+            "percent_from_bonus_amount" => level.Bonus * Math.Max(0, Math.Min(percent, level.To ?? percent) - level.From) / 100,
             _ when level.Type.StartsWith("percent_from_bonus_amount", StringComparison.Ordinal) => level.Bonus * Math.Min(ratio, 1),
             _ => 0, // проценты от продаж и фонда в октябрьских KPI не встречаются — не выдумываем
         };

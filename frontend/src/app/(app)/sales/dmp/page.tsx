@@ -15,7 +15,8 @@ export async function generateMetadata() {
 export default async function DmpPage({ searchParams }: { searchParams: Promise<SalesSearchParams> }) {
   const t = await getT();
   const sp = await searchParams;
-  const data = await apiGetOrNull<DmpView>("/api/sales/dmp", "/sales/dmp");
+  const period = typeof sp.period === "string" && /^\d{4}-\d{2}$/.test(sp.period) ? sp.period : null;
+  const data = await apiGetOrNull<DmpView>(`/api/sales/dmp${period ? `?period=${period}` : ""}`, "/sales/dmp");
 
   return (
     <SalesFrame title={t("ДМП")} subtitle={t("Стеллажи в магазинах: сколько получили дилеры, сколько поставили и как магазины заказывают после")} sp={sp}>

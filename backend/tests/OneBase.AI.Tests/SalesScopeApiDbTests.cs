@@ -247,6 +247,84 @@ public class SalesScopeApiDbTests(DataManagerDb fixture) : IClassFixture<DataMan
         }
     }
 
+    /// <summary>
+    /// РМ открыты «Рек. остаток» с автозаказом, аутсток, акции, ДМП и «Система» — только по его регионам, как сборка РМ «Полевого контроля»
+    /// (05.12.2026): в ответе нет ни id, ни названия чужого региона; СВР и ТП — 403; вся организация видит всё. Деньги в KPI — РМ (свои ТП).
+    /// </summary>
+    [PostgresFact]
+    public async Task Rm_opens_stock_outstock_promo_dmp_and_system_only_for_own_regions()
+    {
+        var org = await OrgAsync();
+        var bukhara = fixture.BukharaId.ToString();
+        void NoBukhara<T>(T value)
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(value);
+            Assert.DoesNotContain(bukhara, json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Бухоро", json);
+        }
+
+        static bool Forbidden<T>(ActionResult<T> r) => r.Result is ObjectResult { StatusCode: StatusCodes.Status403Forbidden };
+
+        // «Рек. остаток»: охват «страна» и чужой регион у РМ — его регионы; списки регионов — только свои.
+        foreach (var scope in new[] { null, $"region:{bukhara}", $"rm:{org.DirBu}", "plant", "export" })
+        {
+            var stock = Ok(await As(org.Rm1, c => c.Stock(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Stock.StockService>(),
+                null, scope, null, null, null, null, null, default)));
+            NoBukhara(stock);
+            Assert.All(stock.ScopeRegions, r => Assert.Equal(fixture.KhorazmId.ToString(), r.Id));
+            Assert.Empty(stock.Excluded);
+            Assert.Empty(stock.OtherStocks);
+        }
+
+        var full = Ok(await As(org.Director, c => c.Stock(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Stock.StockService>(),
+            null, null, null, null, null, null, null, default)));
+        var mine = Ok(await As(org.Rm1, c => c.Stock(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Stock.StockService>(),
+            null, null, null, null, null, null, null, default)));
+        Assert.Equal(("Вся страна", "Мои регионы"), (full.ScopeName, mine.ScopeName));
+        Assert.True(full.Regions.Count >= mine.Regions.Count);
+
+        // Аутсток: чужой регион и календарь чужого региона — не отдаются.
+        var outs = Ok(await As(org.Rm1, c => c.Outstock(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Stock.OutstockService>(),
+            2026, 9, bukhara, "all", null, bukhara, default)));
+        NoBukhara(outs);
+        Assert.Null(outs.RegionId);
+        Assert.Null(outs.CalendarRegionId);
+
+        // «Система»: маршрут и качество — его регионы, итог «Мои регионы», денег нет.
+        var system = Ok(await As(org.Rm1, c => c.SystemHealth(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Health.SystemService>(),
+            c.HttpContext.RequestServices.GetRequiredService<OneBase.AI.Security.IUserPermissions>(), default)));
+        NoBukhara(system);
+        Assert.Equal(("Мои регионы", true), (system.Quality.Total.Name, system.MoneyHidden));
+
+        // Акции и ДМП: данных в базе может не быть (404) — если есть, то без Бухоро.
+        var promo = await As(org.Rm1, c => c.Promo(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Promo.PromoService>(), null, null, null, default));
+        if (promo.Value is { } p)
+        {
+            NoBukhara(p);
+        }
+
+        var dmp = await As(org.Rm1, c => c.Dmp(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Dmp.DmpService>(), null, default));
+        if (dmp.Value is { } d)
+        {
+            NoBukhara(d);
+        }
+
+        // СВР и ТП — по-прежнему 403.
+        foreach (var limited in new[] { org.Sv, org.Tp })
+        {
+            Assert.True(Forbidden(await As(limited, c => c.Stock(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Stock.StockService>(),
+                null, null, null, null, null, null, null, default))));
+            Assert.True(Forbidden(await As(limited, c => c.Outstock(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Stock.OutstockService>(),
+                null, null, null, null, null, null, default))));
+            Assert.True(Forbidden(await As(limited, c => c.Dmp(c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Dmp.DmpService>(), null, default))));
+        }
+
+        // KPI: оклады и премии — РМ (его ТП), вся организация без права «Финансы» — нет.
+        var permissions = (SalesController c) => c.HttpContext.RequestServices.GetRequiredService<OneBase.AI.Security.IUserPermissions>();
+        Assert.True((await As(org.Rm1, c => c.Kpi(September, permissions(c), default))).Money);
+        Assert.False((await As(org.Director, c => c.Kpi(September, permissions(c), default))).Money);
+    }
+
     [PostgresFact]
     public async Task Country_pages_are_forbidden_to_a_limited_scope_by_the_filter()
     {

@@ -2,6 +2,7 @@ import type { Dict } from "../core";
 import agents from "./agents";
 import ai from "./ai";
 import analytik from "./analytik";
+import pulse from "./pulse";
 import simulator from "./simulator";
 import explore from "./explore";
 import finance from "./finance";
@@ -22,6 +23,7 @@ import recipeCards from "./recipeCards";
 import recruitment from "./recruitment";
 import screening from "./screening";
 import hhSearch from "./hhSearch";
+import vacancyHh from "./vacancyHh";
 import requests from "./requests";
 import rights from "./rights";
 import sales from "./sales";
@@ -42,6 +44,8 @@ import telegramCategoryCards from "./telegramCategoryCards";
 import salesAgentDay from "./salesAgentDay";
 import salesBattle from "./salesBattle";
 import salesTajik from "./salesTajik";
+import salesShipments from "./salesShipments";
+import recruitmentExtra from "./recruitmentExtra";
 
 /**
  * Узбекский (латиница): ключ — русский текст интерфейса. Словари по разделам, чтобы их можно было вести независимо;
@@ -53,6 +57,8 @@ export const uz: Dict = {
   ...requests,
   // «Аналитик»: свои термины; общие слова (период, факт, план) ниже перекрывают разделы, где они уже переведены.
   ...analytik,
+  // «Пульс компании» — сразу после Аналитика: общие слова ниже перекрывают его.
+  ...pulse,
   // Симулятор сценариев «Аналитика»: параметры, показатели, ограничения — после Аналитика (свои значения общих слов «База», «Мощность»).
   ...simulator,
   ...explore,
@@ -67,6 +73,8 @@ export const uz: Dict = {
   ...salesAgentDay,
   ...salesBattle,
   ...salesTajik,
+  ...salesShipments,
+  ...recruitmentExtra,
   ...production,
   // «Технолог» — после производства: его термины (замес, этап, брак) перекрывают общие.
   ...technologist,
@@ -86,6 +94,7 @@ export const uz: Dict = {
   ...recruitment,
   ...screening,
   ...hhSearch,
+  ...vacancyHh,
   ...agents,
   ...lib,
   ...common,

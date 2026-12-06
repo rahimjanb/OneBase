@@ -141,7 +141,8 @@ public sealed record UnitRow(
     TargetLevel? ExecutionLevel = null,
     TargetLevel? ForecastExecutionLevel = null,
     bool IsChannel = false, // направление-канал (Sales:ChannelRegions — «Базар», «КА»): не РМ, в блоке «Региональные менеджеры» не показывается
-    AkbPlanTile? AkbPlan = null) // план АКБ из Linko — сумма планов АКБ ТП (KpiTiles.AkbPlan)
+    AkbPlanTile? AkbPlan = null, // план АКБ из Linko — сумма планов АКБ ТП (KpiTiles.AkbPlan)
+    decimal? InTransitKg = null) // «У курьера, кг»: заказы «отдан» идущего месяца в области (в факт не вошли); у закрытого месяца — null
 {
     /// <summary>
     /// В строке есть что показать: план, продажи, точки, ТП или визиты. Строки из одних нулей (регион-канал в идущем месяце — его продажи
@@ -203,7 +204,33 @@ public sealed record SameDaysRow(
     int AkbNow,
     decimal? AkbDelta);
 
-public sealed record SilentMarket(long MarketId, string Name, decimal PrevKg, decimal PrevRevenue, int Sku);
+/// <summary>Молчащая точка «Ещё не купили»: что брала в прошлом месяце. Agent и Items — только в раскрытии (SilentStoresView).</summary>
+public sealed record SilentMarket(
+    long MarketId,
+    string Name,
+    decimal PrevKg,
+    decimal PrevRevenue,
+    int Sku,
+    string? Agent = null,
+    IReadOnlyList<BoughtItem>? Items = null);
+
+/// <summary>«Что брал»: товар молчащей точки в прошлом месяце — кг и сумма; название — в SilentStoresView.Products.</summary>
+public sealed record BoughtItem(long ProductId, decimal Kg, decimal Revenue);
+
+/// <summary>
+/// «Ещё не купили» — магазины региона (раскрытие строки региона или ТП): Base и Silent — как в строке региона (или ТП), Markets — молчащие
+/// точки с ТП (кто продал точке больше всех в прошлом месяце) и «что брал» (первые товары по кг; всего товаров — Sku); Products — названия
+/// товаров из «что брал» (одно на товар, а не в каждой точке). Truncated — показаны только крупнейшие точки (SalesAnalytics.SilentStoresTop).
+/// </summary>
+public sealed record SilentStoresView(
+    string RegionId,
+    string Region,
+    long? AgentId,
+    int Base,
+    int Silent,
+    IReadOnlyList<SilentMarket> Markets,
+    IReadOnlyDictionary<long, string> Products,
+    bool Truncated);
 
 public sealed record NewMarket(long MarketId, string Name, decimal Kg, decimal Revenue);
 
@@ -267,7 +294,8 @@ public sealed record UncategorizedType(string Id, string Name, decimal Kg, decim
 /// <summary>
 /// Качество данных: заказы без даты приёмки (неполная синхронизация), возвраты с нулевой шапкой (учтены по строкам),
 /// возвраты без строк (не учтены), типы товаров вне категорий отчёта; AcceptedInFuture — заказы, принятые в этом месяце после отчётного
-/// дня (сегодня или с приёмкой в будущем): в отчёт войдут на следующий день после приёмки. У закрытого месяца их нет — 0.
+/// дня (сегодня или с приёмкой в будущем, в том числе позже загрузки заказов Linko): в отчёт войдут на следующий день после приёмки. У закрытого
+/// месяца их нет — 0. InTransit, InTransitKg — заказы «отдан» (у курьера) идущего месяца: в факт не входят, войдут после доставки.
 /// </summary>
 public sealed record DataQualityView(
     int DeliveredWithoutAcceptance,
@@ -277,7 +305,9 @@ public sealed record DataQualityView(
     decimal ReturnsWithoutLinesHeaderKg,
     IReadOnlyList<UncategorizedType> Uncategorized,
     int AcceptedInFuture = 0,
-    IReadOnlyList<CurrencyTotal>? OtherCurrency = null)
+    IReadOnlyList<CurrencyTotal>? OtherCurrency = null,
+    int InTransit = 0,
+    decimal InTransitKg = 0)
 {
     /// <summary>
     /// Только проверки охвата: счётчики выгрузки (заказы без приёмки, возвраты без строк и с нулевой шапкой, принятые позже, другие валюты)
@@ -292,6 +322,8 @@ public sealed record DataQualityView(
         ReturnsWithoutLinesHeaderKg = 0,
         AcceptedInFuture = 0,
         OtherCurrency = null,
+        InTransit = 0,
+        InTransitKg = 0,
     };
 }
 

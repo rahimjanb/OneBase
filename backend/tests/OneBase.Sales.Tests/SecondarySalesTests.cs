@@ -62,6 +62,35 @@ public class SecondarySalesTests
         Assert.Single(SecondarySales.VisitOrders([Order(1, status: "given")], Sep1, Sep28, Options));
     }
 
+    /// <summary>
+    /// Идущий месяц (как «Полевой контроль»): «отдан» — у курьера, в факт не входит, а считается в качестве данных; в закрытом месяце — продажа.
+    /// Приёмка позже загрузки заказов Linko — плановая (accepted_time заранее): ещё не продажа, считается в «принятых позже».
+    /// </summary>
+    [Fact]
+    public void Open_month_leaves_out_given_orders_and_planned_acceptance()
+    {
+        RawOrderLine At(RawOrderLine o, int hour) => o with { AcceptedAt = o.AcceptedDate!.Value.ToDateTime(new TimeOnly(hour, 0)) };
+        var orders = new[]
+        {
+            At(Order(1, kg: 10), 9),
+            At(Order(2, status: "given", kg: 7), 10),
+            At(Order(3, status: "given", kg: 5, branch: "Завод"), 10), // экспорт и опт — не вторичка, в «у курьера» не считается
+            At(Order(4, kg: 4), 20), // приёмка 20:00, а копия Linko загружена в 18:00 — плановая
+        };
+        var loadedAt = new DateTime(2026, 9, 11, 18, 0, 0);
+
+        var open = SecondarySales.Build(orders, [], [], Sep1, Sep28, Options, openMonth: true, acceptedNotAfter: loadedAt);
+        Assert.Equal(10m, open.Lines.Sum(l => l.Kg));
+        Assert.Equal((1, 7m, 1), (open.Quality.InTransit, open.Quality.InTransitKg, open.Quality.AcceptedInFuture));
+        Assert.Empty(open.Excluded);
+
+        var closed = SecondarySales.Build(orders, [], [], Sep1, Sep28, Options);
+        Assert.Equal(21m, closed.Lines.Sum(l => l.Kg));
+        Assert.Equal(5m, closed.Excluded.Sum(l => l.Kg));
+        Assert.Equal((0, 0m), (closed.Quality.InTransit, closed.Quality.InTransitKg));
+        Assert.Contains("given", Options.InTransitStatuses);
+    }
+
     [Fact]
     public void Export_and_sales_base_keep_delivered_only()
     {

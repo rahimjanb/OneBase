@@ -18,7 +18,7 @@ namespace OneBase.Api.Controllers;
 [FieldErrors]
 [Route("api/hr/recruitment/hh-search")]
 public sealed class RecruitmentHhSearchController(RecruitmentService recruitment, HhSearchStore store, HhSearchRunner runner, HhMatchAnalysis analysis,
-    HhProspects prospects, HhContacts contacts) : ControllerBase
+    HhProspects prospects, HhContacts contacts, HhMatchEvaluator evaluator, IEnumerable<IHhQueryWriter> writers) : ControllerBase
 {
     private Task<RecruitmentContext> ContextAsync(CancellationToken ct) =>
         recruitment.ContextAsync(User.GetUserId(), User.FindAll(OneBaseClaims.Permission).Select(c => c.Value).ToHashSet(), ct);
@@ -52,6 +52,11 @@ public sealed class RecruitmentHhSearchController(RecruitmentService recruitment
     {
         var ctx = await ContextAsync(ct);
         await store.SaveSettingsAsync(ctx, input, ct);
+        if (input.CompanyProducts is not null || input.CompanyChannels is not null || input.CompanyModel is not null)
+        {
+            await evaluator.EvaluateOpenVacanciesAsync(ct); // профиль компании входит в профили вакансий — оценки пересчитываются (без AI)
+        }
+
         return await store.SettingsViewAsync(ctx, ct);
     }
 
@@ -63,7 +68,46 @@ public sealed class RecruitmentHhSearchController(RecruitmentService recruitment
     {
         var ctx = await ContextAsync(ct);
         await store.SaveVacancySearchAsync(ctx, vacancyId, input, ct);
+        if (input.Thresholds is not null || input.ResetThresholds || input.Profile is not null || input.ResetProfile || input.Weights is not null)
+        {
+            await evaluator.EvaluateVacancyAsync(vacancyId, ct); // профиль, пороги или веса изменились — пересчёт по правилам, без AI
+        }
+
         return await store.VacanciesAsync(ctx, ct);
+    }
+
+    /// <summary>
+    /// «Составить профиль AI»: профиль компетенций вакансии по её описанию (данные вакансии OneBase, данные HH в модель не уходят; один платный
+    /// вызов). Правленый HR профиль не заменяется — сначала «Вернуть автоматический».
+    /// </summary>
+    [HttpPost("vacancies/{vacancyId:guid}/profile")]
+    public async Task<IReadOnlyList<HhVacancySearchView>> BuildProfile(Guid vacancyId, CancellationToken ct)
+    {
+        var ctx = await ContextAsync(ct);
+        Manage(ctx);
+        await evaluator.BuildAiProfileAsync(ctx, vacancyId, writers.FirstOrDefault(), ct);
+        return await store.VacanciesAsync(ctx, ct);
+    }
+
+    /// <summary>Справочники отраслевого анализа: роли, товары, каналы, модели продаж, обязанности, навыки.</summary>
+    [HttpGet("taxonomy")]
+    public async Task<HhTaxonomyView> Taxonomy(CancellationToken ct)
+    {
+        See(await ContextAsync(ct));
+        return HhTaxonomyView.Instance;
+    }
+
+    /// <summary>Обратная связь HR по оценкам (по вакансии или по всем): решения по группам, причины отказов, исходы подбора, подсказки.</summary>
+    [HttpGet("feedback")]
+    public async Task<HhFeedbackView> Feedback([FromQuery] Guid? vacancyId, CancellationToken ct) =>
+        await evaluator.FeedbackAsync(await ContextAsync(ct), vacancyId, ct);
+
+    /// <summary>Ручная проверка HR кандидата из «нужна проверка»: допустить к платному открытию контакта или «не подходит».</summary>
+    [HttpPost("matches/{matchId:guid}/eligibility")]
+    public async Task<IActionResult> Eligibility(Guid matchId, HhEligibilityInput input, CancellationToken ct)
+    {
+        var match = await evaluator.DecideAsync(await ContextAsync(ct), matchId, input, ct);
+        return Ok(new { match.Id, match.Eligibility, match.EligibilityReason, match.Score, match.MatchGroup });
     }
 
     /// <summary>«Запустить поиск сейчас»: запуск выполняется в фоне; уже идёт другой — 409.</summary>
@@ -93,9 +137,9 @@ public sealed class RecruitmentHhSearchController(RecruitmentService recruitment
     [HttpGet("prospects")]
     public async Task<HhSearchPage> Prospects([FromQuery] Guid? vacancyId, [FromQuery] int? minScore, [FromQuery] int? minExperience, [FromQuery] string? city,
         [FromQuery] int? salaryFrom, [FromQuery] int? salaryTo, [FromQuery] DateTimeOffset? foundFrom, [FromQuery] string? status, [FromQuery] string? sort,
-        [FromQuery] int page = 1, CancellationToken ct = default) =>
+        [FromQuery] int page = 1, [FromQuery] string? group = null, [FromQuery] string? eligibility = null, CancellationToken ct = default) =>
         await prospects.ListAsync(await ContextAsync(ct), new HhProspectQuery(vacancyId, minScore, minExperience, city, salaryFrom, salaryTo, foundFrom, status,
-            sort ?? "score", page), ct);
+            sort ?? "score", page, group, eligibility), ct);
 
     /// <summary>Карточка найденного: резюме, соответствия вакансиям с разбором оценки и историей, история действий (открытие — в историю).</summary>
     [HttpGet("prospects/{prospectId:guid}")]

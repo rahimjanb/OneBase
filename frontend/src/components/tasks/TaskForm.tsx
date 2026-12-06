@@ -128,8 +128,8 @@ export function TaskForm({
   task?: WorkTask;
   defaultDepartment?: string;
   defaultProject?: string;
-  /** Новая задача с подставленными полями (например, из рекомендации AI-консультанта). */
-  prefill?: { title: string; description: string; department?: string | null; dueDate?: string | null };
+  /** Новая задача с подставленными полями (например, из рекомендации AI-консультанта); source — подзаголовок «откуда» (по умолчанию консультант). */
+  prefill?: { title: string; description: string; department?: string | null; dueDate?: string | null; source?: string };
   /** Задача создана: id новой задачи (вместо обновления страницы). */
   onCreated?: (id: string) => void;
   /** Новая задача сразу в этом статусе («+» в колонке канбана): после создания — переход по обычным правилам статусов. */
@@ -275,7 +275,7 @@ export function TaskForm({
       : defaultProject
         ? t("Проект: {name}", { name: projects.find((p) => p.id === defaultProject)?.name ?? "—" })
         : prefill
-          ? t("Из рекомендации AI-консультанта")
+          ? (prefill.source ?? t("Из рекомендации AI-консультанта"))
           : defaultDepartment
             ? t("Отдел: {name}", { name: deptName(defaultDepartment) })
             : null;

@@ -60,6 +60,7 @@ public static class WeeklyTexts
             "dmp-missing" => T(language, "ДМП: данных о стеллажах в OneBase пока нет — загрузка инвентаря Linko будет добавлена."),
             "kpi-missing" => T(language, "KPI Linko по области не загружены — премии и пороги КПУ не показаны."),
             "dso-dealer-missing" => F(language, "DSO: дилер «{0}» ({1}) не найден в реестре оплат — сверить название дилера.", A("dealer"), A("region")),
+            "dso-no-payments" => T(language, "Долги дилеров не показаны: реестр оплат не загружен — без оплат долг был бы суммой всех отгрузок."),
             "orders-stale" => F(language, "Заказы Linko обновлялись {0} — более поздние заказы в отчёт не вошли.", A("asOf")),
             _ => null,
         };
@@ -175,6 +176,7 @@ public static class WeeklyTexts
         ["ДМП: данных о стеллажах в OneBase пока нет — загрузка инвентаря Linko будет добавлена."] = "DMP: OneBase'da stellajlar bo'yicha ma'lumot hozircha yo'q — Linko inventarini yuklash qo'shiladi.",
         ["KPI Linko по области не загружены — премии и пороги КПУ не показаны."] = "Hudud bo'yicha Linko KPI yuklanmagan — mukofotlar va KPU chegaralari ko'rsatilmagan.",
         ["DSO: дилер «{0}» ({1}) не найден в реестре оплат — сверить название дилера."] = "DSO: diler «{0}» ({1}) to'lovlar reestrida topilmadi — diler nomini tekshiring.",
+        ["Долги дилеров не показаны: реестр оплат не загружен — без оплат долг был бы суммой всех отгрузок."] = "Dilerlar qarzi ko'rsatilmadi: to'lovlar reestri yuklanmagan — to'lovlarsiz qarz barcha jo'natmalar yig'indisi bo'lib qolardi.",
         ["Заказы Linko обновлялись {0} — более поздние заказы в отчёт не вошли."] = "Linko buyurtmalari {0} da yangilangan — keyingi buyurtmalar hisobotga kirmadi.",
     };
 }

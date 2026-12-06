@@ -13,14 +13,14 @@ namespace OneBase.Infrastructure.Recruitment;
 /// <summary>Что увидит HR в окне подтверждения перед платным открытием контактов.</summary>
 public sealed record HhContactQuote(Guid ProspectId, string? Title, string? Area, Guid? VacancyId, string? VacancyCode, string? VacancyTitle, int? Score,
     string? Recommendation, string? Reason, string Cost, int? PackageLeft, bool UnlimitedApi, int ContactsLeftToday, IReadOnlyList<string> PartlyHidden,
-    bool CanOpen, string? Blocked, bool AlreadyOpened);
+    bool CanOpen, string? Blocked, bool AlreadyOpened, string? Eligibility = null, string? EligibilityReason = null, string? Group = null, int? Confidence = null);
 
 /// <summary>Итог открытия: Opened — контакты получены (или уже были открыты), Failed — HH отказал или OneBase не отправил (не списано), Uncertain — ответа нет.</summary>
 public sealed record HhContactResult(string Status, string Message, HhProspectContacts? Contacts);
 
 /// <summary>Запись журнала платных открытий для экрана.</summary>
 public sealed record HhOpeningView(Guid Id, DateTimeOffset At, string Status, string? User, Guid? ProspectId, string? Title, string ResumeId, string? VacancyCode,
-    string? Error, DateTimeOffset? CompletedAt);
+    string? Error, DateTimeOffset? CompletedAt, string? VacancyTitle = null);
 
 /// <summary>
 /// Платное открытие контактов HeadHunter (этап 7): только с правом «Подбор персонала: открытие платных контактов HH» и после подтверждения в окне
@@ -34,6 +34,7 @@ public sealed record HhOpeningView(Guid Id, DateTimeOffset At, string Status, st
 public sealed class HhContacts(
     OneBaseDbContext db,
     HhSearchStore store,
+    HhMatchEvaluator evaluator,
     HhService hh,
     HhQuotaGuard guard,
     IAuditLogger audit,
@@ -59,8 +60,9 @@ public sealed class HhContacts(
     private async Task<Target> TargetAsync(Guid prospectId, Guid? vacancyId, CancellationToken ct)
     {
         var p = await db.HhProspects.FirstOrDefaultAsync(x => x.Id == prospectId, ct) ?? throw new FieldNotFoundException("Найденный кандидат не найден.");
+        // Без вакансии — соответствие, допущенное к открытию (если есть), иначе с лучшим процентом.
         var match = await db.HhMatches.AsNoTracking().Where(m => m.ProspectId == prospectId && (vacancyId == null || m.VacancyId == vacancyId))
-            .OrderByDescending(m => m.Score ?? -1).FirstOrDefaultAsync(ct);
+            .OrderByDescending(m => m.Eligibility == ContactUnlockEligibility.Eligible).ThenByDescending(m => m.Score ?? -1).FirstOrDefaultAsync(ct);
         var resume = match is not null
             ? await db.HhProspectResumes.FirstAsync(r => r.Id == match.ResumeRowId, ct)
             : await db.HhProspectResumes.Where(r => r.ProspectId == prospectId).OrderByDescending(r => r.LastSeenAt).FirstAsync(ct);
@@ -68,6 +70,22 @@ public sealed class HhContacts(
         var vacancy = match is null ? null : await db.Vacancies.AsNoTracking().FirstOrDefaultAsync(v => v.Id == match.VacancyId, ct);
         return new Target(p, resume, data with { ContactLinks = new HhContactLinks(resume.ContactUrl, null) }, match, vacancy);
     }
+
+    /// <summary>
+    /// Почему отраслевой анализ не допускает платное открытие (null — допущен): нет оценки по вакансии, нужна проверка HR, низкое соответствие,
+    /// недостаточно данных. Допуск не означает списание — открытие всё равно только после подтверждения HR в окне.
+    /// </summary>
+    public static string? Eligibility(HhMatch? match) => match?.Eligibility switch
+    {
+        ContactUnlockEligibility.Eligible or ContactUnlockEligibility.AlreadyUnlocked => null,
+        ContactUnlockEligibility.NeedsReview =>
+            $"Нужна проверка HR: {match.EligibilityReason} Проверьте кандидата и нажмите «Проверено — допустить» — затем контакт можно открыть.",
+        ContactUnlockEligibility.NotEligible => $"Низкое соответствие вакансии — платное открытие контакта не допускается. {match.EligibilityReason}",
+        ContactUnlockEligibility.InsufficientData =>
+            $"Недостаточно данных для оценки — сначала загрузите полное резюме (это не контакт), оценка обновится. {match.EligibilityReason}",
+        _ when match is null => "Кандидат не оценён ни для одной вакансии — откройте его по вакансии.",
+        _ => "Кандидат ещё не оценён для этой вакансии — откройте карточку позже.",
+    };
 
     /// <summary>Причина, по которой открыть нельзя (или null): уже открыты, запрет связи, контакты скрыты, нет ссылки, идёт или «повисло» другое открытие.</summary>
     private async Task<string?> BlockedAsync(Target t, CancellationToken ct)
@@ -85,6 +103,12 @@ public sealed class HhContacts(
         if (t.Data.ContactsHidden)
         {
             return "Соискатель скрыл телефоны и почту: HH всё равно спишет контакт, а связаться будет не по чему — не открываем.";
+        }
+
+        // ContactUnlockEligibility: платное открытие — только у кандидата, допущенного отраслевым анализом (или HR после ручной проверки).
+        if (Eligibility(t.Match) is { } notEligible)
+        {
+            return notEligible;
         }
 
         if (t.Resume.ContactUrl is null)
@@ -114,6 +138,7 @@ public sealed class HhContacts(
     public async Task<HhContactQuote> QuoteAsync(RecruitmentContext ctx, Guid prospectId, Guid? vacancyId, CancellationToken ct)
     {
         Allowed(ctx);
+        await evaluator.EvaluateProspectAsync(prospectId, ct);
         var t = await TargetAsync(prospectId, vacancyId, ct);
         var settings = await store.SettingsAsync(ct);
         var access = HhService.CachedAccess(settings);
@@ -131,13 +156,15 @@ public sealed class HhContacts(
         return new HhContactQuote(prospectId, t.Data.Title, t.Data.Area, t.Match?.VacancyId, t.Vacancy?.Code, t.Vacancy?.Title, t.Match?.Score,
             t.Match?.Recommendation is { } r ? HhMatchRules.RecommendationLabel(r) : null, reason,
             "Будет списан 1 контакт из услуги доступа к базе резюме HH — один раз на это резюме для всей компании (после открытия контакты видны всем менеджерам компании). Цену контакта HH через API не сообщает — она по вашему договору с HH.",
-            access?.PackageLeft, access?.UnlimitedApi ?? false, left, partly, blocked is null, blocked, t.Prospect.ContactsOpenedAt is not null);
+            access?.PackageLeft, access?.UnlimitedApi ?? false, left, partly, blocked is null, blocked, t.Prospect.ContactsOpenedAt is not null,
+            t.Match?.Eligibility, t.Match?.EligibilityReason, t.Match?.MatchGroup, t.Match?.Confidence);
     }
 
     /// <summary>Открыть контакты (после подтверждения HR в окне).</summary>
     public async Task<HhContactResult> OpenAsync(RecruitmentContext ctx, Guid prospectId, Guid? vacancyId, CancellationToken ct)
     {
         Allowed(ctx);
+        await evaluator.EvaluateProspectAsync(prospectId, ct); // допуск — по свежей оценке
         var t = await TargetAsync(prospectId, vacancyId, ct);
         if (t.Prospect.ContactsOpenedAt is not null)
         {
@@ -275,7 +302,8 @@ public sealed class HhContacts(
             contacts is { Contacts.Count: 0 } ? $"{message} HH не прислал телефонов и почты." : message);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, actorId.ToString(), "recruitment.hh_search.contacts_opened", nameof(HhProspect), t.Prospect.Id.ToString(),
-            new { tracked.Id, tracked.ResumeId, contacts = contacts?.Contacts.Count ?? 0 }, ct);
+            new { tracked.Id, tracked.ResumeId, contacts = contacts?.Contacts.Count ?? 0, t.Match?.Eligibility, t.Match?.Score }, ct);
+        await evaluator.EvaluateProspectAsync(t.Prospect.Id, ct); // «контакт уже открыт» — у всех вакансий человека
         return new HhContactResult("Opened", message, contacts);
     }
 
@@ -313,9 +341,10 @@ public sealed class HhContacts(
         var prospects = rows.Where(r => r.ProspectId != null).Select(r => r.ProspectId!.Value).Distinct().ToList();
         var titles = await db.HhProspects.AsNoTracking().Where(p => prospects.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Title, ct);
         var vacancies = rows.Where(r => r.VacancyId != null).Select(r => r.VacancyId!.Value).Distinct().ToList();
-        var codes = await db.Vacancies.AsNoTracking().Where(v => vacancies.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => $"V{v.Number}", ct);
+        var codes = await db.Vacancies.AsNoTracking().Where(v => vacancies.Contains(v.Id)).ToDictionaryAsync(v => v.Id, v => new { Code = $"V{v.Number}", v.Title }, ct);
         return rows.Select(r => new HhOpeningView(r.Id, r.CreatedAt, r.Status.ToString(), names.GetValueOrDefault(r.UserId), r.ProspectId,
-            r.ProspectId is { } p ? titles.GetValueOrDefault(p) : null, r.ResumeId, r.VacancyId is { } v ? codes.GetValueOrDefault(v) : null, r.Error, r.CompletedAt)).ToList();
+            r.ProspectId is { } p ? titles.GetValueOrDefault(p) : null, r.ResumeId, r.VacancyId is { } v ? codes.GetValueOrDefault(v)?.Code : null, r.Error, r.CompletedAt,
+            r.VacancyId is { } vt ? codes.GetValueOrDefault(vt)?.Title : null)).ToList();
     }
 
     private static string? Cut(string? s, int max) => s is null ? null : s.Length <= max ? s : s[..max];

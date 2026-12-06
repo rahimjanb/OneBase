@@ -55,7 +55,7 @@ export function CandidateScreening({ candidateId, canManage, hasResume }: { cand
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="truncate text-[14px] font-semibold text-ink">
-                      {it.vacancyCode} · {it.vacancyTitle}
+                      {it.vacancyTitle}
                     </span>
                     <StatusPill status={it.status} />
                     {it.hhUrl && (

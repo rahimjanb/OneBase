@@ -572,6 +572,25 @@ public sealed class DataManagerTools(
                 };
             })
             .ToList();
+        // План каналов («Сети», «Урикзор») — отдельная таблица: у канала нет строки в справочнике регионов.
+        var channelRows = kind == PlanKind.Primary
+            ? []
+            : await db.SalesChannelPlans.AsNoTracking().Where(p => p.Kind == kind && p.Year == year && p.Month == month).ToListAsync(ct);
+        var channels = channelRows.GroupBy(p => p.Channel)
+            .Where(g => regionFilter is null || DataValues.Normalize(g.Key).Contains(DataValues.Normalize(regionFilter), StringComparison.Ordinal))
+            .Select(g =>
+            {
+                var cats = g.ToDictionary(p => p.CategoryId?.ToString() ?? "total", p => p.PlanKg);
+                return new
+                {
+                    channel = g.Key,
+                    total = RegionPlanPlanner.Total(cats),
+                    categories = g.Where(p => p.CategoryId != null)
+                        .ToDictionary(p => categories.GetValueOrDefault(p.CategoryId!.Value, $"тип {p.CategoryId}"), p => p.PlanKg),
+                };
+            })
+            .ToList();
+
         // План «Завод» завод задаёт итогами страны по категориям («Настройки продаж»): по регионам OneBase раскладывает его сам, в таблице строк нет.
         var factoryTotals = kind == PlanKind.Factory
             ? await db.SalesFactoryPlans.AsNoTracking().Where(p => p.Year == year && p.Month == month).ToListAsync(ct)
@@ -583,6 +602,10 @@ public sealed class DataManagerTools(
             monthHasRegionPlans = rows.Count > 0,
             republicTotal = list.Sum(r => r.total ?? 0),
             regions = list,
+            channels = channels.Count > 0 ? channels : null,
+            channelsNote = channels.Count > 0
+                ? "План каналов в отчётах учитывается только за закрытый месяц (как и их факт) и не входит в republicTotal регионов."
+                : null,
             factoryTotals = factoryTotals.Count > 0
                 ? factoryTotals.ToDictionary(p => categories.GetValueOrDefault(p.CategoryId, $"тип {p.CategoryId}"), p => p.PlanKg)
                 : null,

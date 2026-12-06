@@ -1,4 +1,5 @@
 import {
+  Activity,
   Archive,
   BrainCircuit,
   FileText,
@@ -180,6 +181,7 @@ export const productionTabs: SectionTab[] = [
 export const analytikTabs: SectionTab[] = [
   { key: "overview", label: "Обзор", href: "/analytik", icon: LayoutGrid, description: "состояние компании, показатели, риски и рекомендации" },
   { key: "chat", label: "AI-аналитик", short: "AI", href: "/analytik/chat", icon: Sparkles, description: "вопросы о любых данных OneBase на обычном языке" },
+  { key: "pulse", label: "Пульс компании", short: "Пульс", href: "/analytik/pulse", icon: Activity, description: "главные события дня по всем отделам" },
   { key: "sales", label: "Продажи", href: "/analytik/sales", icon: ChartLine, permission: "sales.read", description: "выручка, план и прогноз, регионы" },
   { key: "production", label: "Производство", href: "/analytik/production", icon: Factory, permission: ["production.read", "production.manage", "procurement.read", "procurement.manage"], description: "план и факт, расход и норма, сколько можно произвести" },
   { key: "warehouse", label: "Склад", href: "/analytik/warehouse", icon: Warehouse, permission: ["procurement.read", "procurement.manage", "procurement.warehouse", "production.read", "production.manage"], description: "остатки сырья, расход, дни запаса, дефицит" },

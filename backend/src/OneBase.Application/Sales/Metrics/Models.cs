@@ -39,7 +39,8 @@ public sealed record MarketInfo(long Id, string Name, long? ResponsibleAgentId, 
 public sealed record ProductInfo(long Id, string Name, string? Code, long? CategoryId);
 
 /// <summary>Факт кг по месяцам (история для «План и факт по месяцам» и темпа агента).</summary>
-public sealed record MonthlyFact(int Year, int Month, long? AgentId, long? BranchId, decimal Kg);
+/// <summary>Факт месяца в разрезе агента и филиала: кг и выручка (выручка — для темпа ТП к своему среднему, как «Полевой контроль»).</summary>
+public sealed record MonthlyFact(int Year, int Month, long? AgentId, long? BranchId, decimal Kg, decimal Revenue = 0);
 
 /// <summary>
 /// АКБ давнего месяца из БД: по республике (ByBranch = false, AgentId = null), по филиалу или по агенту (AgentId);
@@ -195,6 +196,9 @@ public sealed class MonthData
     /// <summary>ТОП-товары (Sales:TopProducts) — метка «ТОП» в ассортименте.</summary>
     public TopProductSet Top { get; init; } = TopProductSet.Empty;
 
+    /// <summary>Выведенные из ассортимента SKU (Sales:RetiredProducts) — не считаются в каталоге («продаётся N из M», «молчат», «пропало»).</summary>
+    public RetiredProductSet Retired { get; init; } = RetiredProductSet.Empty;
+
     /// <summary>
     /// АКБ по месяцам года до прошлого месяца (не включая его): текущий и прошлый месяц считаются из строк продаж.
     /// Категории уже объединены в категории отчёта (см. SalesCategories).
@@ -211,6 +215,9 @@ public sealed class MonthData
 
     /// <summary>Продажи исключённых филиалов («Завод» — экспорт и опт) за месяц и за прошлый месяц: не вторичка, отдельный блок.</summary>
     public IReadOnlyList<SaleLine> ExcludedCurrent { get; init; } = [];
+
+    /// <summary>Строки «отдан» (у курьера) идущего месяца — в факт не вошли (Sales:InTransitStatuses); колонка «У курьера, кг» регионов.</summary>
+    public IReadOnlyList<SaleLine> InTransit { get; init; } = [];
 
     public IReadOnlyList<SaleLine> ExcludedPrevious { get; init; } = [];
 

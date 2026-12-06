@@ -33,7 +33,8 @@ public sealed class HhMatchAnalysis(OneBaseDbContext db, RecruitmentJobQueue job
     public async Task<int> UsedTodayAsync(CancellationToken ct)
     {
         var since = clock.GetUtcNow().AddDays(-1);
-        var done = await db.HhMatchScores.CountAsync(s => s.CreatedAt >= since && s.Model != null && s.Model != HhSearchStore.WeightsModel, ct);
+        var done = await db.HhMatchScores.CountAsync(s => s.CreatedAt >= since && s.Model != null && s.Model != HhSearchStore.WeightsModel
+                                                          && s.Model != HhMatchEvaluator.EngineModel, ct);
         var queued = await db.RecruitmentJobs.CountAsync(j => j.Queue == RecruitmentQueues.HhMatch
                                                               && (j.Status == RecruitmentJobStatus.Pending || j.Status == RecruitmentJobStatus.Running), ct);
         return done + queued;
@@ -137,6 +138,7 @@ public sealed class HhMatchAnalysis(OneBaseDbContext db, RecruitmentJobQueue job
 public sealed class HhMatchAnalysisJob(
     OneBaseDbContext db,
     HhSearchStore store,
+    HhMatchEvaluator evaluator,
     IEnumerable<IHhMatchAnalyzer> analyzers,
     UserNotifier notifier,
     IAuditLogger audit,
@@ -176,9 +178,12 @@ public sealed class HhMatchAnalysisJob(
         var draft = await analyzer.AnalyzeAsync(new HhMatchRequest(brief, weights, text, data.Full, data.Jobs.Count), ct);
         var score = HhMatchRules.Score(draft, weights, text, hidden, data, brief, clock.GetUtcNow());
         await store.RecordScoreAsync(match, score, draft.Summary, draft.Model, hash, weights, ct);
+        // Итог — по отраслевому анализу (AI-разбор + профиль вакансии и кандидата); он же записывается в эту версию истории.
+        await evaluator.ApplyAsync(match, ct);
         await audit.LogAsync(ActorType.System, "recruitment", "recruitment.hh_search.analyzed", nameof(HhMatch), match.Id.ToString(),
-            new { score.Score, score.Completeness, score.Unconfirmed, full = data.Full, draft.Model, draft.InputTokens, draft.OutputTokens, hidden }, ct);
-        await NotifyAsync(match, vacancy, score, draft.Summary, ct);
+            new { aiScore = score.Score, match.Score, match.MatchGroup, match.Eligibility, score.Completeness, score.Unconfirmed, full = data.Full, draft.Model,
+                draft.InputTokens, draft.OutputTokens, hidden }, ct);
+        await NotifyAsync(match, vacancy, score with { Score = match.Score ?? score.Score }, draft.Summary, ct);
     }
 
     public async Task OnFailedAsync(RecruitmentJob job, string error, CancellationToken ct)
@@ -192,7 +197,8 @@ public sealed class HhMatchAnalysisJob(
     private async Task NotifyAsync(HhMatch match, Vacancy vacancy, HhScore score, string? summary, CancellationToken ct)
     {
         var settings = await store.SettingsAsync(ct);
-        if (score.Score < settings.NotifyMinScore
+        // Не уведомлять о кандидатах с низким соответствием или нерелевантной отраслью, даже если процент AI высокий.
+        if (score.Score < settings.NotifyMinScore || match.Eligibility is ContactUnlockEligibility.NotEligible
             || await db.HhProspectEvents.AnyAsync(e => e.MatchId == match.Id && e.Kind == "notified", ct))
         {
             return;
@@ -200,7 +206,7 @@ public sealed class HhMatchAnalysisJob(
 
         var priority = (await store.VacancySearchAsync(vacancy.Id, ct)).Priority;
         var prospect = await db.HhProspects.AsNoTracking().FirstAsync(p => p.Id == match.ProspectId, ct);
-        var title = $"HH: {(priority ? "приоритетная вакансия — " : string.Empty)}кандидат {score.Score}% — {vacancy.Code} {vacancy.Title}";
+        var title = $"HH: {(priority ? "приоритетная вакансия — " : string.Empty)}кандидат {score.Score}% — {vacancy.Title}";
         var facts = string.Join(", ", new[]
         {
             prospect.Title, prospect.Area, prospect.ExperienceMonths is { } m ? $"стаж {m / 12} г. {m % 12} мес." : null,

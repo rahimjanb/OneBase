@@ -133,7 +133,7 @@ function AktGroupTable({ data, group }: { data: AktView; group: AktView["groups"
     </>
   );
   return (
-    <Section title={t(group.name)} hint={t("нажмите на строку — расшифровка: отгрузки, оплаты и расходы")} actions={<CopyButton onCopy={copy} />}>
+    <Section title={t(group.name)} hint={t("нажмите на строку — расшифровка: отгрузки, оплаты и расходы")} actions={<CopyButton onCopy={copy} excel={t(group.name)} />}>
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-max border-collapse text-sm">
           <thead>

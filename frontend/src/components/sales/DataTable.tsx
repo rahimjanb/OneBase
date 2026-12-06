@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Copy } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Download } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { makeT, type T as Translate } from "@/i18n/core";
 import { tsvValue } from "@/lib/sales/format";
 import { Note, Section } from "./bits";
+import { useSalesAccess } from "./SalesAccess";
 
 /** Подписи колонок и групп — русские (ключи словаря): переводятся при отрисовке и копировании. */
 export type Column<T> = {
@@ -17,6 +18,8 @@ export type Column<T> = {
   align?: "left" | "right";
   /** Значение для сортировки и копирования (TSV). */
   value: (row: T) => string | number | null;
+  /** Значение для «Копировать» и «Excel», если для сортировки нужно другое (ранг вместо названия, служебное число вместо «новый»). */
+  exportValue?: (row: T) => string | number | null;
   /** Отображение; по умолчанию — value. */
   render?: (row: T) => React.ReactNode;
   className?: string;
@@ -24,10 +27,15 @@ export type Column<T> = {
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
 
-export function CopyButton({ onCopy }: { onCopy: () => string }) {
+/**
+ * «Копировать» — таблица в буфер (TSV для вставки в Excel). excel — имя файла: рядом появляется «Excel» (тот же TSV файлом CSV; только с правом
+ * выгрузок).
+ */
+export function CopyButton({ onCopy, excel }: { onCopy: () => string; excel?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   return (
+    <>
     <button
       type="button"
       onClick={async () => {
@@ -39,20 +47,62 @@ export function CopyButton({ onCopy }: { onCopy: () => string }) {
           setCopied(false);
         }
       }}
-      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink hover:bg-muted max-lg:hidden"
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink hover:bg-muted"
     >
       <Copy className="size-3.5" />
       {copied ? t("Скопировано") : t("Копировать")}
     </button>
+    {excel && <ExcelButton name={excel} rows={() => onCopy().split("\n").map((line) => line.split("\t"))} />}
+    </>
   );
 }
 
 /** Без перевода (русский) — если вызывающий не передал t. */
 const plain: Translate = makeT(null);
 
+/** Ячейка CSV для Excel: числа — с запятой (как в «Копировать»), текст с «;», кавычкой или переносом — в кавычках. */
+function csvCell(value: string | number | null | undefined): string {
+  const s = tsvValue(value);
+  return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** CSV для Excel: BOM — кириллица открывается без настроек, «;» — разделитель русского Excel. */
+export function downloadCsv(name: string, rows: (string | number | null | undefined)[][]) {
+  const csv = "\uFEFF" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "table"}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** «Excel» — таблица целиком (все строки, в текущей сортировке) файлом для Excel. Только с правом выгрузок (sales.export, вся организация). */
+export function ExcelButton({ name, rows }: { name: string; rows: () => (string | number | null | undefined)[][] }) {
+  const t = useT();
+  const { canExport } = useSalesAccess();
+  if (!canExport) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => downloadCsv(name, rows())}
+      title={t("Скачать таблицу для Excel (CSV)")}
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink hover:bg-muted"
+    >
+      <Download className="size-3.5" />
+      Excel
+    </button>
+  );
+}
+
+/** Шапка и строки таблицы для выгрузки: подписи — переведённые, значения — как у сортировки. */
+export function tableRows<T>(columns: Column<T>[], rows: T[], t: Translate = plain): (string | number | null)[][] {
+  return [columns.map((c) => (c.group ? `${t(c.group)}: ${t(c.label)}` : t(c.label))), ...rows.map((row) => columns.map((c) => (c.exportValue ?? c.value)(row)))];
+}
+
 export function toTsv<T>(columns: Column<T>[], rows: T[], t: Translate = plain): string {
   const header = columns.map((c) => (c.group ? `${t(c.group)}: ${t(c.label)}` : t(c.label))).join("\t");
-  const lines = rows.map((row) => columns.map((c) => tsvValue(c.value(row))).join("\t"));
+  const lines = rows.map((row) => columns.map((c) => tsvValue((c.exportValue ?? c.value)(row))).join("\t"));
   return [header, ...lines].join("\n");
 }
 
@@ -175,6 +225,7 @@ export function DataTable<T>({
         <>
           {actions}
           {rows.length > 0 && <CopyButton onCopy={() => toTsv(columns, sorted, t)} />}
+          {rows.length > 0 && <ExcelButton name={title} rows={() => tableRows(columns, sorted, t)} />}
         </>
       }
     >

@@ -37,6 +37,7 @@ export type HiringRequest = {
   decisionComment: string | null;
   vacancyId: string | null;
   vacancyCode: string | null;
+  vacancyTitle: string | null;
   canCancel: boolean;
   canDecide: boolean;
 };
@@ -76,7 +77,40 @@ export type VacancyRow = {
   /** Источники: связана с вакансией на hh.uz, опубликована в Telegram. */
   onHh: boolean;
   inTelegram: boolean;
+  /** Создана в OneBase или импортирована из HeadHunter — не меняется. */
+  source: VacancySource;
+  /** Состояние на HH по последней синхронизации (null — не связана или ещё не сверялась). */
+  hhState: HhVacancyState | null;
+  hhSyncedAt: string | null;
+  hhSyncError: string | null;
+  /** В архиве: закрыта и убрана из рабочих списков (вакансия из HH — сама, когда её закрыли на HH). */
+  archivedAt: string | null;
+  /** Все кандидаты вакансии (отклики любой стадии). */
+  candidates: number;
+  hhVacancyId: string | null;
 };
+
+export type VacancySource = "OneBase" | "HeadHunter";
+
+export type HhVacancyState = "active" | "closed" | "archived" | "hidden" | "missing";
+
+export const vacancySourceLabel: Record<VacancySource, string> = { OneBase: "OneBase", HeadHunter: "HeadHunter" };
+
+/** Состояние вакансии на HH — для людей. */
+export const hhStateLabel: Record<HhVacancyState, string> = {
+  active: "опубликована на HH",
+  closed: "на HH закрыта для откликов",
+  archived: "на HH в архиве",
+  hidden: "удалена на HH",
+  missing: "не найдена на HH",
+};
+
+/** Вакансия ещё опубликована на HH (её можно закрыть там из OneBase). */
+export const publishedOnHh = (v: { hhVacancyId: string | null; hhState: HhVacancyState | null }) =>
+  !!v.hhVacancyId && (v.hhState === "active" || v.hhState === "closed" || v.hhState === null);
+
+/** Ссылка на вакансию на сайте hh.uz. */
+export const hhVacancyUrl = (hhVacancyId: string) => `https://hh.uz/vacancy/${encodeURIComponent(hhVacancyId)}`;
 
 export type VacancyInput = {
   title: string;
@@ -120,6 +154,11 @@ export type Vacancy = VacancyInput & {
   closedAt: string | null;
   stages: Record<Stage, number>;
   applications: VacancyApplicationRow[];
+  source: VacancySource;
+  hhState: HhVacancyState | null;
+  hhSyncedAt: string | null;
+  hhSyncError: string | null;
+  archivedAt: string | null;
 };
 
 export type ContactKind = "Phone" | "Email" | "Telegram" | "TelegramUsername";
@@ -288,6 +327,7 @@ export type CandidateDocument = {
   vacancyCode: string | null;
   canPreview: boolean;
   processedAt: string | null;
+  vacancyTitle: string | null;
 };
 
 export const documentStatusLabel: Record<DocumentStatus, string> = {
@@ -439,6 +479,8 @@ export const recruitmentApi = {
   createVacancy: (input: VacancyInput) => bff<Vacancy>(`${base}/vacancies`, post(input)),
   updateVacancy: (id: string, input: VacancyInput) => bff<Vacancy>(`${base}/vacancies/${id}`, put(input)),
   vacancyStatus: (id: string, status: VacancyStatus) => bff<Vacancy>(`${base}/vacancies/${id}/status`, post({ status })),
+  /** «В архив» (только закрытая) и «Из архива». */
+  archiveVacancy: (id: string, archive: boolean) => bff<Vacancy>(`${base}/vacancies/${id}/${archive ? "archive" : "unarchive"}`, post({})),
   candidates: (q: { search?: string; vacancyId?: string; stage?: string; duplicates?: boolean; page?: number }) =>
     bff<CandidatePage>(`${base}/candidates${qs(q)}`),
   candidate: (id: string) => bff<CandidateCard>(`${base}/candidates/${id}`),

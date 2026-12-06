@@ -238,6 +238,9 @@ const dict: Dict = {
 
   // ---------- Таблицы вторички ----------
   "Факт в плане, кг": "Rejadagi fakt, kg",
+  "План на дату, кг": "Sanaga reja, kg",
+  "Отклонение, кг": "Og'ish, kg",
+  "У курьера, кг": "Kuryerda, kg",
   "Факт всего, кг": "Jami fakt, kg",
   "План — РОП или «Завод» (переключатель «План» вверху), «факт в плане» — все продажи региона; если планов регионов на месяц нет — план и факт ТП с планом в Linko. Выполнение считается по «факту в плане». «Факт всего» — все продажи региона. Прогноз — факт всего, растянутый на месяц по текущему темпу; у закрытого месяца прогноза нет. Страйк — заказы ТП региона, принятые в месяце ÷ их выполненные визиты (бывает больше 100%); «без заказа» — визиты минус заказы. АКБ / план — точки с чистой покупкой и сумма планов АКБ ТП из Linko (процент — по АКБ ТП с планом). Строки из одних нулей (канал в идущем месяце, филиал без продаж и ТП) не показываются.":
     "Reja — ROP yoki «Zavod» (yuqoridagi «Reja» almashtirgichi), «rejadagi fakt» — mintaqaning barcha sotuvi; agar oyga mintaqa rejalari bo'lmasa — Linko'da rejasi bor TP reja va fakti. Bajarilish «rejadagi fakt» bo'yicha hisoblanadi. «Jami fakt» — mintaqaning barcha sotuvi. Prognoz — jami fakt joriy sur'atda butun oyga cho'zilgan; yopilgan oyda prognoz yo'q. Strayk — oy ichida qabul qilingan mintaqa TP buyurtmalari ÷ ularning bajarilgan tashriflari (100% dan oshishi mumkin); «buyurtmasiz» — tashriflar minus buyurtmalar. AKB / reja — sof xaridli nuqtalar va Linko'dagi TP AKB rejalari yig'indisi (foiz — rejali TP AKB bo'yicha). Faqat nollardan iborat qatorlar (joriy oydagi kanal, savdosi va TP'si yo'q filial) ko'rsatilmaydi.",
@@ -251,6 +254,11 @@ const dict: Dict = {
   " «Нет данных» — в регионе за месяц нет ни одной покупки: это почти всегда дыра в данных, а не замолчавшая база, поэтому доли нет; в итог такие точки входят.":
     " «Ma'lumot yo'q» — mintaqada oy davomida birorta ham xarid yo'q: bu deyarli doim ma'lumotdagi bo'shliq, jim qolgan baza emas, shuning uchun ulush yo'q; bunday nuqtalar jamiga kiradi.",
   " Нажмите на строку, чтобы увидеть магазины.": " Do'konlarni ko'rish uchun qatorni bosing.",
+  " Нажмите на строку, чтобы увидеть магазины и что они брали.": " Do'konlar va ular nima olganini ko'rish uchun qatorni bosing.",
+  "товаров нет": "mahsulot yo'q",
+  "+{n} ещё": "yana +{n}",
+  "Товар {id}": "Mahsulot {id}",
+  "Показаны {shown} крупнейших из {total} по выручке прошлого месяца.": "O'tgan oy tushumi bo'yicha {total} tadan eng yirik {shown} tasi ko'rsatilgan.",
   "не ТП: в численность ТП, медианы и рейтинг не входит": "TP emas: TP soni, medianalar va reytingga kirmaydi",
   "не ТП": "TP emas",
   "Факт ТП — продажи агента в этом регионе. Заказы — принятые в месяце, страйк — заказы ÷ выполненные визиты, как в «Полевом контроле». Флаги считаются, только если у агента за месяц не меньше 20 визитов; сравнение — с медианой региона по ТП без вакансий, с 20+ визитами. Прогноз — только у идущего месяца.": "TP fakti — agentning shu mintaqadagi sotuvi. Buyurtmalar — oy ichida qabul qilinganlar, strayk — buyurtmalar ÷ bajarilgan tashriflar, «Dala nazorati»dagidek. Belgilar agentda oyiga kamida 20 ta tashrif bo'lsagina hisoblanadi; solishtirish — bo'sh o'rinsiz, 20+ tashrifli TP lar bo'yicha mintaqa medianasi bilan. Prognoz — faqat joriy oyda.",
@@ -373,8 +381,8 @@ const dict: Dict = {
   "хронический": "surunkali",
   "Остаток сейчас, кг": "Hozirgi qoldiq, kg",
   "Дней без товара не найдено": "Tovarsiz kunlar topilmadi",
-  "Дни в нуле — утром на складе дилера было не больше 0,5 кг товара, который регион в этом периоде продавал. Упущено, кг = дней в нуле × средние продажи в день; сумы — по средней цене товара у дилера за период. «Ядро» — пары, которые вместе дают 80% потерь; «хронический» — в нуле половину периода и дольше; «недовоз» — на складе завода в тот день товар был.":
-    "Nolda turgan kunlar — ertalab diler omborida mintaqa shu davrda sotgan tovardan 0,5 kg dan ko'p bo'lmagan. Yo'qotilgan, kg = nolda turgan kunlar × kunlik o'rtacha sotuv; so'm — davr uchun dilerdagi tovarning o'rtacha narxi bo'yicha. «Yadro» — birgalikda yo'qotishlarning 80% ini beradigan juftlar; «surunkali» — davrning yarmi va undan ko'p nolda; «yetkazilmagan» — o'sha kuni zavod omborida tovar bor edi.",
+  "Дни в нуле — утром на складе дилера было не больше 10 кг товара, который регион в этом периоде продавал. Упущено, кг = дней в нуле × средние продажи в день; сумы — по средней цене товара у дилера за период. «Ядро» — пары, которые вместе дают 80% потерь; «хронический» — в нуле половину периода и дольше; «недовоз» — на складе завода товар был и в тот день, и за 2 дня до него.":
+    "Nolda turgan kunlar — ertalab diler omborida mintaqa shu davrda sotgan tovardan 10 kg dan ko'p bo'lmagan. Yo'qotilgan, kg = nolda turgan kunlar × kunlik o'rtacha sotuv; so'm — davr uchun dilerdagi tovarning o'rtacha narxi bo'yicha. «Yadro» — birgalikda yo'qotishlarning 80% ini beradigan juftlar; «surunkali» — davrning yarmi va undan ko'p nolda; «yetkazilmagan» — zavod omborida tovar o'sha kuni ham, undan 2 kun oldin ham bor edi.",
   "Потерь нет": "Yo'qotishlar yo'q",
   "«К факту» — упущенные кг к проданным за период. «Позиций» — товаров региона, которые хотя бы день стояли в нуле. «Дней в нуле» — сумма по этим товарам. Клик — календарь региона; итоги и таблицы при этом остаются по всей области.":
     "«Faktga» — yo'qotilgan kg ning davrda sotilganga nisbati. «Pozitsiya» — kamida bir kun nolda turgan mintaqa tovarlari. «Nolda turgan kunlar» — shu tovarlar bo'yicha yig'indi. Bosing — mintaqa kalendari; jami va jadvallar butun hudud bo'yicha qoladi.",
@@ -442,6 +450,12 @@ const dict: Dict = {
     "ta shu oyda sotilgan buyurtma hisobot kunidan keyin qabul qilingan — kelajakdagi qabul sanasi bilan: faktga qabul kunida kiradi.",
   "проданных заказов этого месяца приняты после отчётного дня — с датой приёмки в будущем: в факт они попадут в день приёмки.":
     "ta shu oyda sotilgan buyurtma hisobot kunidan keyin qabul qilingan — kelajakdagi qabul sanasi bilan: faktga qabul kunida kiradi.",
+  "заказ «отдан» (у курьера) на {kg} кг — в факт месяца не входит: войдёт после доставки.":
+    "ta «berildi» (kuryerda) holatidagi buyurtma, {kg} kg — oy faktiga kirmaydi: yetkazilgandan keyin kiradi.",
+  "заказа «отдан» (у курьера) на {kg} кг — в факт месяца не входят: войдут после доставки.":
+    "ta «berildi» (kuryerda) holatidagi buyurtma, {kg} kg — oy faktiga kirmaydi: yetkazilgandan keyin kiradi.",
+  "заказов «отдан» (у курьера) на {kg} кг — в факт месяца не входят: войдут после доставки.":
+    "ta «berildi» (kuryerda) holatidagi buyurtma, {kg} kg — oy faktiga kirmaydi: yetkazilgandan keyin kiradi.",
   "возвратов с нулевым весом в шапке учтены по строкам: {kg} кг. Шапке документа верить нельзя — у них вес лежит только в строках.":
     "ta sarlavhada nol vaznli qaytarish qatorlar bo'yicha hisobga olindi: {kg} kg. Hujjat sarlavhasiga ishonib bo'lmaydi — ularda vazn faqat qatorlarda.",
   "Вне категорий отчёта": "Hisobot toifalaridan tashqari",
@@ -727,6 +741,42 @@ const dict: Dict = {
   "На складах дилеров": "Dilerlar omborlarida",
   "остаток Linko · на складе завода {n} шт": "Linko qoldig'i · zavod omborida {n} dona",
   "Установлено в магазины": "Do'konlarga o'rnatilgan",
+  "Всё время": "Butun davr",
+  "до 5.{mm}": "5.{mm} gacha",
+  "с 5.{mm}": "5.{mm} dan",
+  "с 5.{from} до 5.{to}": "5.{from} dan 5.{to} gacha",
+  "за {period} · всего на конец {n}": "{period} uchun · oxiriga jami {n}",
+  "на конец периода: получено − установлено": "davr oxiriga: olingan − o'rnatilgan",
+  "Получено − на складе − установлено − выдано. Не ноль — стеллажи нигде не числятся (+) или установлено больше, чем пришло (−).": "Olingan − omborda − o'rnatilgan − berilgan. Nol emas — javonlar hech qayerda hisobda yo'q (+) yoki kelganidan ko'p o'rnatilgan (−).",
+  "Не сходится": "Mos kelmaydi",
+  "категорией стеллажа": "javon toifasi bilan",
+  "ДМП на маршруте · {region}": "Marshrutdagi DMP · {region}",
+  "ДМП на маршруте": "Marshrutdagi DMP",
+  "магазины со стеллажом · клик по региону — ТП": "javonli do'konlar · hududni bosing — SV",
+  " · визитов ещё нет в копии": " · nusxada tashriflar hali yo'q",
+  "визитов": "tashriflar",
+  "Зашли": "Kirishdi",
+  "по плану": "reja bo'yicha",
+  "из них": "shundan",
+  "с {focus}": "{focus} bilan",
+  "с визита": "tashrifdan",
+  "Считаются только магазины со стеллажом ДМП и только с дня установки. «План» — магазин стоял в плане визитов ТП в этот день; «Зашли» — визит сделан (по плану или вне плана); «Выполнение» = зашли по плану ÷ план; «Заказ» — заказ создан в этот день (заказ, которым привезли стеллаж, не считается; отменённые — тоже); «Заказ с визита» — доля зашедших, у кого в тот же день был заказ. ТП — тот, кто ставил стеллаж.": "Faqat DMP javoni bor do'konlar va faqat o'rnatilgan kundan boshlab hisoblanadi. «Reja» — do'kon shu kuni SV tashriflar rejasida bo'lgan; «Kirishdi» — tashrif qilingan (reja bo'yicha yoki rejadan tashqari); «Bajarilish» = reja bo'yicha kirishdi ÷ reja; «Buyurtma» — shu kuni buyurtma yaratilgan (javon olib kelingan buyurtma hisoblanmaydi; bekor qilinganlar ham); «Tashrifdan buyurtma» — kirilganlar orasida shu kuni buyurtma bo'lganlar ulushi. SV — javonni o'rnatgan xodim.",
+  " Визиты в копии Linko — по {date}.": " Linko nusxasidagi tashriflar — {date} gacha.",
+  "{n} зак.": "{n} buyurtma",
+  "До и после установки": "O'rnatishdan oldin va keyin",
+  "Стеллаж": "Javon",
+  "шт · установлен": "dona · o'rnatilgan",
+  "Закупов в мес.": "Oyiga xaridlar",
+  "после установки": "o'rnatishdan keyin",
+  "Нед. {n}": "{n}-hafta",
+  "Итого за месяц": "Oy bo'yicha jami",
+  "{focus}, кг · сум": "{focus}, kg · so'm",
+  "кг · сум": "kg · so'm",
+  "С начала": "Boshidan",
+  "кг · заказов": "kg · buyurtmalar",
+  "раз в {n} дн.": "{n} kunda bir marta",
+  "Недели — {month}: закуп {what} без заказа со стеллажом; «—» — неделя до установки, «·» — ещё не началась, красный 0 — прошла без заказов.": "Haftalar — {month}: javonli buyurtmasiz {what} xaridi; «—» — o'rnatishdan oldingi hafta, «·» — hali boshlanmagan, qizil 0 — buyurtmasiz o'tgan.",
+  "категории {focus}": "{focus} toifasi",
   "{share} от полученного · {n} магазинов": "olinganning {share} · {n} ta do'kon",
   "Выдано, не подтверждено": "Berilgan, tasdiqlanmagan",
   "заказ «отдан», доставка не закрыта": "buyurtma «отдан», yetkazib berish yopilmagan",

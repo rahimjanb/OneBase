@@ -72,18 +72,22 @@ public sealed partial class SalesAnalytics
     public IReadOnlyDictionary<string, decimal> SystemRegionKg() => View("system:region-kg", () =>
         (IReadOnlyDictionary<string, decimal>)SystemTeams().ToDictionary(t => t.Name, t => t.Lines.Sum(l => l.Kg), StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>Качество дистрибуции месяца: республика и регионы со строками ТП. core — ядро, otherMonths — покупатели прошлых месяцев окна.</summary>
-    public (SystemQualityRow Total, IReadOnlyList<SystemQualityRow> Regions) SystemQuality(IReadOnlySet<long> core, IReadOnlyList<IReadOnlySet<long>> otherMonths)
+    /// <summary>
+    /// Качество дистрибуции месяца: республика и регионы со строками ТП. core — ядро, otherMonths — покупатели прошлых месяцев окна. only —
+    /// регионы охвата РМ: строки и итог («Мои регионы») — только по ним.
+    /// </summary>
+    public (SystemQualityRow Total, IReadOnlyList<SystemQualityRow> Regions) SystemQuality(IReadOnlySet<long> core, IReadOnlyList<IReadOnlySet<long>> otherMonths,
+        IReadOnlySet<Guid>? only = null)
     {
         long? Group(long? product) => product is { } p ? SystemCategoryOf(p)?.Group : null;
         SystemQualityRow Row(string id, string name, IReadOnlyList<SaleLine> lines, IReadOnlyList<SystemQualityRow> agents) =>
             SystemMath.Quality(id, name, lines, core, otherMonths, Group, agents);
 
-        var teams = SystemTeams();
+        var teams = only is null ? SystemTeams() : SystemTeams().Where(t => only.Contains(t.Id)).ToList();
         var regions = teams
             .Select(t => Row(t.Id.ToString(), t.Name, t.Lines, t.Agents.Select(a => Row(a.Id.ToString(), a.Name, a.Lines, [])).Where(a => a.Akb > 0).ToList()))
             .Where(r => r.Akb > 0)
             .ToList();
-        return (Row("total", "Республика", teams.SelectMany(t => t.Lines).ToList(), []), regions);
+        return (Row("total", only is null ? "Республика" : "Мои регионы", teams.SelectMany(t => t.Lines).ToList(), []), regions);
     }
 }

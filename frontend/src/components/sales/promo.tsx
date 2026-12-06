@@ -174,7 +174,7 @@ function ByPromo({ data, toggle }: { data: PromoView; toggle: (id: number) => st
     ].join("\n");
   const sel = data.selectedTotals;
   return (
-    <Section title="По акциям" hint="нажмите на акцию — отметить, можно несколько; вся страница считается по отмеченным" actions={<CopyButton onCopy={copy} />}>
+    <Section title="По акциям" hint="нажмите на акцию — отметить, можно несколько; вся страница считается по отмеченным" actions={<CopyButton onCopy={copy} excel="По акциям" />}>
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-max border-collapse text-sm">
           <thead>

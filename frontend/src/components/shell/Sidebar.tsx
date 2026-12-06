@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useT } from "@/i18n/client";
+import { PulseCarousel } from "@/components/pulse/PulseCarousel";
 import { useHomeKind, type HomeKind } from "./HomeKind";
 import { PreviewTag } from "./PreviewTag";
 import { canOpen } from "@/lib/navigation";
@@ -146,6 +147,8 @@ export function Sidebar({ canOpenSettings, permissions }: { canOpenSettings: boo
   const t = useT();
   const allowed = (item: NavItem) => permissions === null || canOpen(item.href, permissions);
   const consultant = permissions === null || canOpen("/consultant", permissions);
+  // «Пульс компании» — тем, кому открыт «Аналитик» (данные карусель грузит только на компьютере: на телефоне сайдбара нет).
+  const pulse = permissions === null || canOpen("/analytik", permissions);
 
   return (
     <aside className="hidden h-full w-[248px] shrink-0 flex-col gap-7 overflow-y-auto border-r border-line bg-sidebar/80 px-4 py-6 lg:flex">
@@ -171,8 +174,10 @@ export function Sidebar({ canOpenSettings, permissions }: { canOpenSettings: boo
       </div>
 
       <div className="mt-auto flex flex-col gap-5">
-        {/* Промо еженедельного AI-отчёта: ведёт в обзор находок консультанта — только тем, кому консультант открыт. Без выдуманных чисел. */}
-        {consultant && (
+        {/* «Пульс компании» — карусель событий дня над «Настройками». Без доступа к «Аналитику» — промо еженедельного AI-отчёта: ведёт в
+            обзор находок консультанта — только тем, кому консультант открыт. Без выдуманных чисел. */}
+        {pulse && <PulseCarousel />}
+        {!pulse && consultant && (
           <Link
             href="/ai"
             className="flex flex-col gap-2.5 rounded-xl border border-accent/20 bg-gradient-to-b from-ai-promo/40 to-transparent p-4 transition-colors duration-150 hover:border-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"

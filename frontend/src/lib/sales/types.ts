@@ -209,6 +209,8 @@ export type UnitRow = {
   isChannel?: boolean;
   /** План АКБ из Linko — сумма планов АКБ ТП; null — его нет. */
   akbPlan?: AkbPlanTile | null;
+  /** «У курьера, кг»: заказы «отдан» идущего месяца в области — в факт не вошли (у закрытого месяца — null). */
+  inTransitKg?: number | null;
 };
 
 /**
@@ -252,7 +254,29 @@ export type SameDaysRow = {
   akbDelta: number | null;
 };
 
-export type SilentMarket = { marketId: number; name: string; prevKg: number; prevRevenue: number; sku: number };
+/** Молчащая точка «Ещё не купили»; agent и items — только в раскрытии до магазинов (SilentStoresView). */
+export type SilentMarket = {
+  marketId: number;
+  name: string;
+  prevKg: number;
+  prevRevenue: number;
+  sku: number;
+  agent?: string | null;
+  items?: BoughtItem[] | null;
+};
+/** «Что брал»: товар молчащей точки в прошлом месяце; название — в SilentStoresView.products. */
+export type BoughtItem = { productId: number; kg: number; revenue: number };
+/** Молчащие магазины региона (или одного ТП) — раскрытие «Ещё не купили»; truncated — только крупнейшие точки (без all=true). */
+export type SilentStoresView = {
+  regionId: string;
+  region: string;
+  agentId: number | null;
+  base: number;
+  silent: number;
+  markets: SilentMarket[];
+  products: Record<string, string>;
+  truncated: boolean;
+};
 export type NewMarket = { marketId: number; name: string; kg: number; revenue: number };
 
 export type NotBoughtRow = {
@@ -609,6 +633,9 @@ export type DataQuality = {
   /** Проданные заказы этого месяца, принятые после отчётного дня (сегодня или с приёмкой в будущем); у закрытого месяца — 0. */
   acceptedInFuture: number;
   otherCurrency: CurrencyTotal[] | null;
+  /** Заказы «отдан» (у курьера) идущего месяца: в факт не входят, войдут после доставки (у старого сервера поля нет). */
+  inTransit?: number;
+  inTransitKg?: number;
 };
 
 /** Выручка в другой валюте: курса нет, с сумами не складывается. */
@@ -830,6 +857,16 @@ export type SkuSalesRow = {
   dynamics: number | null;
   isNew: boolean;
   months: number[];
+  /** Сумма по месяцам отрезка. */
+  monthsRevenue?: number[] | null;
+  /** Прошлый период той же длины: кг; null — сравнения нет. */
+  prevKg?: number | null;
+  /** Кг в день к прошлому периоду; null — в прошлом периоде продаж не было (тогда при продажах сейчас prevNew). */
+  prevChange?: number | null;
+  prevNew?: boolean;
+  /** Месяц прямо перед отрезком — база «к прошлому месяцу» первого месяца графика. */
+  beforeKg?: number | null;
+  beforeRevenue?: number | null;
 };
 
 export type SkuSalesRegionRow = {
@@ -889,6 +926,11 @@ export type SkuSalesView = {
   };
   /** Товаров вне категорий отчёта (бонус, подарки) с продажами за отрезок: в отчёт не входят. */
   outsideReport: number;
+  /** Прошлый период той же длины сразу перед отрезком (null — данных за него нет): итог строк и изменение кг в день. */
+  previous?: { from: string; to: string; days: number; kg: number; change: number | null; beforeYear: number; beforeMonth: number; beforeDays: number } | null;
+  /** SKU для выбора — строки охвата без фильтра SKU. */
+  skuOptions?: { productId: number; name: string; code: string | null; isTop: boolean; kg: number }[] | null;
+  selectedSkus?: number[] | null;
 };
 
 export type StockStatus = "deficit" | "overstock" | "dead" | "ok" | "empty" | "unknown" | "none";
@@ -977,7 +1019,7 @@ export type StockExcluded = {
   name: string;
   code: string | null;
   category: string;
-  reason: "outsideReport" | "withoutWeight";
+  reason: "outsideReport" | "withoutWeight" | "retired";
   pieces: number;
   kg: number | null;
   factoryPieces: number;
@@ -1225,6 +1267,8 @@ export type OutstockView = {
   topConfigured: boolean;
   topHint: string;
   factoryKnown: boolean;
+  /** Сколько дней периода склад завода известен по утренним снимкам OneBase (остальные — восстановлены назад). */
+  factoryHistoryDays?: number;
   regions: { id: string; name: string; dealer: string | null }[];
   totals: OutstockTotals;
   categories: OutstockCategory[];
@@ -1427,6 +1471,247 @@ export type AutoOrderView = {
   withoutBox: number;
   reservedAt?: string | null;
   dealerTransfers?: AutoOrderTransfer[] | null;
+  /** Ближайший рейс региона по графику отгрузок — режим «по графику» (null — tripMissing: notInSchedule или noTrips). */
+  trip?: AutoOrderTrip | null;
+  tripMissing?: "notInSchedule" | "noTrips" | null;
+};
+
+/**
+ * Автозаказ «по графику»: ближайший рейс (день и вес по графику), нехватка до 15 дней, что набрано и коробки по товарам (ключ — productId),
+ * запас дилера в днях сейчас / после рейса / «по продажам», план, факт и остаток месяца, рейсов до конца месяца; недогруз к рейсу и его причины.
+ */
+export type AutoOrderTrip = {
+  dealerId: string;
+  dealer: string;
+  date: string;
+  planKg: number;
+  needKg: number;
+  kg: number;
+  coverNow: number | null;
+  coverAfter: number | null;
+  coverAfterSale: number | null;
+  monthPlanKg: number | null;
+  planIsAverage: boolean;
+  monthFactKg: number;
+  monthRestKg: number | null;
+  tripsLeft: number;
+  mode: ShipmentFillMode;
+  lackKg: number;
+  truckMaxKg: number | null;
+  factoryChecked: boolean;
+  boxes: Record<string, number>;
+  shortKg: number;
+  shortFactoryKg: number;
+  shortEnoughKg: number;
+  cutByTruck: boolean;
+  tooMuch: boolean;
+  /** Откуда план месяца (у старого сервера поля нет); planFromMonth — месяц взятого плана при lastPlan. */
+  planSource?: ShipmentPlanSource | null;
+  planFromMonth?: number | null;
+};
+
+/** Откуда план месяца у дилера графика (ShipmentPlanSources). */
+export type ShipmentPlanSource = "plan" | "lastPlan" | "lastYear" | "average" | "none";
+
+/** Как набран рейс: share — нехватка + доля продаж, need/cut/top/short/nofac — машина мин–макс, history — по истории отгрузок, fact — факт. */
+export type ShipmentFillMode = "share" | "need" | "cut" | "top" | "short" | "nofac" | "history" | "fact";
+
+/** Клетка календаря графика: fact — факт первички, plan — рейс по графику, missed — рейс не состоялся. */
+export type ShipmentCell = { day: number; kg: number; kind: "fact" | "plan" | "missed" };
+
+/** Дилер графика отгрузок за месяц (GET /api/sales/primary/schedule): календарь и строка таблицы. */
+export type ShipmentDealerRow = {
+  id: string;
+  name: string;
+  counterparty: string;
+  binding: "region" | "client" | "stock" | "none";
+  partyName: string | null;
+  hasStock: boolean;
+  slots: number[];
+  weekdays: number[];
+  truckMinKg: number | null;
+  truckMaxKg: number | null;
+  car: string | null;
+  planKg: number | null;
+  planIsAverage: boolean;
+  /** plan — план месяца; lastPlan — на месяц не загружен, взят последний план этого года (planFromMonth); lastYear — тот же месяц прошлого года; average — среднее за 6 мес. */
+  planSource: ShipmentPlanSource;
+  planFromMonth: number | null;
+  factKg: number;
+  execution: number | null;
+  restKg: number | null;
+  tripsLeft: number;
+  tripKg: number;
+  scheduledKg: number;
+  coverage: number | null;
+  shortKg: number;
+  nextTrip: string | null;
+  lastShipment: string | null;
+  daysSinceLast: number | null;
+  late: boolean;
+  small: boolean;
+  cells: ShipmentCell[];
+  calendarFactKg: number;
+  calendarPlanKg: number;
+};
+
+export type ShipmentDayColumn = {
+  date: string;
+  day: number;
+  weekday: number;
+  isToday: boolean;
+  isPast: boolean;
+  factKg: number;
+  planKg: number;
+  factKgLarge: number;
+  planKgLarge: number;
+  overCap: boolean;
+};
+
+export type ShipmentTotals = {
+  planKg: number;
+  factKg: number;
+  execution: number | null;
+  restKg: number;
+  scheduledKg: number;
+  tripsLeft: number;
+  coverage: number | null;
+  averageDealers: number;
+  calendarFactKg: number;
+  calendarPlanKg: number;
+  calendarFactKgLarge: number;
+  calendarPlanKgLarge: number;
+  smallDealers: number;
+  smallKg: number;
+};
+
+export type ShipmentUpcomingDay = {
+  date: string;
+  weekday: number;
+  trips: { dealerId: string; dealer: string; kg: number; first: boolean }[];
+  totalKg: number;
+  overCap: boolean;
+};
+
+/** Товар «Производству»: нужно на рейсы окна, доступно на заводе, уйдёт в рейсы, произвести (кг и коробки). */
+export type ShipmentNeedItem = {
+  productId: number;
+  code: string | null;
+  name: string;
+  category: string;
+  boxKg: number | null;
+  needKg: number;
+  needBoxes: number | null;
+  factoryKg: number;
+  loadedKg: number;
+  shortKg: number;
+  shortBoxes: number | null;
+  trips: number;
+};
+
+export type ShipmentProduction = {
+  from: string;
+  to: string;
+  trips: number;
+  planKg: number;
+  needKg: number;
+  loadedKg: number;
+  shortKg: number;
+  shortItems: number;
+  categories: { category: string; needKg: number; factoryKg: number; loadedKg: number; shortKg: number; items: number }[];
+  items: ShipmentNeedItem[];
+  stockDate: string | null;
+  withoutStock: string[];
+};
+
+export type ShipmentScheduleView = {
+  today: string;
+  asOf: string | null;
+  syncedAt: string | null;
+  anchor: string;
+  dayCapKg: number;
+  planDays: number;
+  coverDays: number;
+  topUpDays: number;
+  smallTripKg: number;
+  lateDays: number;
+  year: number;
+  month: number;
+  isCurrentMonth: boolean;
+  months: { year: number; month: number }[];
+  days: ShipmentDayColumn[];
+  dealers: ShipmentDealerRow[];
+  totals: ShipmentTotals;
+  upcoming: ShipmentUpcomingDay[];
+  production: ShipmentProduction;
+  configured: boolean;
+  notes: string[];
+};
+
+/** Строка состава рейса: товар, коробки, количество в единицах Linko, кг, сумма; возврат (факт) или дозагрузка (план). */
+export type ShipmentTripLine = {
+  productId: number | null;
+  code: string | null;
+  name: string;
+  category: string;
+  boxes: number | null;
+  quantity: number | null;
+  unit: string | null;
+  kg: number;
+  sum: number | null;
+  isReturn: boolean;
+  topUp: boolean;
+};
+
+/** Состав рейса дилера на день (GET /api/sales/primary/schedule/trip): факт первички или рекомендация. */
+export type ShipmentTripView = {
+  dealerId: string;
+  dealer: string;
+  counterparty: string;
+  date: string;
+  kind: "fact" | "plan" | "missed";
+  planKg: number | null;
+  mode: ShipmentFillMode;
+  regionId: string | null;
+  regionName: string | null;
+  factoryChecked: boolean;
+  windowEnd: string | null;
+  needKg: number;
+  truckMinKg: number | null;
+  truckMaxKg: number | null;
+  coverDays: number;
+  topUpDays: number;
+  lines: ShipmentTripLine[];
+  saleKg: number;
+  saleBoxes: number | null;
+  saleSum: number | null;
+  returnKg: number;
+  returnSum: number | null;
+  lack: { productId: number; code: string | null; name: string; kg: number }[];
+  priceList: string | null;
+  /** Ближайший рейс дилера: он добивает нехватку до запаса на coverDays дней. */
+  first: boolean;
+};
+
+/** Настройка графика отгрузок (GET/PUT /api/sales/primary/schedule/setup). */
+export type ShipmentScheduleSetupRow = {
+  id: string;
+  name: string;
+  counterparty: string;
+  slots: number[];
+  truckMinKg: number | null;
+  truckMaxKg: number | null;
+  car: string | null;
+  isActive: boolean;
+  binding: "region" | "client" | "stock" | "none";
+  partyName: string | null;
+};
+
+export type ShipmentScheduleSetup = {
+  anchor: string;
+  dayCapKg: number;
+  rows: ShipmentScheduleSetupRow[];
+  counterparties: { key: string; name: string; kind: "region" | "client" | "stock"; sub: string | null }[];
 };
 
 /** «KPI»: деньги (оклад, бонусы, премии, фонд оплаты) — только с правом «Финансы», иначе null (money = false). */

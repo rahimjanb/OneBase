@@ -131,10 +131,16 @@ public sealed class DataChangeService(
                 .Where(p => p.Kind == request.Kind && years.Contains(p.Year))
                 .Select(p => new ExistingPlanRow(p.RegionId, p.Year, p.Month, p.CategoryId, p.PlanKg))
                 .ToListAsync(ct))
+            .Concat(await db.SalesChannelPlans.AsNoTracking()
+                .Where(p => p.Kind == request.Kind && years.Contains(p.Year))
+                .Select(p => new ExistingPlanRow(p.ChannelId, p.Year, p.Month, p.CategoryId, p.PlanKg))
+                .ToListAsync(ct))
             .Where(p => periods.Contains((p.Year, p.Month)))
             .ToList();
 
-        var result = RegionPlanPlanner.Plan(request.Kind, request.Replace, values, regions, categories, existing);
+        // Каналы вторички («Сети», «Урикзор») — строки плана пишутся в sales."ChannelPlans" (DataChangeApplier).
+        var channels = SalesStructure.Channels(salesOptions.ChannelRegions).Select(c => new DataRegionRef(c.Id, c.Name, null, c.BranchId)).ToList();
+        var result = RegionPlanPlanner.Plan(request.Kind, request.Replace, values, regions, categories, existing, channels);
         var impact = await ImpactAsync(request.Kind, result.Totals, ct);
         var period = periods.Count switch
         {
@@ -589,9 +595,13 @@ public sealed class DataChangeService(
         {
             var k = RegionPlanPlanner.ParseKey(entityKey);
             var value = await db.SalesRegionPlans.AsNoTracking()
-                .Where(p => p.RegionId == k.RegionId && p.Kind == k.Kind && p.Year == k.Year && p.Month == k.Month && p.CategoryId == k.CategoryId)
-                .Select(p => (decimal?)p.PlanKg)
-                .FirstOrDefaultAsync(ct);
+                            .Where(p => p.RegionId == k.RegionId && p.Kind == k.Kind && p.Year == k.Year && p.Month == k.Month && p.CategoryId == k.CategoryId)
+                            .Select(p => (decimal?)p.PlanKg)
+                            .FirstOrDefaultAsync(ct)
+                        ?? await db.SalesChannelPlans.AsNoTracking() // строка канала («Сети», «Урикзор») — id канала, не региона
+                            .Where(p => p.ChannelId == k.RegionId && p.Kind == k.Kind && p.Year == k.Year && p.Month == k.Month && p.CategoryId == k.CategoryId)
+                            .Select(p => (decimal?)p.PlanKg)
+                            .FirstOrDefaultAsync(ct);
             return value is { } v ? DataValues.Format(v) : null;
         }
 
@@ -679,10 +689,18 @@ public sealed class DataChangeService(
         var group = analytics.CachedRepublic(null, null);
         var rows = group.Regions.ToDictionary(r => r.Id, StringComparer.OrdinalIgnoreCase);
         var regionsImpact = new List<ImpactRow>();
+        var channelIds = SalesStructure.Channels(salesOptions.ChannelRegions).Select(c => c.Id).ToHashSet();
         decimal deltaPlan = 0;
         foreach (var total in totals)
         {
             rows.TryGetValue(total.RegionId.ToString(), out var row);
+            if (row is null && channelIds.Contains(total.RegionId))
+            {
+                // Канал в идущем месяце не считается (ни факт, ни план) — его план войдёт в отчёт, когда месяц закроется.
+                regionsImpact.Add(new ImpactRow($"{total.Region} (канал — в отчёте после закрытия месяца)", total.Before, total.After, null, null, null));
+                continue;
+            }
+
             var fact = row?.FactKg;
             if (projected)
             {

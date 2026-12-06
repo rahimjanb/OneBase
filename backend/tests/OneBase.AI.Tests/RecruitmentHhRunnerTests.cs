@@ -22,6 +22,7 @@ namespace OneBase.AI.Tests;
 /// вакансиям и продолжение после перезапуска, один запуск за раз, «Остановить», нет доступа / нет услуги / «подождите» — понятная остановка
 /// без расхода, временная ошибка — повтор, полные резюме автоматически — только в пределах суточного числа, уведомления HR.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhRunnerTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private sealed record Ctx(IServiceScope Scope, OneBaseDbContext Db, RecruitmentContext Hr, HhSearchStore Store, HhSearchRunner Runner, FakeHh Fake, Guid A, Guid B,
@@ -99,7 +100,8 @@ public class RecruitmentHhRunnerTests(DataManagerDb fixture) : IClassFixture<Dat
         await store.SaveVacancySearchAsync(hr, hidden, new HhVacancySearchInput(Enabled: false), default);
         await store.SaveSettingsAsync(hr, new HhSearchSettingsInput(Enabled: true), default);
         // Без AI-запроса (writers пусто): запрос — по названию и городу; AI-оценка — без разрешения на данные HH (флаг выключен) — «пропущено».
-        var runner = new HhSearchRunner(db, hh, store, sp.GetRequiredService<HhMatchAnalysis>(), [], sp.GetRequiredService<RecruitmentExceptions>(),
+        var runner = new HhSearchRunner(db, hh, store, sp.GetRequiredService<HhMatchAnalysis>(), RecruitmentHhContactsTests.Evaluator(db, store, sp), [],
+            sp.GetRequiredService<RecruitmentExceptions>(),
             sp.GetRequiredService<UserNotifier>(), sp.GetRequiredService<IAuditLogger>(), fixture.Clock, NullLogger<HhSearchRunner>.Instance);
         return new Ctx(scope, db, hr, store, runner, fake, a, b, hidden);
     }

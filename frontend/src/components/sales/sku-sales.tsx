@@ -1,7 +1,8 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import { useT } from "@/i18n/client";
 import type { T } from "@/i18n/core";
 import { Note, Section } from "./bits";
@@ -191,11 +192,13 @@ export function SkuSalesTable({ data }: { data: SkuSalesView }) {
   const t = useT();
   const q = data.quarters;
   const national = data.regionId == null;
+  const prev = data.previous ?? null;
   const columns: Column<SkuSalesRow>[] = [
     {
       key: "name",
       label: t("№ · Продукт"),
       value: (r) => r.rank,
+      exportValue: (r) => `${r.rank} · ${r.name}`,
       render: (r) => <ProductCell name={r.name} top={r.isTop} sub={r.code ? t("код {code}", { code: r.code }) : null} rank={r.rank} />,
     },
     { key: "cat", label: t("Категория"), value: (r) => r.category, render: (r) => <span className="text-ink-2">{r.category}</span> },
@@ -206,6 +209,18 @@ export function SkuSalesTable({ data }: { data: SkuSalesView }) {
     { key: "cum", label: t("Накоп."), align: "right", value: (r) => r.cumulative, render: (r) => <span className="text-ink-3">{pct(r.cumulative)}</span> },
     { key: "abc", label: "ABC", align: "right", value: (r) => r.abc, render: (r) => <span className={abcClass[r.abc]}>{r.abc}</span> },
     { key: "akb", label: t("АКБ"), align: "right", value: (r) => r.akb, render: (r) => num(r.akb) },
+    ...(prev
+      ? ([
+          {
+            key: "prev",
+            label: t("К прош. периоду"),
+            align: "right",
+            value: (r) => (r.prevNew ? Number.MAX_SAFE_INTEGER : (r.prevChange ?? Number.MIN_SAFE_INTEGER)),
+            exportValue: (r) => (r.prevNew ? t("новый") : (r.prevChange ?? null)),
+            render: (r) => <Dynamics value={r.prevChange ?? null} isNew={!!r.prevNew} />,
+          },
+        ] satisfies Column<SkuSalesRow>[])
+      : []),
     ...(national ? ([{ key: "regs", label: t("Регионов"), align: "right", value: (r) => r.regions, render: (r) => num(r.regions) }] satisfies Column<SkuSalesRow>[]) : []),
     ...(q
       ? ([
@@ -216,6 +231,7 @@ export function SkuSalesTable({ data }: { data: SkuSalesView }) {
             label: t("Динамика"),
             align: "right",
             value: (r) => (r.isNew ? Number.MAX_SAFE_INTEGER : r.dynamics),
+            exportValue: (r) => (r.isNew ? t("новый") : r.dynamics),
             render: (r) => <Dynamics value={r.dynamics} isNew={r.isNew} />,
           },
         ] satisfies Column<SkuSalesRow>[])
@@ -246,6 +262,7 @@ export function SkuSalesTable({ data }: { data: SkuSalesView }) {
                 { value: "" },
                 { value: "" },
                 { value: "" },
+                ...(prev ? [{ value: <Dynamics value={prev.change} isNew={false} />, right: true }] : []),
                 ...(national ? [{ value: num(tot.regions), right: true }] : []),
                 ...(q ? [{ value: "" }, { value: "" }, { value: "" }] : []),
               ],
@@ -256,6 +273,14 @@ export function SkuSalesTable({ data }: { data: SkuSalesView }) {
       note={`${t(
         "Кг и сумма — нетто: заказы по дате приёмки минус возвраты, без «Завода» и «К К Мерч». Ранг, доля, накопленная доля и ABC считаются внутри выборки (регион, ТОП, категории): A — SKU, дающие первые 80% её веса, B — до 95%, C — хвост. АКБ — точки, у которых строка SKU положительна хотя бы в одном месяце отрезка (точка, купившая у двух ТП, — одна).",
       )}${national ? t(" «Регионов» — где у SKU кг больше нуля.") : ""}${
+        prev
+          ? t(" «К прош. периоду» — кг в день к {from}–{to} ({days} дн.), тот же отрезок сразу перед выбранным; «новый» — тогда продаж не было.", {
+              from: ymLabel(prev.from, t),
+              to: ymLabel(prev.to, t),
+              days: num(prev.days),
+            })
+          : ""
+      }${
         q
           ? t(" Динамика — кг в день в {last} ({lastDays} дн.) к {first} ({firstDays} дн.); «новый» — в первом квартале продаж не было.", {
               last: t(q.last),
@@ -595,6 +620,370 @@ export function SkuFacts({ data, period }: { data: SkuSalesView; period: string 
           )}
         </div>
       )}
+    </Section>
+  );
+}
+
+/** «2026-04» → «апр 2026». */
+function ymLabel(value: string, t: T): string {
+  const [y, m] = value.split("-").map(Number);
+  return `${monthShort(m, t)} ${y}`;
+}
+
+/**
+ * Выбор SKU (как «Все SKU» у эталона): поиск по названию и коду, галочки; выбранные — сверху. Выбор — фильтр страницы (sku в адресе):
+ * таблицы, плитки и график считаются по выбранным, ранг и ABC остаются по всей выборке.
+ */
+export function SkuPicker({ options, selected }: { options: NonNullable<SkuSalesView["skuOptions"]>; selected: number[] }) {
+  const t = useT();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    input.current?.focus();
+    const close = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
+  const apply = (next: number[]) => {
+    const q = new URLSearchParams(params.toString());
+    if (next.length > 0) q.set("sku", next.join(","));
+    else q.delete("sku");
+    router.replace(`${pathname}${q.size ? `?${q}` : ""}`, { scroll: false });
+  };
+  const toggle = (id: number) => apply(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+
+  const picked = selected.map((id) => options.find((o) => o.productId === id)).filter((o): o is NonNullable<typeof o> => !!o);
+  const needle = query.trim().toLowerCase();
+  const match = (o: (typeof options)[number]) => !needle || o.name.toLowerCase().includes(needle) || (o.code ?? "").toLowerCase().includes(needle);
+  const rest = options.filter((o) => !selected.includes(o.productId) && match(o));
+  const label =
+    picked.length === 0 ? t("Все SKU") : picked.length === 1 ? picked[0].name : t("{n} SKU выбрано", { n: num(picked.length) });
+
+  const item = (o: (typeof options)[number]) => (
+    <label key={o.productId} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
+      <input type="checkbox" className="accent-[var(--color-accent)]" checked={selected.includes(o.productId)} onChange={() => toggle(o.productId)} />
+      <span className="min-w-0 flex-1 truncate text-ink">
+        {o.isTop && <TopChip />} {o.name}
+      </span>
+      <span className="shrink-0 tabular-nums text-xs text-ink-3">{kg(o.kg)}</span>
+    </label>
+  );
+
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`flex h-9 max-w-[16rem] items-center gap-2 rounded-lg border bg-surface px-3 text-sm text-ink hover:bg-muted ${picked.length ? "border-accent" : "border-line"}`}
+      >
+        <span className="truncate">{label}</span>
+        <span aria-hidden className="text-ink-3">▾</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-30 mt-1 w-[min(24rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface-solid p-2 shadow-lg">
+          <div className="relative mb-2">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
+            <input
+              ref={input}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+              placeholder={t("Найти SKU по названию или коду")}
+              className="h-9 w-full rounded-lg border border-line bg-surface pl-8 pr-2 text-sm text-ink outline-none focus:border-accent"
+            />
+          </div>
+          <div className="max-h-80 overflow-y-auto">
+            <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
+              <input type="checkbox" className="accent-[var(--color-accent)]" checked={selected.length === 0} onChange={() => apply([])} />
+              <span className="font-medium text-ink">{t("Все SKU")}</span>
+            </label>
+            {picked.length > 0 && <div className="my-1 border-t border-line" />}
+            {picked.map(item)}
+            {rest.length > 0 && <div className="my-1 border-t border-line" />}
+            {rest.map(item)}
+            {rest.length === 0 && needle && <p className="px-2 py-2 text-xs text-ink-3">{t("Ничего не найдено")}</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Шкала «15 000 с шагом 2 500»: шаг 1 / 2 / 2,5 / 5 × 10ⁿ, около пяти делений. */
+function niceScale(max: number): { top: number; step: number } {
+  if (max <= 0) return { top: 10, step: 2 };
+  const rough = max / 5;
+  const pow = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((x) => x >= rough) ?? 10 * pow;
+  return { top: Math.ceil(max / step) * step, step };
+}
+
+const DASH_HEIGHT = 260;
+
+/** Подпись оси сумм коротко: «15 млрд», «2,5 млрд», «500 млн». */
+function axisMoney(v: number, t: T): string {
+  if (v === 0) return "0";
+  return v >= 1e9 ? t("{n} млрд", { n: num(Math.round(v / 1e8) / 10) }) : t("{n} млн", { n: num(Math.round(v / 1e6)) });
+}
+
+/**
+ * «Динамика по месяцам» (как у эталона): столбцы месяцев отрезка — кг или сумма по строкам таблицы (регион, категории, ТОП, ABC, выбранные
+ * SKU); идущий месяц — бледнее, с пунктиром. Наведение — месяц: значение, в день, цена за кг и изменение к прошлому месяцу в день (у первого
+ * месяца — к месяцу перед отрезком, если он есть). Ниже — SKU по месяцам: клик по строке выбирает SKU для графика (выбор внутри блока,
+ * таблицы страницы не меняются).
+ */
+export function SkuMonthDash({ data }: { data: SkuSalesView }) {
+  const t = useT();
+  const [unit, setUnit] = useState<"kg" | "sum">("kg");
+  const [chosen, setChosen] = useState<number[]>([]);
+  const [hover, setHover] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [width, setWidth] = useState(0);
+  const gradient = useId();
+  const box = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const picked = chosen.filter((id) => data.rows.some((r) => r.productId === id));
+  const rows = picked.length ? data.rows.filter((r) => picked.includes(r.productId)) : data.rows;
+  const sumOf = (r: SkuSalesRow, i: number) => (unit === "sum" ? (r.monthsRevenue?.[i] ?? 0) : r.months[i]);
+  const prev = data.previous ?? null;
+
+  const months = data.months.map((m, i) => {
+        const kgM = rows.reduce((a, r) => a + r.months[i], 0);
+        const sumM = rows.reduce((a, r) => a + (r.monthsRevenue?.[i] ?? 0), 0);
+        const value = unit === "sum" ? sumM : kgM;
+        // К прошлому месяцу — в день: месяцы разной длины. Первый месяц — к месяцу перед отрезком (если он есть).
+        let base: number | null = null;
+        let baseDays = 0;
+        if (i > 0) {
+          base = rows.reduce((a, r) => a + sumOf(r, i - 1), 0);
+          baseDays = data.months[i - 1].days;
+        } else if (prev) {
+          base = rows.reduce((a, r) => a + ((unit === "sum" ? r.beforeRevenue : r.beforeKg) ?? 0), 0);
+          baseDays = prev.beforeDays;
+        }
+        const change = base != null && base > 0 && baseDays > 0 && m.days > 0 ? (value / m.days) / (base / baseDays) - 1 : null;
+        return { ...m, kg: kgM, sum: sumM, value, change };
+  });
+
+  const n = months.length;
+  const narrow = width < 560;
+  const pad = { top: 26, right: 12, bottom: 28, left: narrow ? 52 : 68 };
+  const plotW = Math.max(1, width - pad.left - pad.right);
+  const plotH = DASH_HEIGHT - pad.top - pad.bottom;
+  const { top, step } = niceScale(Math.max(0, ...months.map((m) => m.value)));
+  const band = plotW / Math.max(1, n);
+  const barWidth = Math.min(48, band * 0.6);
+  const x = (i: number) => pad.left + band * (i + 0.5);
+  const y = (v: number) => pad.top + plotH * (1 - Math.max(0, v) / top);
+  const baseY = pad.top + plotH;
+  const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
+  const best = months.reduce((b, m, i) => (m.value > (months[b]?.value ?? -Infinity) ? i : b), 0);
+  const fmt = (v: number) => (unit === "sum" ? money(v, t) : kg(v));
+  const twoYears = data.months.some((m) => m.year !== data.months[0]?.year);
+  const label = (m: { year: number; month: number; partial: boolean }) => `${monthShort(m.month, t)}${m.partial ? "*" : ""}${twoYears ? ` ${String(m.year).slice(2)}` : ""}`;
+  const h = hover != null ? months[hover] : null;
+
+  const needle = query.trim().toLowerCase();
+  const list = data.rows.filter((r) => !needle || r.name.toLowerCase().includes(needle) || (r.code ?? "").toLowerCase().includes(needle));
+  const toggle = (id: number) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+  const scope = data.regionName ?? t("вся страна");
+
+  return (
+    <Section
+      title={t("Динамика по месяцам")}
+      hint={
+        picked.length
+          ? t("{scope} · выбрано {n} SKU", { scope, n: num(picked.length) })
+          : t("{scope} · все SKU таблицы; клик по SKU ниже — график только по нему", { scope })
+      }
+      actions={
+        <div className="flex overflow-hidden rounded-lg border border-line text-xs" role="group" aria-label={t("Мера")}>
+          {(
+            [
+              ["kg", t("кг")],
+              ["sum", t("сум")],
+            ] as const
+          ).map(([key, text]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={unit === key}
+              onClick={() => setUnit(key)}
+              className={`px-2.5 py-1.5 ${unit === key ? "bg-accent text-white" : "bg-surface text-ink hover:bg-muted"}`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <div ref={box} className="relative w-full" style={{ height: DASH_HEIGHT }} onMouseLeave={() => setHover(null)}>
+        {width > 0 && n > 0 && (
+          <svg
+            width={width}
+            height={DASH_HEIGHT}
+            className="block select-none"
+            role="img"
+            aria-label={t("Динамика по месяцам")}
+            onMouseMove={(e) => {
+              const left = e.currentTarget.getBoundingClientRect().left;
+              setHover(Math.min(n - 1, Math.max(0, Math.floor((e.clientX - left - pad.left) / band))));
+            }}
+            onClick={(e) => {
+              const left = e.currentTarget.getBoundingClientRect().left;
+              setHover(Math.min(n - 1, Math.max(0, Math.floor((e.clientX - left - pad.left) / band))));
+            }}
+          >
+            <defs>
+              <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" style={{ stopColor: "var(--color-accent-strong)", stopOpacity: 0.95 }} />
+                <stop offset="1" style={{ stopColor: "var(--color-accent)", stopOpacity: 1 }} />
+              </linearGradient>
+            </defs>
+            {ticks.map((tick) => (
+              <g key={tick}>
+                <line x1={pad.left} x2={width - pad.right} y1={y(tick)} y2={y(tick)} stroke="var(--color-line)" />
+                <text x={pad.left - 8} y={y(tick)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--color-ink-3)" className="tabular-nums">
+                  {unit === "sum" ? axisMoney(tick, t) : num(tick)}
+                </text>
+              </g>
+            ))}
+            {months.map((m, i) => {
+              const yTop = y(m.value);
+              const hgt = Math.max(0, baseY - yTop);
+              const r = Math.min(4, hgt / 2, barWidth / 2);
+              const left = x(i) - barWidth / 2;
+              const labelled = band >= 34 && m.value > 0 && (i === best || i === n - 1 || hover === i);
+              return (
+                <g key={`${m.year}-${m.month}`} opacity={hover != null && hover !== i ? 0.55 : 1} className="transition-opacity">
+                  {hgt > 0 && (
+                    <path
+                      d={`M${left},${baseY} V${yTop + r} Q${left},${yTop} ${left + r},${yTop} H${left + barWidth - r} Q${left + barWidth},${yTop} ${left + barWidth},${yTop + r} V${baseY} Z`}
+                      fill={`url(#${gradient})`}
+                      fillOpacity={m.partial ? 0.45 : 1}
+                      stroke={m.partial ? "var(--color-accent-strong)" : "none"}
+                      strokeDasharray={m.partial ? "4 3" : undefined}
+                    />
+                  )}
+                  {labelled && (
+                    <text x={x(i)} y={yTop - 7} textAnchor="middle" fontSize={11} fontWeight={600} fill={hover === i ? "var(--color-ink)" : "var(--color-ink-2)"} className="tabular-nums">
+                      {unit === "sum" ? axisMoney(m.value, t) : num(Math.round(m.value))}
+                    </text>
+                  )}
+                  <text x={x(i)} y={DASH_HEIGHT - 8} textAnchor="middle" fontSize={11} fill={hover === i ? "var(--color-ink)" : "var(--color-ink-3)"}>
+                    {label(m)}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        )}
+        {h && hover != null && (
+          <div
+            className="pointer-events-none absolute top-1 z-10 w-56 rounded-lg border border-line bg-surface-solid p-2.5 text-xs shadow-lg"
+            style={{ left: Math.min(Math.max(0, x(hover) - 112), Math.max(0, width - 224)) }}
+          >
+            <div className="font-semibold text-ink">
+              {monthLabel(h.year, h.month, t)}
+              {h.partial ? t(" (идёт, по {days} дн.)", { days: num(h.days) }) : ""}
+            </div>
+            <div className="mt-1 flex justify-between gap-3 text-ink-2">
+              <span>{unit === "sum" ? t("Сумма") : t("Кг")}</span>
+              <span className="tabular-nums text-ink">{fmt(h.value)}</span>
+            </div>
+            <div className="flex justify-between gap-3 text-ink-2">
+              <span>{t("В день")}</span>
+              <span className="tabular-nums text-ink">{h.days > 0 ? fmt(h.value / h.days) : "—"}</span>
+            </div>
+            <div className="flex justify-between gap-3 text-ink-2">
+              <span>{t("Цена, сум/кг")}</span>
+              <span className="tabular-nums text-ink">{h.kg > 0 ? num(Math.round(h.sum / h.kg)) : "—"}</span>
+            </div>
+            <div className="flex justify-between gap-3 text-ink-2">
+              <span>{t("К прошлому месяцу, в день")}</span>
+              <Dynamics value={h.change} isNew={false} />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Найти SKU по названию или коду")}
+            className="h-8 w-64 max-w-full rounded-lg border border-line bg-surface pl-8 pr-2 text-xs text-ink outline-none focus:border-accent"
+          />
+        </div>
+        {picked.length > 0 && (
+          <button type="button" onClick={() => setChosen([])} className="h-8 rounded-lg border border-line bg-surface px-3 text-xs text-ink hover:bg-muted">
+            {t("Сбросить выбор ({n})", { n: num(picked.length) })}
+          </button>
+        )}
+      </div>
+      <div className="-mx-4 mt-2 max-h-[360px] overflow-auto px-4 sm:-mx-5 sm:px-5">
+        <table className="w-full min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-[1] bg-surface-solid">
+            <tr className="border-b border-line text-[11px] uppercase tracking-wide text-ink-3">
+              <th className="px-2 py-1.5 text-left font-semibold">{t("SKU по месяцам")}</th>
+              {data.months.map((m) => (
+                <th key={`${m.year}-${m.month}`} className="px-2 py-1.5 text-right font-semibold">
+                  {label(m)}
+                </th>
+              ))}
+              <th className="px-2 py-1.5 text-right font-semibold">{t("Итого")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((r) => {
+              const on = picked.includes(r.productId);
+              return (
+                <tr
+                  key={r.productId}
+                  onClick={() => toggle(r.productId)}
+                  aria-selected={on}
+                  className={`cursor-pointer border-b border-line hover:bg-muted ${on ? "bg-accent-soft" : ""}`}
+                >
+                  <td className="max-w-[22rem] truncate px-2 py-1.5 text-ink">
+                    <span className="mr-1.5 inline-block size-3 rounded-sm border border-line align-[-2px]" style={on ? { background: "var(--color-accent)" } : undefined} />
+                    {r.isTop && <TopChip />} {r.name}
+                  </td>
+                  {data.months.map((m, i) => {
+                    const v = sumOf(r, i);
+                    return (
+                      <td key={`${m.year}-${m.month}`} className="px-2 py-1.5 text-right tabular-nums text-ink">
+                        {v ? (unit === "sum" ? money(v, t) : kg(v)) : <span className="text-ink-3">·</span>}
+                      </td>
+                    );
+                  })}
+                  <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-ink">{unit === "sum" ? money(r.revenue, t) : kg(r.kg)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Note>{t("* — месяц не закрыт: сравнивайте по строке «в день» в подсказке. Выбор SKU здесь — только для графика; фильтр всей страницы — «Все SKU» вверху.")}</Note>
     </Section>
   );
 }

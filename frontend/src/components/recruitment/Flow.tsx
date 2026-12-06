@@ -71,7 +71,7 @@ export function ExceptionsView({ ctx }: { ctx: RecruitmentContext }) {
                 )}
                 {e.vacancyId && (
                   <Link href={`/hr/recruitment/vacancies/${e.vacancyId}`} className="text-accent-strong hover:underline">
-                    {e.vacancyCode}
+                    {e.vacancyTitle ?? t("вакансия")}
                   </Link>
                 )}
                 {e.conversationId && (
@@ -151,7 +151,7 @@ export function AnalyticsView() {
                 <tr key={v.vacancyId} className="border-t border-line">
                   <td className="py-1.5 pr-2">
                     <Link href={`/hr/recruitment/vacancies/${v.vacancyId}`} className="hover:text-accent-strong">
-                      {v.code} {v.title}
+                      {v.title}
                     </Link>
                   </td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">{v.total}</td>
@@ -375,7 +375,7 @@ export function CandidateExtras({ ctx, card }: { ctx: RecruitmentContext; card: 
       <Card title="Собеседования">
         {interviews.map((i) => (
           <p key={i.id} className="text-sm">
-            {i.vacancyCode}: {t(interviewStatusLabel[i.status] ?? i.status)}
+            {i.vacancyTitle}: {t(interviewStatusLabel[i.status] ?? i.status)}
             {i.startsAt && ` · ${slotText(i.startsAt)}`}
             {i.location && ` · ${i.location}`}
             {["Awaiting", "Confirmed", "Rescheduled"].includes(i.status) && <span className="text-xs text-ink-3"> · {t(confirmationLabel[i.candidateConfirmation])}</span>}
@@ -389,7 +389,7 @@ export function CandidateExtras({ ctx, card }: { ctx: RecruitmentContext; card: 
         {ctx.canManage &&
           open.map((a) => (
             <div key={a.id} className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-              <span>{a.vacancyCode}:</span>
+              <span>{a.vacancyTitle}:</span>
               <button className={button} disabled={!!busy} onClick={() => run("propose", async () => setInterviews(await flowApi.propose(a.id)))}>
                 {t("Предложить кандидату время")}
               </button>

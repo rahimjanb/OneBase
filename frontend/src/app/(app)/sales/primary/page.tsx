@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ChevronRight, Truck } from "lucide-react";
 import { DirectionCard, PrimaryEmpty, PrimaryMethodology, PrimaryTotal } from "@/components/sales/primary/PrimaryOverviewView";
 import { PrimaryMobileFilters } from "@/components/sales/primary/PrimaryFilters";
 import { SalesFrame } from "@/components/sales/SalesFrame";
@@ -51,6 +53,19 @@ export default async function PrimaryPage({ searchParams }: { searchParams: Prom
             ))}
           </div>
         </section>
+        <Link
+          href="/sales/primary/schedule"
+          className="flex items-center gap-4 rounded-xl border border-line bg-surface px-4 py-4 shadow-sm transition hover:border-accent/40 hover:shadow-md sm:px-5"
+        >
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <Truck className="size-5" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-ink">{t("График отгрузок")}</span>
+            <span className="block text-sm text-ink-3">{t("Постоянные дилеры: дни машин, календарь рейсов, состав по товарам и сколько производить")}</span>
+          </span>
+          <ChevronRight className="size-5 shrink-0 text-ink-3" aria-hidden />
+        </Link>
         <PrimaryMethodology />
       </div>
     </SalesFrame>

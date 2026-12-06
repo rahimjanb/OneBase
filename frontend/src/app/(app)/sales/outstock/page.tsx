@@ -125,6 +125,15 @@ export default async function OutstockPage({ searchParams }: { searchParams: Pro
         </p>
       )}
 
+      {data.factoryKnown && (data.factoryHistoryDays ?? 0) > 0 && data.days > 0 && (
+        <p className="mt-2 text-xs text-ink-3">
+          {tr("Склад завода в {n} из {days} дн. — по утренним снимкам остатков OneBase, в остальные дни восстановлен назад.", {
+            n: data.factoryHistoryDays ?? 0,
+            days: data.days,
+          })}
+        </p>
+      )}
+
       {data.days === 0 ? (
         <Alert tone="info">
           {tr("Снимок остатков Linko сделан {date} — раньше начала {month}. Восстановить остаток на эти дни не из чего: нажмите «Обновить», когда появится новый снимок.", {

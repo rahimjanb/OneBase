@@ -34,6 +34,7 @@ public sealed record AutoOrderTransfer(long Id, string? Number, DateOnly? Date, 
 /// <summary>
 /// Автозаказ региона: склады дилеров для выбора, товары с известной коробкой; WithoutBox — сколько товаров без коробки (в автозаказ не попали);
 /// ReservedAt — когда загружена бронь (null — не загружалась); DealerTransfers — бронь дилера: подтверждённые перемещения на склад региона.
+/// Trip — ближайший рейс по графику отгрузок (режим «по графику»; null — TripMissing говорит почему: регион не в графике или рейсов нет).
 /// </summary>
 public sealed record AutoOrderView(
     string RegionId,
@@ -45,7 +46,51 @@ public sealed record AutoOrderView(
     IReadOnlyList<AutoOrderItem> Items,
     int WithoutBox,
     DateTimeOffset? ReservedAt = null,
-    IReadOnlyList<AutoOrderTransfer>? DealerTransfers = null);
+    IReadOnlyList<AutoOrderTransfer>? DealerTransfers = null,
+    AutoOrderTrip? Trip = null,
+    string? TripMissing = null);
+
+/// <summary>
+/// Автозаказ «по графику»: ближайший рейс дилера региона — дата, вес по графику (PlanKg), нехватка до 15 дней (NeedKg) и что набрано (Kg,
+/// Boxes по товарам); запас дилера в днях сейчас, после рейса и «если бы по продажам»; план, факт, остаток и рейсы месяца; как набран (Mode),
+/// чего нет на заводе (LackKg), макс. машины. Недогруз к рейсу (ShortKg = рейс − набрано, от 50 кг и 2% рейса; иначе 0) разложен: нет на
+/// заводе (ShortFactoryKg), урезано до макс. машины (CutByTruck), дилеру хватает запаса (ShortEnoughKg). TooMuch — после рейса запаса
+/// больше 30 дней: объём уточнить с РМ. PlanSource — откуда план месяца (ShipmentPlanSources; PlanFromMonth — месяц взятого плана при lastPlan).
+/// </summary>
+public sealed record AutoOrderTrip(
+    Guid DealerId,
+    string Dealer,
+    DateOnly Date,
+    decimal PlanKg,
+    decimal NeedKg,
+    decimal Kg,
+    decimal? CoverNow,
+    decimal? CoverAfter,
+    decimal? CoverAfterSale,
+    decimal? MonthPlanKg,
+    bool PlanIsAverage,
+    decimal MonthFactKg,
+    decimal? MonthRestKg,
+    int TripsLeft,
+    string Mode,
+    decimal LackKg,
+    decimal? TruckMaxKg,
+    bool FactoryChecked,
+    IReadOnlyDictionary<long, int> Boxes,
+    decimal ShortKg = 0,
+    decimal ShortFactoryKg = 0,
+    decimal ShortEnoughKg = 0,
+    bool CutByTruck = false,
+    bool TooMuch = false,
+    string? PlanSource = null,
+    int? PlanFromMonth = null);
+
+/// <summary>Почему у автозаказа нет режима «по графику»: регион не в графике или рейсов впереди нет.</summary>
+public static class AutoOrderTripMissing
+{
+    public const string NotInSchedule = "notInSchedule";
+    public const string NoTrips = "noTrips";
+}
 
 public sealed record AutoOrderActLine(long ProductId, int Boxes);
 

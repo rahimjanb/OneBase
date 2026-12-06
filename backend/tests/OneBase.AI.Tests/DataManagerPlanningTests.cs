@@ -2,6 +2,7 @@ using System.Text.Json;
 using OneBase.AI.DataManager;
 using OneBase.Application.Abstractions;
 using OneBase.Application.DataManager;
+using OneBase.Application.Sales;
 using OneBase.Domain.AI;
 using OneBase.Domain.Sales;
 
@@ -141,6 +142,45 @@ public class DataManagerPlanningTests
         Assert.Contains("100 / 200", conflict.Message);
         var duplicate = Assert.Single(result.Items, i => i.Action == DataChangeAction.Create);
         Assert.Equal("c; d", duplicate.SourceRef);
+    }
+
+    /// <summary>
+    /// Строка канала («Сети» в плане РОП декабря 2026) планируется как строка региона с id канала (SalesStructure.ChannelRegionId) — применение
+    /// пишет её в sales."ChannelPlans"; «сети» в другом регистре — тот же канал. В «без плана останутся» каналы не входят; у первички каналов нет —
+    /// там строка «Сети» остаётся конфликтом. Без списка каналов — как раньше, конфликт.
+    /// </summary>
+    [Fact]
+    public void ChannelRowIsPlannedForTheChannel()
+    {
+        var values = new List<PlanValue>
+        {
+            new("Хоразм", "Кекс", 2026, 12, 100, "a"),
+            new("Сети", "Помадка", 2026, 12, 1_310, "b"),
+            new("сети", "Бамбук", 2026, 12, 360, "c"),
+        };
+        var channels = new List<DataRegionRef>
+        {
+            new(SalesStructure.ChannelRegionId("Урикзор"), "Урикзор", null, -1),
+            new(SalesStructure.ChannelRegionId("Сети"), "Сети", null, -2),
+        };
+        var seti = SalesStructure.ChannelRegionId("Сети");
+
+        var result = RegionPlanPlanner.Plan(PlanKind.Rop, false, values, Regions, Categories, [], channels);
+        Assert.DoesNotContain(result.Items, i => i.Action == DataChangeAction.Conflict);
+        Assert.Equal(3, result.Items.Count(i => i.Action == DataChangeAction.Create));
+        Assert.Equal(2, result.Items.Count(i => i.EntityKey.Contains(seti.ToString("N"), StringComparison.Ordinal)));
+        Assert.Contains(result.Items, i => i.Label.StartsWith("Сети · ", StringComparison.Ordinal));
+        Assert.Contains(result.Totals, t => t.RegionId == seti && t.After == 1_670);
+        Assert.Contains(result.Warnings, w => w.Contains("План каналов («Сети»)") && w.Contains("за закрытый месяц"));
+        Assert.DoesNotContain(result.Warnings, w => w.Contains("без плана останутся") && w.Contains("Урикзор"));
+
+        // Уже записанная строка канала: 0 в отчёте — удаление, как у региона.
+        var existing = new List<ExistingPlanRow> { new(seti, 2026, 12, Categories.First(c => c.Name == "Помадка").TypeId, 1_000m) };
+        var update = RegionPlanPlanner.Plan(PlanKind.Rop, false, [new("Сети", "Помадка", 2026, 12, 0, "d")], Regions, Categories, existing, channels);
+        Assert.Single(update.Items, i => i.Action == DataChangeAction.Delete);
+
+        Assert.Equal(2, RegionPlanPlanner.Plan(PlanKind.Primary, false, values, Regions, Categories, [], channels).Items.Count(i => i.Action == DataChangeAction.Conflict));
+        Assert.Equal(2, RegionPlanPlanner.Plan(PlanKind.Rop, false, values, Regions, Categories, []).Items.Count(i => i.Action == DataChangeAction.Conflict));
     }
 
     [Fact]

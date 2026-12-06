@@ -190,7 +190,7 @@ export function ScreeningView({ ctx }: { ctx: RecruitmentContext }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-ink-3">
-          {vacancy ? `${vacancy.code} · ${vacancy.title}` : t("Все открытые вакансии")}
+          {vacancy ? vacancy.title : t("Все открытые вакансии")}
           {loading && <Loader2 aria-hidden className="ml-2 inline size-3.5 animate-spin" />}
         </p>
         {manage && (
@@ -397,7 +397,7 @@ function VacancyPanel({ vacancies, selected, onSelect, comparisons, onComparison
                   <span className="min-w-0">
                     <span className="block truncate text-[13px] font-semibold text-ink">{v.title}</span>
                     <span className="block text-[11px] text-ink-4">
-                      {v.code} · {t(vacancyStatusLabel[v.status])}
+                      {t(vacancyStatusLabel[v.status])}
                       {v.onHh && " · HH"}
                     </span>
                   </span>
@@ -525,7 +525,7 @@ function CandidateTile({ row, checked, onToggle, manage, busy, onAnalyze, onStat
       </div>
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
         <span className="text-[11px] text-ink-4">
-          {row.vacancyCode} · {t("отклик {d}", { d: day(row.appliedAt) })}
+          {row.vacancyTitle} · {t("отклик {d}", { d: day(row.appliedAt) })}
           {row.analyzedAt && ` · ${t("анализ {d}", { d: day(row.analyzedAt) })}`}
         </span>
         {manage && (
@@ -587,7 +587,7 @@ function ScreeningTable({ rows, showVacancy, selected, onToggle, manage, busy, o
                     <Flags row={r} />
                   </span>
                 </td>
-                {showVacancy && <td className="px-2 py-2 text-ink-2" title={r.vacancyTitle}>{r.vacancyCode}</td>}
+                {showVacancy && <td className="max-w-[200px] truncate px-2 py-2 text-ink-2" title={r.vacancyTitle}>{r.vacancyTitle}</td>}
                 <td className="hidden px-2 py-2 text-ink-2 @min-[860px]:table-cell">{r.city ?? "—"}</td>
                 <td className="whitespace-nowrap px-2 py-2 text-ink-2">{experienceText(r.experienceMonths) ?? "—"}</td>
                 <td className="hidden max-w-[180px] px-2 py-2 text-ink-2 @min-[960px]:table-cell">

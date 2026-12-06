@@ -32,7 +32,7 @@ public sealed record PublicationChat(Guid Id, string Title, string? Username, st
 public sealed record PublicationInput(Guid VacancyId, Guid AccountId, IReadOnlyList<Guid> ChatIds, string Text, DateTimeOffset? ScheduledAt);
 
 public sealed record PublicationView(Guid Id, Guid VacancyId, string VacancyCode, string ChatTitle, string Status, DateTimeOffset ScheduledAt, string? Link,
-    string? Error, string Text, DateTimeOffset CreatedAt);
+    string? Error, string Text, DateTimeOffset CreatedAt, string? VacancyTitle = null);
 
 public sealed record SourceInput(Guid AccountId, Guid ChatId, string Category, bool CollectLeads, string? Note);
 
@@ -257,7 +257,7 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
         var vacancy = await db.Vacancies.AsNoTracking().FirstOrDefaultAsync(v => v.Id == input.VacancyId, ct) ?? throw new FieldNotFoundException("Вакансия не найдена.");
         if (vacancy.Status != VacancyStatus.Open)
         {
-            throw new FieldValidationException($"Вакансия {vacancy.Code} не открыта — публиковать можно только открытую.");
+            throw new FieldValidationException($"Вакансия «{vacancy.Title}» не открыта — публиковать можно только открытую.");
         }
 
         if (input.ChatIds.Count == 0)
@@ -308,7 +308,7 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
 
         return await query.OrderByDescending(p => p.CreatedAt).Take(300)
             .Join(db.Vacancies, p => p.VacancyId, v => v.Id, (p, v) => new PublicationView(p.Id, p.VacancyId, "V" + v.Number, p.ChatTitle, p.Status.ToString(),
-                p.ScheduledAt, p.Link, p.Error, p.Text, p.CreatedAt)).ToListAsync(ct);
+                p.ScheduledAt, p.Link, p.Error, p.Text, p.CreatedAt, v.Title)).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<PublicationView>> CancelPublicationAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)

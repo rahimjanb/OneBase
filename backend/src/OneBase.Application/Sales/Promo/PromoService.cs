@@ -40,12 +40,13 @@ public sealed class PromoService(
     SalesCacheSignal signal)
 {
     private static readonly StringComparer Russian = StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("ru-RU"), true);
-    private const int HistoryMonths = 6;
 
     /// <summary>База «Акций» (строки по дням × акция × ТП × точка, акции, имена) — для еженедельных отчётов: те же строки и правила, что на странице.</summary>
     public Task<PromoBase> BaseAsync(CancellationToken ct = default) => SalesViewCache.GetAsync(cache, signal, "sales:promo:base", () => BuildBaseAsync(ct));
 
-    public async Task<PromoView?> GetAsync(string? month, string? rm, IReadOnlyCollection<long>? promos, CancellationToken ct = default)
+    /// <param name="allowed">Регионы охвата РМ (id; null — вся организация): страница — только по ним, как сборка РМ «Полевого контроля».</param>
+    public async Task<PromoView?> GetAsync(string? month, string? rm, IReadOnlyCollection<long>? promos, CancellationToken ct = default,
+        IReadOnlySet<Guid>? allowed = null)
     {
         var data = await SalesViewCache.GetAsync(cache, signal, "sales:promo:base", () => BuildBaseAsync(ct));
         if (data.Months.Count == 0)
@@ -55,7 +56,15 @@ public sealed class PromoService(
 
         var current = data.Months.FirstOrDefault(m => m.Key == month) ?? data.Months[^1];
         var basis = (await loader.LoadAsync(current.Year, current.Month, ct)).PromoBasis();
-        return PromoCompute.Build(data, current, string.IsNullOrWhiteSpace(rm) ? null : rm, promos ?? [], basis);
+        IReadOnlySet<string>? names = null;
+        if (allowed is not null)
+        {
+            var ids = allowed.ToList();
+            names = (await db.SalesRegions.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => r.Name).ToListAsync(ct))
+                .Select(n => n.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+
+        return PromoCompute.Build(data, current, string.IsNullOrWhiteSpace(rm) ? null : rm, promos ?? [], basis, names);
     }
 
     /// <summary>
@@ -238,7 +247,9 @@ public sealed class PromoService(
         var products = await db.LinkoProducts.AsNoTracking().Select(p => new { p.Id, p.Name, p.Code }).ToListAsync(ct);
 
         // Закупки точек по месяцам (сум): «отдан» и доставленные по месяцу приёмки минус возвраты (доставленные) по месяцу возврата.
-        var histFrom = monthStart.AddMonths(-(HistoryMonths - 1)) < yearStart ? yearStart : monthStart.AddMonths(-(HistoryMonths - 1));
+        // С начала года, а не за 6 месяцев от последнего месяца данных: окно «Кто ждёт акцию» — 6 месяцев до ВЫБРАННОГО месяца (месяцы акций
+        // — с января), иначе у ноября не было закупок июня и «ждущих» выходило меньше (199 / 1 405 против 213 / 1 719 у «Полевого контроля»).
+        var histFrom = yearStart;
         var bought = await (
                 from l in db.LinkoOrderLines
                 join o in db.LinkoOrders on l.OrderId equals o.Id

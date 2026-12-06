@@ -23,6 +23,9 @@ public static class AnalytikAiRegistration
         services.AddScoped<ForecastService>();
         services.AddScoped<DashboardService>();
         services.AddScoped<AnalytikReportService>();
+        services.AddScoped<Pulse.PulseSignals>();
+        services.AddScoped<Pulse.PulseWriter>();
+        services.AddScoped<Pulse.PulseService>();
         services.AddScoped<AnalytikJobs>();
         services.AddScoped<AnalytikEngine>();
         services.AddScoped<Intelligence.InvestigationEngine>();

@@ -185,15 +185,22 @@ public static class RegionPlanPlanner
     /// <param name="replace">Отчёт полный за свои месяцы: строки базы этих месяцев, которых нет в отчёте, удаляются.</param>
     /// <param name="regions">Регионы вторички (для сопоставления и для предупреждения «регион останется без плана»).</param>
     /// <param name="existing">Текущие строки плана этого вида за месяцы отчёта.</param>
+    /// <param name="channels">
+    /// Регионы-каналы вторички (Sales:ChannelRegions: «Урикзор», «Сети») с постоянными id (SalesStructure.ChannelRegionId). Строка канала
+    /// планируется как строка региона (ключ — id канала); применение пишет её в sales."ChannelPlans" — у канала нет строки в sales."Regions".
+    /// Только для вторички (РОП, «Завод»): у первички каналов нет. В предупреждение «без плана останутся» каналы не входят.
+    /// </param>
     public static PlanningResult Plan(
         PlanKind kind,
         bool replace,
         IReadOnlyList<PlanValue> values,
         IReadOnlyList<DataRegionRef> regions,
         IReadOnlyList<DataCategoryRef> categories,
-        IReadOnlyList<ExistingPlanRow> existing)
+        IReadOnlyList<ExistingPlanRow> existing,
+        IReadOnlyList<DataRegionRef>? channels = null)
     {
-        var matcher = new DataMatcher(regions, categories);
+        var channelRefs = kind == PlanKind.Primary ? [] : channels ?? [];
+        var matcher = new DataMatcher([.. regions, .. channelRefs], categories);
         var items = new List<PlannedItem>();
         var warnings = new List<string>();
         var skippedEmpty = 0;
@@ -242,7 +249,7 @@ public static class RegionPlanPlanner
         }
 
         var current = existing.ToDictionary(e => Key(kind, e.RegionId, e.Year, e.Month, e.CategoryId), e => e.PlanKg);
-        var regionNames = regions.ToDictionary(r => r.Id, r => r.Name);
+        var regionNames = regions.Concat(channelRefs).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().Name);
         var categoryNames = categories.ToDictionary(c => c.TypeId, c => c.Name);
         string Label(Guid regionId, long? categoryId, int year, int month) =>
             $"{regionNames.GetValueOrDefault(regionId, regionId.ToString("N")[..8])} · "
@@ -354,6 +361,13 @@ public static class RegionPlanPlanner
                                  + "(их факт войдёт в выполнение РМ и республики, план — нет).");
                 }
             }
+        }
+
+        var plannedChannels = channelRefs.Where(c => resolved.Any(r => r.Region.Id == c.Id)).Select(c => $"«{c.Name}»").ToList();
+        if (plannedChannels.Count > 0)
+        {
+            warnings.Add($"План каналов ({string.Join(", ", plannedChannels)}) записывается отдельно от регионов; в отчётах он виден за закрытый месяц — "
+                         + "как и факт канала (в идущем месяце каналы не считаются).");
         }
 
         var conflicts = items.Count(i => i.Action == DataChangeAction.Conflict);

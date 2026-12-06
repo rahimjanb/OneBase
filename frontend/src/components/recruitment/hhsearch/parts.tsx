@@ -129,3 +129,6 @@ export function Bullets({ title, items, tone = "neutral" }: { title: string; ite
     </div>
   );
 }
+
+/** Мягкий фон и цвет текста по тону (для бейджей групп и допуска). */
+export const toneSoftOf = (tone: Tone) => toneSoft[tone];

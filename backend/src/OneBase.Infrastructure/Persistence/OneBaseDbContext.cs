@@ -137,6 +137,9 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<SalesStaffIndicator> SalesStaffIndicators => Set<SalesStaffIndicator>();
     public DbSet<SalesDealerLedgerEntry> SalesDealerLedger => Set<SalesDealerLedgerEntry>();
     public DbSet<SalesDealerTerm> SalesDealerTerms => Set<SalesDealerTerm>();
+    public DbSet<SalesDealerSchedule> SalesDealerSchedules => Set<SalesDealerSchedule>();
+    public DbSet<SalesStockMorning> SalesStockMornings => Set<SalesStockMorning>();
+    public DbSet<SalesChannelPlan> SalesChannelPlans => Set<SalesChannelPlan>();
 
     // Sales Base (полевые продажи)
     public DbSet<FieldMember> FieldMembers => Set<FieldMember>();
@@ -286,6 +289,7 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<OneBase.Domain.Telegram.TelegramConversationMessage> TelegramConversationMessages => Set<OneBase.Domain.Telegram.TelegramConversationMessage>();
     public DbSet<OneBase.Domain.Telegram.TelegramOutgoingMessage> TelegramOutgoingMessages => Set<OneBase.Domain.Telegram.TelegramOutgoingMessage>();
     public DbSet<OneBase.Domain.Recruitment.HhConnection> HhConnections => Set<OneBase.Domain.Recruitment.HhConnection>();
+    public DbSet<OneBase.Domain.Recruitment.VacancyHhEvent> VacancyHhEvents => Set<OneBase.Domain.Recruitment.VacancyHhEvent>();
     public DbSet<OneBase.Domain.Recruitment.HhNegotiation> HhNegotiations => Set<OneBase.Domain.Recruitment.HhNegotiation>();
     public DbSet<OneBase.Domain.Recruitment.CandidateScore> CandidateScores => Set<OneBase.Domain.Recruitment.CandidateScore>();
     public DbSet<OneBase.Domain.Recruitment.CandidateSkill> CandidateSkills => Set<OneBase.Domain.Recruitment.CandidateSkill>();

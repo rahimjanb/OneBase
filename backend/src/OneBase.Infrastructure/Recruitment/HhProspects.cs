@@ -13,10 +13,11 @@ namespace OneBase.Infrastructure.Recruitment;
 
 /// <summary>Фильтры и сортировка списка найденных: вакансия, процент, стаж, город, зарплата, дата обнаружения, статус; score / experience / updated / salary_asc / salary_desc / found.</summary>
 public sealed record HhProspectQuery(Guid? VacancyId = null, int? MinScore = null, int? MinExperienceMonths = null, string? City = null, int? SalaryFrom = null,
-    int? SalaryTo = null, DateTimeOffset? FoundFrom = null, string? Status = null, string Sort = "score", int Page = 1);
+    int? SalaryTo = null, DateTimeOffset? FoundFrom = null, string? Status = null, string Sort = "score", int Page = 1, string? Group = null, string? Eligibility = null);
 
 public sealed record HhMatchBrief(Guid Id, Guid VacancyId, string VacancyCode, string VacancyTitle, int? Score, string? Category, int? Completeness, int? Unconfirmed,
-    string? Basis, string AnalysisStatus, string? AnalysisNote, string? Summary, string? Recommendation, string Review);
+    string? Basis, string AnalysisStatus, string? AnalysisNote, string? Summary, string? Recommendation, string Review, string? Group = null, string? Eligibility = null,
+    int? IndustryScore = null, int? Confidence = null, string? LastIndustry = null, string? WhyShort = null);
 
 public sealed record HhProspectRow(Guid Id, string? Name, string? Title, string? Area, int? ExperienceMonths, int? SalaryAmount, string? SalaryCurrency,
     IReadOnlyList<string> Skills, string Status, bool DoNotContact, bool InBase, bool ContactsOpened, DateTimeOffset FirstFoundAt, DateTimeOffset? HhUpdatedAt,
@@ -33,25 +34,28 @@ public sealed record HhVacancyOption(Guid Id, string Code, string Title, int Fou
 public sealed record HhSearchPage(HhSearchKpis Kpis, HhSearchStatusBrief Status, IReadOnlyList<HhVacancyOption> Vacancies, IReadOnlyList<HhProspectRow> Items,
     int Total, int Page, int PageSize, bool CanManage);
 
-public sealed record HhScoreVersion(int Version, int Score, int Completeness, int Unconfirmed, string Basis, string? Model, DateTimeOffset CreatedAt);
+public sealed record HhScoreVersion(int Version, int Score, int Completeness, int Unconfirmed, string Basis, string? Model, DateTimeOffset CreatedAt,
+    string? Group = null, string? Eligibility = null, string? EligibilityReason = null, int? IndustryScore = null, int? Confidence = null);
 
 public sealed record HhMatchView(Guid Id, Guid VacancyId, string VacancyCode, string VacancyTitle, string? VacancyCity, decimal? SalaryFrom, decimal? SalaryTo,
     string? Employment, string? Conditions, int? Score, string? Category, int? Completeness, int? Unconfirmed, string? Basis, string AnalysisStatus,
     string? AnalysisNote, string? Summary, string? Recommendation, HhMatchDetails? Details, IReadOnlyDictionary<string, int> Weights, DateTimeOffset? AnalyzedAt,
     string? Model, int Version, string Review, string? ReviewNote, DateTimeOffset? ReviewedAt, Guid? ApplicationId, Guid ResumeRowId, DateTimeOffset FirstFoundAt,
-    int? SearchRank, IReadOnlyList<HhScoreVersion> History);
+    int? SearchRank, IReadOnlyList<HhScoreVersion> History, MatchScoreBreakdown? Breakdown = null, string? Group = null, string? Eligibility = null,
+    string? EligibilityReason = null, string? Decision = null, string? DecisionNote = null, DateTimeOffset? DecisionAt = null, string? DecisionBy = null,
+    string? ReviewReason = null, VacancyCompetencyProfile? Profile = null);
 
 public sealed record HhResumeEntry(Guid Id, string ResumeId, bool Full, DateTimeOffset? FullFetchedAt, DateTimeOffset FirstFoundAt, DateTimeOffset LastSeenAt,
     HhResumeData Data, JsonElement? Raw);
 
-public sealed record HhEventView(DateTimeOffset At, string Kind, string? Actor, string? VacancyCode, string? Text);
+public sealed record HhEventView(DateTimeOffset At, string Kind, string? Actor, string? VacancyCode, string? Text, string? VacancyTitle = null);
 
 public sealed record HhProspectView(Guid Id, string Status, bool DoNotContact, bool ContactsHidden, Guid? CandidateId, DateTimeOffset FirstFoundAt,
     DateTimeOffset LastSeenAt, DateTimeOffset? FirstViewedAt, HhProspectContacts? Contacts, DateTimeOffset? ContactsOpenedAt, string? ContactsOpenedBy,
     IReadOnlyList<HhResumeEntry> Resumes, IReadOnlyList<HhMatchView> Matches, IReadOnlyList<HhEventView> Events, IReadOnlyList<HhVacancyOption> OpenVacancies,
     bool CanManage, bool AiAllowed, bool? CanViewFound, int FullLeftToday, int ContactsLeftToday, bool CanOpenContacts = false, HhOpeningView? Opening = null);
 
-public sealed record HhReviewInput(Guid MatchId, string Review, string? Note);
+public sealed record HhReviewInput(Guid MatchId, string Review, string? Note, string? Reason = null);
 
 public sealed record HhCommentInput(string Text);
 
@@ -68,6 +72,7 @@ public sealed class HhProspects(
     HhSearchStore store,
     HhService hh,
     HhMatchAnalysis analysis,
+    HhMatchEvaluator evaluator,
     RecruitmentService recruitment,
     HhQuotaGuard guard,
     IAuditLogger audit,
@@ -97,6 +102,8 @@ public sealed class HhProspects(
     public async Task<HhSearchPage> ListAsync(RecruitmentContext ctx, HhProspectQuery q, CancellationToken ct)
     {
         See(ctx);
+        // Соответствия, ещё не оценённые текущими правилами (после обновления), — досчитать порцией: бесплатно и без AI.
+        await evaluator.BackfillAsync(300, ct);
         var settings = await store.SettingsAsync(ct);
         var people = db.HhProspects.AsNoTracking();
         var status = q.Status ?? "active";
@@ -124,6 +131,18 @@ public sealed class HhProspects(
         {
             people = people.Where(p => matches.Any(m => m.ProspectId == p.Id && m.VacancyId == vacancyId
                                                         && (q.MinScore == null || m.Score == null || m.Score >= q.MinScore)));
+        }
+
+        // Группа A–D и допуск к контактам — по выбранной вакансии или по любой.
+        if (q.Group is { Length: 1 } group)
+        {
+            people = people.Where(p => matches.Any(m => m.ProspectId == p.Id && m.MatchGroup == group && (q.VacancyId == null || m.VacancyId == q.VacancyId)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(q.Eligibility))
+        {
+            var eligibility = q.Eligibility;
+            people = people.Where(p => matches.Any(m => m.ProspectId == p.Id && m.Eligibility == eligibility && (q.VacancyId == null || m.VacancyId == q.VacancyId)));
         }
         else if (q.MinScore is { } min)
         {
@@ -231,7 +250,8 @@ public sealed class HhProspects(
 
     private static HhMatchBrief Brief(HhMatch m, Dictionary<Guid, (string Code, string Title)> names) =>
         new(m.Id, m.VacancyId, names.GetValueOrDefault(m.VacancyId).Code ?? "—", names.GetValueOrDefault(m.VacancyId).Title ?? "—", m.Score, m.Category, m.Completeness,
-            m.Unconfirmed, m.Basis, m.AnalysisStatus.ToString(), m.AnalysisNote, m.Summary, m.Recommendation, m.Review.ToString());
+            m.Unconfirmed, m.Basis, m.AnalysisStatus.ToString(), m.AnalysisNote, m.Summary, m.Recommendation, m.Review.ToString(), m.MatchGroup, m.Eligibility,
+            m.IndustryScore, m.Confidence, AdvancedMatching.FromJson(m.BreakdownJson)?.Candidate.LastIndustry, m.EligibilityReason);
 
     private static IReadOnlyList<string> Skills(HhResumeData? data)
     {
@@ -251,6 +271,7 @@ public sealed class HhProspects(
     {
         See(ctx);
         var p = await db.HhProspects.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Найденный кандидат не найден (возможно, удалён по сроку хранения).");
+        await evaluator.EvaluateProspectAsync(id, ct); // изменились данные или правила — оценка обновится (без AI)
 
         // Кто и когда открывал карточку — в историю (одна запись на сотрудника в день); новый — становится «просмотрен».
         var now = clock.GetUtcNow();
@@ -275,7 +296,8 @@ public sealed class HhProspects(
         var matchIds = matches.Select(m => m.Id).ToList();
         var history = await db.HhMatchScores.AsNoTracking().Where(s => matchIds.Contains(s.MatchId)).OrderByDescending(s => s.Version).ToListAsync(ct);
         var events = await db.HhProspectEvents.AsNoTracking().Where(e => e.ProspectId == id).OrderByDescending(e => e.At).Take(200).ToListAsync(ct);
-        var actorIds = events.Where(e => e.ActorId != null).Select(e => e.ActorId!.Value).Append(p.ContactsOpenedById ?? Guid.Empty).Distinct().ToList();
+        var actorIds = events.Where(e => e.ActorId != null).Select(e => e.ActorId!.Value).Append(p.ContactsOpenedById ?? Guid.Empty)
+            .Concat(matches.Where(m => m.EligibilityDecisionById != null).Select(m => m.EligibilityDecisionById!.Value)).Distinct().ToList();
         var actors = await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
         var codes = await VacancyNamesAsync(events.Where(e => e.VacancyId != null).Select(e => e.VacancyId!.Value), ct);
         var access = HhService.CachedAccess(settings);
@@ -287,7 +309,11 @@ public sealed class HhProspects(
                 m.Unconfirmed, m.Basis, m.AnalysisStatus.ToString(), m.AnalysisNote, m.Summary, m.Recommendation, HhMatchRules.Details(m.DetailsJson),
                 HhSearchRules.Weights(configs.GetValueOrDefault(m.VacancyId)?.WeightsJson), m.AnalyzedAt, m.Model, m.AnalysisVersion, m.Review.ToString(), m.ReviewNote,
                 m.ReviewedAt, m.ApplicationId, m.ResumeRowId, m.FirstFoundAt, m.SearchRank,
-                history.Where(s => s.MatchId == m.Id).Select(s => new HhScoreVersion(s.Version, s.Score, s.Completeness, s.Unconfirmed, s.Basis, s.Model, s.CreatedAt)).ToList());
+                history.Where(s => s.MatchId == m.Id).Select(s => new HhScoreVersion(s.Version, s.Score, s.Completeness, s.Unconfirmed, s.Basis, s.Model, s.CreatedAt,
+                    s.MatchGroup, s.Eligibility, s.EligibilityReason, s.IndustryScore, s.Confidence)).ToList(),
+                AdvancedMatching.FromJson(m.BreakdownJson), m.MatchGroup, m.Eligibility, m.EligibilityReason, m.EligibilityDecision, m.EligibilityDecisionNote,
+                m.EligibilityDecisionAt, m.EligibilityDecisionById is { } dby ? actors.GetValueOrDefault(dby) : null, m.ReviewReason,
+                CompetencyProfiles.VacancyFromJson(configs.GetValueOrDefault(m.VacancyId)?.ProfileJson));
         }).ToList();
 
         return new HhProspectView(p.Id, p.Status.ToString(), p.DoNotContact, p.ContactsHidden, p.CandidateId, p.FirstFoundAt, p.LastSeenAt, p.FirstViewedAt,
@@ -297,7 +323,8 @@ public sealed class HhProspects(
                 HhSearchRules.FromDataJson(r.DataJson) ?? throw new InvalidOperationException("Резюме не читается."), Raw(r.RawJson))).ToList(),
             views,
             events.Select(e => new HhEventView(e.At, e.Kind, e.ActorId is { } a ? actors.GetValueOrDefault(a) ?? "сотрудник" : null,
-                e.VacancyId is { } vid ? codes.GetValueOrDefault(vid).Code : null, e.Text)).ToList(),
+                e.VacancyId is { } vid ? codes.GetValueOrDefault(vid).Code : null, e.Text,
+                e.VacancyId is { } vt ? codes.GetValueOrDefault(vt).Title : null)).ToList(),
             await VacancyOptionsAsync(ct), ctx.CanManage, await analysis.AllowedAsync(ct), access?.CanViewFound,
             Math.Max(0, settings.FullResumesPerDay - await guard.UsedTodayAsync(HhOperations.ResumeViewFound, ct)),
             Math.Max(0, settings.ContactsPerDay - await guard.UsedTodayAsync(HhOperations.Contacts, ct)), ctx.SeesCandidates && ctx.CanOpenHhContacts,
@@ -314,8 +341,10 @@ public sealed class HhProspects(
         }
 
         var user = await db.Users.AsNoTracking().Where(u => u.Id == o.UserId).Select(u => u.FullName).FirstOrDefaultAsync(ct);
-        var code = o.VacancyId is { } v ? await db.Vacancies.AsNoTracking().Where(x => x.Id == v).Select(x => "V" + x.Number).FirstOrDefaultAsync(ct) : null;
-        return new HhOpeningView(o.Id, o.CreatedAt, o.Status.ToString(), user, o.ProspectId, null, o.ResumeId, code, o.Error, o.CompletedAt);
+        var vacancy = o.VacancyId is { } v
+            ? await db.Vacancies.AsNoTracking().Where(x => x.Id == v).Select(x => new { Code = "V" + x.Number, x.Title }).FirstOrDefaultAsync(ct)
+            : null;
+        return new HhOpeningView(o.Id, o.CreatedAt, o.Status.ToString(), user, o.ProspectId, null, o.ResumeId, vacancy?.Code, o.Error, o.CompletedAt, vacancy?.Title);
     }
 
     private static JsonElement? Raw(string json)
@@ -350,7 +379,13 @@ public sealed class HhProspects(
             throw new FieldValidationException("Кандидат уже передан в воронку подбора по этой вакансии — решение принимается в его карточке.");
         }
 
+        if (!HhMatchEvaluator.KnownReason(input.Reason))
+        {
+            throw new FieldValidationException("Причина отказа — industry, skills, experience, management, salary, location или other.");
+        }
+
         (match.Review, match.ReviewedAt, match.ReviewedById, match.ReviewNote) = (review, clock.GetUtcNow(), ctx.UserId, Cut(input.Note?.Trim(), 1000));
+        match.ReviewReason = review == HhMatchReview.Rejected ? input.Reason : null;
         store.Event(prospectId, "review", ctx.UserId, match.VacancyId, match.Id, review switch
         {
             HhMatchReview.Shortlisted => "Отобран для проверки.",
@@ -413,6 +448,7 @@ public sealed class HhProspects(
         }
 
         await store.RecordFullAsync(resumeRowId, full, ctx.UserId, ct);
+        await evaluator.EvaluateProspectAsync(prospectId, ct); // по полному резюме — новая оценка правилами сразу, AI — в очереди
         await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh_search.full_resume", nameof(HhProspect), prospectId.ToString(), new { resume.ResumeId }, ct);
         foreach (var matchId in await db.HhMatches.AsNoTracking().Where(m => m.ResumeRowId == resumeRowId).Select(m => m.Id).ToListAsync(ct))
         {

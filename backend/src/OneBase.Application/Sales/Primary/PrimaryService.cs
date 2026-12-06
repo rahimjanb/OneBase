@@ -59,6 +59,17 @@ public sealed record PrimaryRow(
 /// </summary>
 public sealed record PrimaryItemRow(long ProductId, string Name, string? Code, string Category, PrimaryAmounts Ytd, bool BoxesKnown, decimal? PricePerKg, decimal? Markup);
 
+/// <summary>
+/// Первичка для графика отгрузок: Rows — отгрузки и возвраты дилеров и прямых клиентов по отчётный день, OtherRows — перемещения складов вне
+/// справочника регионов (контрагент — склад), Parties — контрагенты первички, AsOf — дата данных, SyncedAt — синхронизация перемещений.
+/// </summary>
+public sealed record PrimaryScheduleData(
+    IReadOnlyList<PrimaryShipment> Rows,
+    IReadOnlyList<PrimaryShipment> OtherRows,
+    IReadOnlyDictionary<string, PrimaryParty> Parties,
+    DateOnly? AsOf,
+    DateTimeOffset? SyncedAt);
+
 /// <summary>Плитка входа в «Первичку»: с начала года; Share — доля в отгрузке завода (республика + экспорт) по весу.</summary>
 public sealed record PrimaryCard(decimal Kg, decimal SumFactory, int Counterparties, int Transfers, decimal? Share = null);
 
@@ -186,7 +197,8 @@ public sealed partial class PrimaryService(IAppDbContext db, SalesOptions option
         IReadOnlyDictionary<long, PrimaryProduct> Products,
         PrimaryAmounts Zero,
         IReadOnlyList<PrimaryShipment>? AllRows = null,
-        DateOnly? AsOf = null);
+        DateOnly? AsOf = null,
+        IReadOnlyList<PrimaryShipment>? OtherRows = null);
 
     /// <summary>
     /// Журнал первички для взаиморасчётов («Акт сверки», DSO): все отгрузки и возвраты по отчётный день — строки товаров документов с суммой
@@ -197,6 +209,17 @@ public sealed partial class PrimaryService(IAppDbContext db, SalesOptions option
     {
         var month = await SalesViewCache.GetAsync(cache, signal, "sales:primary::", () => BuildAsync(null, null, ct));
         return (month.AllRows ?? [], month.Parties, month.AsOf);
+    }
+
+    /// <summary>
+    /// Первичка для графика отгрузок постоянным дилерам: все отгрузки и возвраты по отчётный день (дилеры и прямые клиенты), перемещения
+    /// складов вне справочника регионов (контрагент — сам склад, «AAA»: в первичку они не входят, но машина к ним ходит), контрагенты, дата
+    /// данных и время синхронизации. Из того же расчёта, что первичка по умолчанию (один кэш).
+    /// </summary>
+    public async Task<PrimaryScheduleData> ScheduleDataAsync(CancellationToken ct = default)
+    {
+        var month = await SalesViewCache.GetAsync(cache, signal, "sales:primary::", () => BuildAsync(null, null, ct));
+        return new PrimaryScheduleData(month.AllRows ?? [], month.OtherRows ?? [], month.Parties, month.AsOf, month.View.SyncedAt);
     }
 
     public Task<PrimaryView> GetAsync(int? year, int? month, CancellationToken ct = default) => GetAsync(year, month, new PrimaryCalendarQuery(), ct);
@@ -298,6 +321,7 @@ public sealed partial class PrimaryService(IAppDbContext db, SalesOptions option
         var cutoff = PrimaryMath.DataLimit(SecondarySales.ReportCutoff(DateTimeOffset.UtcNow, options.IncludeToday), SyncedOn(syncs.Select(s => s.LastSuccessAt)));
         var (all, afterCutoff) = PrimaryMath.ReportRows(transfers.Rows.Concat(direct.Rows), cutoff);
         var asOf = PrimaryMath.AsOf(all.Select(s => s.Date), cutoff, null);
+        var otherRows = yearArg is null && monthArg is null ? PrimaryMath.ReportRows(transfers.OtherStocks, cutoff).Rows : null;
 
         var year = yearArg ?? asOf?.Year ?? DateTime.Today.Year;
         var month = monthArg is >= 1 and <= 12 ? monthArg.Value : asOf?.Month ?? DateTime.Today.Month;
@@ -465,7 +489,7 @@ public sealed partial class PrimaryService(IAppDbContext db, SalesOptions option
             OtherStocks: PrimaryMath.OtherStocksOf(transfers.OtherStocks, year));
 
         return new PrimaryMonth(view, inMonth, parties, ProductsOf(inMonth, products.ToDictionary(p => p.Key, p => (p.Value.Name, p.Value.Code)), product => categories.NameOf(GroupOf(product))), zero,
-            yearArg is null && monthArg is null ? all : null, asOf);
+            yearArg is null && monthArg is null ? all : null, asOf, otherRows);
     }
 
     /// <summary>Товары строк месяца — для разбора дня в календаре.</summary>

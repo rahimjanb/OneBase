@@ -32,6 +32,10 @@ public static class HhOperations
     public const string Token = "oauth.token";
     public const string Me = "me";
     public const string Vacancies = "vacancies.active";
+    public const string VacanciesArchived = "vacancies.archived";
+    public const string VacanciesHidden = "vacancies.hidden";
+    public const string VacancyView = "vacancy.view";
+    public const string VacancyArchive = "vacancy.archive";
     public const string Negotiations = "negotiations.list";
     public const string Action = "negotiations.action";
     public const string ActionMessage = "negotiations.action.message";
@@ -54,6 +58,15 @@ public static class HhOperations
         new(Token, "POST", "/token", Free, true, true, "Вход и обновление токена OAuth — не платный метод.", Spec),
         new(Me, "GET", "/me", Free, true, true, "Кто вошёл: работодатель и менеджер. В группы платных методов не входит.", Spec),
         new(Vacancies, "GET", "/employers/{id}/vacancies/active", Free, true, true, "Свои опубликованные вакансии. В группы платных методов не входит.", Spec),
+        new(VacanciesArchived, "GET", "/employers/{id}/vacancies/archived", Free, true, true,
+            "Свои вакансии в архиве (закрытые): синхронизация статусов. В группы платных методов не входит.", Spec),
+        new(VacanciesHidden, "GET", "/employers/{id}/vacancies/hidden", Free, true, true,
+            "Свои удалённые вакансии: синхронизация статусов. В группы платных методов не входит.", Spec),
+        new(VacancyView, "GET", "/vacancies/{id}", Free, true, true,
+            "Вакансия целиком (описание, навыки, занятость) — для импорта в OneBase и проверки статуса. Просмотр вакансий не платный.", Spec),
+        new(VacancyArchive, "PUT", "/employers/{id}/vacancies/archived/{id}", Free, false, true,
+            "Закрыть вакансию на HH (перенести в архив) — без списания; только кнопкой HR при закрытии вакансии в OneBase. Вернуть из архива можно "
+            + "только повторной публикацией (платно) — OneBase этого не делает.", Spec),
         new(Negotiations, "GET", "/negotiations/response", Free, true, true,
             "Отклики на свои вакансии: с декабря 2022 работа с откликами не требует покупки услуг, «для работы с существующим откликом доступ не требуется». "
             + "Если HH всё же ответит, что нужна оплата (api_access_payment), — предохранитель останавливает синхронизацию.",

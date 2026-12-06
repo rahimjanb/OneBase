@@ -8,6 +8,10 @@ export type VacancyLike = {
   departmentId: string;
   status: "Draft" | "Open" | "Paused" | "Closed";
   updatedAt: string;
+  /** Источник: OneBase или HeadHunter (нет — OneBase). */
+  source?: "OneBase" | "HeadHunter";
+  /** В архиве (дата) — в «Все» и других статусах не показывается, только в «Архивные». */
+  archivedAt?: string | null;
 };
 
 /** Подписи кнопок разделов: GET /api/hr/recruitment/nav. */
@@ -55,19 +59,27 @@ export function navBadge(key: NavKey, c: NavCounters | null): string | null {
 
 // ---------- Вакансии: статус в адресе, порядок, фильтр ----------
 
-/** Значение ?status= в адресе ↔ статус вакансии. */
-export type StatusFilter = "all" | "active" | "pause" | "closed" | "draft";
+/** Значение ?status= в адресе ↔ статус вакансии; archive — архив (закрытые и убранные из работы). */
+export type StatusFilter = "all" | "active" | "pause" | "closed" | "archive" | "draft";
 
-export const STATUS_OF: Record<Exclude<StatusFilter, "all">, VacancyLike["status"]> = { active: "Open", pause: "Paused", closed: "Closed", draft: "Draft" };
+export const STATUS_OF: Record<Exclude<StatusFilter, "all" | "archive">, VacancyLike["status"]> = { active: "Open", pause: "Paused", closed: "Closed", draft: "Draft" };
 
 export const parseStatus = (value: string | null | undefined): StatusFilter =>
-  value === "active" || value === "pause" || value === "closed" || value === "draft" ? value : "all";
+  value === "active" || value === "pause" || value === "closed" || value === "archive" || value === "draft" ? value : "all";
 
-/** Активные → пауза → черновики → закрытые; внутри — недавно изменённые выше. */
+/** Значение ?source= в адресе: все, созданные в OneBase, импортированные из HeadHunter. */
+export type SourceFilter = "all" | "onebase" | "hh";
+
+export const parseSource = (value: string | null | undefined): SourceFilter => (value === "onebase" || value === "hh" ? value : "all");
+
+export const matchesSource = (v: VacancyLike, source: SourceFilter) =>
+  source === "all" || (source === "hh" ? v.source === "HeadHunter" : v.source !== "HeadHunter");
+
+/** Активные → пауза → черновики → закрытые → архив; внутри — недавно изменённые выше. */
 const rank: Record<VacancyLike["status"], number> = { Open: 0, Paused: 1, Draft: 2, Closed: 3 };
 
 export function sortVacancies<T extends VacancyLike>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => rank[a.status] - rank[b.status] || b.updatedAt.localeCompare(a.updatedAt));
+  return [...rows].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt) || rank[a.status] - rank[b.status] || b.updatedAt.localeCompare(a.updatedAt));
 }
 
 /** Поиск — по должности и городу без учёта регистра; отдел — по id (пусто — все). */
@@ -77,10 +89,16 @@ export function matchesQuery(v: VacancyLike, q: string, department: string): boo
   return !s || v.title.toLocaleLowerCase("ru").includes(s) || (v.city ?? "").toLocaleLowerCase("ru").includes(s);
 }
 
-/** Счётчики кнопок статуса — по уже применённым поиску и отделу. */
+/** Счётчики кнопок статуса — по уже применённым поиску, источнику и отделу; архивные считаются только в «Архивные». */
 export function statusCounts(rows: VacancyLike[]): Record<StatusFilter, number> {
-  const counts: Record<StatusFilter, number> = { all: rows.length, active: 0, pause: 0, closed: 0, draft: 0 };
+  const counts: Record<StatusFilter, number> = { all: 0, active: 0, pause: 0, closed: 0, archive: 0, draft: 0 };
   for (const r of rows) {
+    if (r.archivedAt) {
+      counts.archive++;
+      continue;
+    }
+
+    counts.all++;
     if (r.status === "Open") counts.active++;
     else if (r.status === "Paused") counts.pause++;
     else if (r.status === "Closed") counts.closed++;
@@ -89,7 +107,8 @@ export function statusCounts(rows: VacancyLike[]): Record<StatusFilter, number> 
   return counts;
 }
 
-export const matchesStatus = (v: VacancyLike, status: StatusFilter) => status === "all" || v.status === STATUS_OF[status];
+export const matchesStatus = (v: VacancyLike, status: StatusFilter) =>
+  status === "archive" ? !!v.archivedAt : !v.archivedAt && (status === "all" || v.status === STATUS_OF[status]);
 
 // ---------- Зарплата ----------
 

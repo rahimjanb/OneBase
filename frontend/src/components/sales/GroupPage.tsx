@@ -7,7 +7,7 @@ import { MonthCalendarTable, VisitCalendarTable } from "./calendars";
 import { CategoryCards } from "./categories";
 import { NotBoughtTable, RegionsTable, SameDaysTable } from "./tables";
 import { monthGenitive, monthName, paceDays } from "@/lib/sales/format";
-import { param, withQuery, type SalesSearchParams } from "@/lib/sales/query";
+import { param, periodQuery, withQuery, type SalesSearchParams } from "@/lib/sales/query";
 import type { GroupView, UnitRow } from "@/lib/sales/types";
 
 const NO_REGION = "00000000-0000-0000-0000-000000000000";
@@ -75,7 +75,7 @@ export async function GroupPage({
       <CategoryCards cards={data.categoryCards} scope={scopeName} query={categoryQuery} plans={data.categoryPlans} rest={data.categoryRest} />
 
       {/* План и факт по категориям и АКБ по месяцам — сразу под карточками, на широком экране рядом. */}
-      <div key={`charts-${period.year}-${period.month}`} className={`grid items-start gap-x-6 ${data.categoryPlans.length > 0 ? "2xl:grid-cols-2" : ""}`}>
+      <div key={`charts-${period.year}-${period.month}`} className={`grid grid-cols-1 items-start gap-x-6 ${data.categoryPlans.length > 0 ? "2xl:grid-cols-2" : ""}`}>
         <CategoryPlanCard rows={data.categoryPlans} total={data.categoryPlanTotal} source={data.kpi.planSource} plan={period.plan} />
         <AkbMonthsCard data={data.akbMonths} />
       </div>
@@ -85,6 +85,7 @@ export async function GroupPage({
         <RegionsTable
           rows={data.regions}
           query={query}
+          period={period}
           title={regionsTitle}
           hint={t("текущий темп × {days} дн. (отработано {worked})", { days: period.daysInMonth, worked: paceDays(period) })}
         />
@@ -123,6 +124,7 @@ export async function GroupPage({
           hint={t("база — {month}, кто пока молчит", { month: monthName(prevMonth, t) })}
           workedDays={period.workedDays}
           daysInMonth={period.daysInMonth}
+          drill={{ query: periodQuery(sp) }}
         />
         <DataQualityNotes quality={data.quality} period={period} republicWide={republicWide} />
       </CollapsedSections>

@@ -93,6 +93,50 @@ public class SkuSalesTests
         return SkuSalesReport.Build("2026-03", "2026-07", months, DataThrough, filter, Catalog, aggregate);
     }
 
+    /// <summary>
+    /// Июнь–июль к прошлому периоду той же длины (апрель–май, по 61 дню): кг в день. 100: 620 против 100 — +520%; 101: 30 против 50 — −40%;
+    /// 200: в апреле–мае продаж не было — «новый». Май — база «к прошлому месяцу» для июня. Выбранные SKU — фильтр поверх выборки: ранг и ABC
+    /// по всей выборке, итоги — по выбранным, в списке выбора — все SKU охвата.
+    /// </summary>
+    [Fact]
+    public void Previous_period_of_the_same_length_and_picked_skus()
+    {
+        var months = SkuSalesReport.MonthsOf(2026, 6, 2026, 7, DataThrough);
+        var previous = new SkuSalesPreviousInput("2026-04", "2026-05", 61, 2026, 5, 31, Aggregate);
+        var view = SkuSalesReport.Build("2026-06", "2026-07", months, DataThrough, new SkuSalesFilter(null, "all", "all", []), Catalog, Aggregate, previous);
+
+        var bamboo = view.Rows.Single(r => r.ProductId == 100);
+        Assert.Equal((620m, 100m, 5.2m, false), (bamboo.Kg, bamboo.PrevKg!.Value, bamboo.PrevChange!.Value, bamboo.PrevNew));
+        var crisp = view.Rows.Single(r => r.ProductId == 101);
+        Assert.Equal((50m, -0.4m), (crisp.PrevKg!.Value, crisp.PrevChange!.Value));
+        Assert.Equal((50m, 500m), (crisp.BeforeKg!.Value, crisp.BeforeRevenue!.Value)); // май
+        var keko = view.Rows.Single(r => r.ProductId == 200);
+        Assert.True(keko.PrevNew);
+        Assert.Null(keko.PrevChange);
+        Assert.Equal([8000m, 400m], keko.MonthsRevenue!);
+        Assert.Equal((150m, "2026-04", "2026-05"), (view.Previous!.Kg, view.Previous.From, view.Previous.To));
+        Assert.Equal(Math.Round(860m / 150m - 1, 6), Math.Round(view.Previous.Change!.Value, 6));
+
+        var picked = SkuSalesReport.Build("2026-06", "2026-07", months, DataThrough, new SkuSalesFilter(null, "all", "all", [], [101]), Catalog, Aggregate, previous);
+        var only = Assert.Single(picked.Rows);
+        Assert.Equal((101L, 3), (only.ProductId, only.Rank)); // ранг — по всей выборке
+        Assert.Equal(30m, picked.Totals.Kg);
+        Assert.Equal(new[] { 100L, 101L, 200L }, picked.SkuOptions!.Select(o => o.ProductId).Order());
+        Assert.Equal(new[] { 101L }, picked.SelectedSkus!);
+        Assert.Equal(50m, picked.Previous!.Kg);
+
+        // Без прошлого периода (нет данных) — сравнения нет.
+        var none = SkuSalesReport.Build("2026-06", "2026-07", months, DataThrough, new SkuSalesFilter(null, "all", "all", []), Catalog, Aggregate);
+        Assert.Null(none.Previous);
+        Assert.All(none.Rows, r => Assert.True(r.PrevKg is null && r.PrevChange is null && !r.PrevNew));
+
+        // Разбор: id через запятую, повторы — один раз, не число — ошибка.
+        Assert.Equal(new[] { 5L, 7L }, SkuSalesQuery.Parse("2026-06", "2026-07", null, null, null, null, DataThrough, "5, 7,5").Query!.Skus!);
+        Assert.Contains("id товаров", SkuSalesQuery.Parse("2026-06", "2026-07", null, null, null, null, DataThrough, "abc").Error);
+        Assert.Equal((new DateOnly(2026, 4, 1), new DateOnly(2026, 5, 31)),
+            SkuSalesService.PreviousWindow(SkuSalesQuery.Parse("2026-06", "2026-07", null, null, null, null, DataThrough).Query!));
+    }
+
     [Fact]
     public void Regions_are_secondary_regions_by_name_and_old_branches_map_to_the_current_region()
     {

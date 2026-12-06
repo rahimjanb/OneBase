@@ -105,13 +105,42 @@ public class AgentFlagsTests
     [Fact]
     public void Orders_over_visits_are_a_data_flag_not_a_conversion_grade()
     {
-        // 60 заказов на 50 визитов — страйк 120%, как в «Полевом контроле»: визиты записаны не все. Флаг данных, а не «низкая конверсия».
+        // 60 заказов на 50 визитов — страйк 120%, как в «Полевом контроле»: визиты записаны не все. Флаг данных уровня «риск» (у эталона
+        // serious, критерий «данные»: ТП в списке и весит в рейтинге), а не «низкая конверсия».
         var flags = Flags(Agent(visits: 50, withOrder: 10, orders: 60));
 
         Assert.Null(SeverityOf(flags, FlagKind.LowConversion));
         var flag = flags.Single(f => f.Kind == FlagKind.OrdersOverVisits);
-        Assert.Equal(FlagSeverity.Info, flag.Severity);
+        Assert.Equal(FlagSeverity.Risk, flag.Severity);
         Assert.Contains("60 заказов на 50 визитов", flag.Explanation);
+    }
+
+    /// <summary>«Узкий ассортимент» — только если регион продаёт не меньше 4 категорий (каждую — хотя бы двое ТП), как «Полевой контроль».</summary>
+    [Fact]
+    public void Narrow_assortment_needs_four_categories_in_the_region()
+    {
+        var narrow = Agent(categories: 2);
+        Assert.Equal(FlagSeverity.Critical,
+            SeverityOf(AgentFlags.Evaluate(narrow, NoMedians, T, 4, 27, 30, regionCategories: 4), FlagKind.NarrowAssortment));
+        Assert.Contains("регион продаёт 4", AgentFlags.Evaluate(narrow, NoMedians, T, 4, 27, 30, regionCategories: 4)
+            .Single(f => f.Kind == FlagKind.NarrowAssortment).Explanation);
+        Assert.Null(SeverityOf(AgentFlags.Evaluate(narrow, NoMedians, T, 4, 27, 30, regionCategories: 3), FlagKind.NarrowAssortment));
+        Assert.Equal(FlagSeverity.Critical, SeverityOf(Flags(narrow), FlagKind.NarrowAssortment)); // регион не задан — как раньше
+    }
+
+    /// <summary>Медианы региона — без ТП, у которых заказов больше визитов: ни конверсия, ни сумма с визита, ни чек (эталон: strike ≤ 1).</summary>
+    [Fact]
+    public void Medians_leave_out_agents_with_orders_over_visits()
+    {
+        var medians = RegionMedians.Of(
+        [
+            Agent(visits: 50, orders: 25, revenue: 50_000_000, id: 1), // 1 000 000 сум с визита
+            Agent(visits: 50, orders: 25, revenue: 100_000_000, id: 2), // 2 000 000
+            Agent(visits: 50, orders: 60, revenue: 900_000_000, id: 3), // заказов больше визитов — не в медиане
+        ], 20);
+        Assert.Equal(1_500_000m, medians.SumPerVisit);
+        Assert.Equal(3_000_000m, medians.AvgCheck);
+        Assert.Equal(0.5m, medians.Conversion);
     }
 
     [Fact]

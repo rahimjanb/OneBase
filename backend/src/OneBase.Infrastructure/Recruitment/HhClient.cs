@@ -60,6 +60,61 @@ internal sealed class HhClient(HttpClient http) : IHhApi
             item.TryGetProperty("area", out var area) && area.ValueKind == JsonValueKind.Object ? Str(area, "name") : null));
     }
 
+    public async Task<HhPage<HhEmployerVacancy>> EmployerVacanciesAsync(HhApp app, string token, string employerId, string list, int page, CancellationToken ct)
+    {
+        if (list is not (HhVacancyLists.Active or HhVacancyLists.Archived or HhVacancyLists.Hidden))
+        {
+            throw new ArgumentOutOfRangeException(nameof(list), list, "Список вакансий HH: active, archived или hidden.");
+        }
+
+        using var doc = await SendAsync(Request(app, HttpMethod.Get,
+            Url($"employers/{Uri.EscapeDataString(employerId)}/vacancies/{list}", $"page={page}&per_page={(list == HhVacancyLists.Active ? 50 : 100)}"), token), ct);
+        return Page(doc.RootElement, item =>
+        {
+            var (from, to, currency) = Salary(item);
+            return new HhEmployerVacancy(Str(item, "id") ?? string.Empty, Str(item, "name") ?? "—", Str(Obj(item, "area"), "name"), from, to, currency,
+                Date(Str(item, "created_at")), Date(Str(item, "archived_at")), Bool(item, "closed_for_applicants"),
+                list != HhVacancyLists.Active || Bool(item, "archived"));
+        });
+    }
+
+    public async Task<HhVacancyDetail> VacancyAsync(HhApp app, string token, string vacancyId, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"vacancies/{Uri.EscapeDataString(vacancyId)}"), token), ct);
+        var v = doc.RootElement;
+        var (from, to, currency) = Salary(v);
+        var employment = Str(Obj(v, "employment_form"), "id") ?? Str(Obj(v, "employment"), "id");
+        var schedule = Array(v, "work_format").Select(x => Str(x, "id")).OfType<string>().FirstOrDefault() ?? Str(Obj(v, "schedule"), "id");
+        return new HhVacancyDetail(Str(v, "id") ?? vacancyId, Str(v, "name") ?? "—", Str(Obj(v, "area"), "name"), from, to, currency,
+            Str(v, "description") is { } html ? HhVacancyRules.TextFromHtml(html) : null, Names(v, "key_skills"), employment, schedule, Bool(v, "archived"),
+            Bool(v, "closed_for_applicants"), Date(Str(v, "created_at")));
+    }
+
+    public async Task ArchiveVacancyAsync(HhApp app, string token, string employerId, string vacancyId, CancellationToken ct)
+    {
+        using var request = Request(app, HttpMethod.Put,
+            Url($"employers/{Uri.EscapeDataString(employerId)}/vacancies/archived/{Uri.EscapeDataString(vacancyId)}"), token);
+        using var _ = await SendAsync(request, ct);
+    }
+
+    /// <summary>Зарплата вакансии: salary_range (новое поле), иначе salary.</summary>
+    private static (decimal? From, decimal? To, string? Currency) Salary(JsonElement v)
+    {
+        var s = Obj(v, "salary_range");
+        if (s.ValueKind != JsonValueKind.Object)
+        {
+            s = Obj(v, "salary");
+        }
+
+        return s.ValueKind != JsonValueKind.Object ? (null, null, null) : (Dec(s, "from"), Dec(s, "to"), Str(s, "currency"));
+    }
+
+    private static decimal? Dec(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d) ? d : null;
+
+    private static bool Bool(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
     public async Task<HhPage<HhNegotiationItem>> ResponsesAsync(HhApp app, string token, string vacancyId, int page, CancellationToken ct)
     {
         using var doc = await SendAsync(Request(app, HttpMethod.Get, Url("negotiations/response", $"vacancy_id={Uri.EscapeDataString(vacancyId)}&page={page}&per_page=50"), token), ct);
@@ -400,7 +455,7 @@ internal sealed class HhClient(HttpClient http) : IHhApi
             Clean(r));
     }
 
-    /// <summary>Ответ HH без защищённых признаков, контактов и ссылок со списанием — для вкладки «Оригинальное резюме».</summary>
+    /// <summary>Ответ HH без защищённых признаков, контактов и ссылок со списанием — для раздела «Ответ API HH» в карточке кандидата.</summary>
     internal static string Clean(JsonElement r)
     {
         using var stream = new MemoryStream();

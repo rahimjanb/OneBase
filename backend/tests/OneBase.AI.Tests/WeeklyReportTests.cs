@@ -219,6 +219,8 @@ public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
         Assert.Equal("sv", report.Role);
         Assert.Contains(report.DataWarnings, w => w.Code == "week-partial");
         Assert.Contains(report.DataWarnings, w => w.Code == "dmp-missing");
+        // Реестра оплат нет — долгов в отчёте нет (иначе долг был бы суммой всех отгрузок), только замечание.
+        Assert.Contains(report.DataWarnings, w => w.Code == "dso-no-payments");
         Assert.False(report.DmpMetrics.Available);
         Assert.Contains(report.SourceStatuses, s => s.Key == WeeklySources.Dmp && s.State == WeeklySourceStates.Missing);
 

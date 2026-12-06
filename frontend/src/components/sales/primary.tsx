@@ -379,7 +379,7 @@ function ShipmentCalendar({
               </option>
             ))}
           </select>
-          <CopyButton onCopy={copy} />
+          <CopyButton onCopy={copy} excel={t("Календарь отгрузок")} />
         </>
       }
     >

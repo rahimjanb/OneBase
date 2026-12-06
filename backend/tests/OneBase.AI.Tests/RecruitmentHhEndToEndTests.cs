@@ -22,6 +22,7 @@ namespace OneBase.AI.Tests;
 /// уведомление «90 %+» → список и карточка → платные контакты (отдельное право, подтверждение) → в базу OneBase и к вакансии. Ни одного
 /// списания контакта без подтверждения, ни одного сообщения кандидату.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhEndToEndTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private const string Query = """{"titles":["системный администратор","сисадмин"],"skills":["Active Directory"],"experience":null,"reason":"по обязанностям"}""";
@@ -99,7 +100,8 @@ public class RecruitmentHhEndToEndTests(DataManagerDb fixture) : IClassFixture<D
         await recruitment.SetVacancyStatusAsync(hr, vacancy.Id, VacancyStatus.Open, default);
         var store = sp.GetRequiredService<HhSearchStore>();
         await store.SaveSettingsAsync(hr, new HhSearchSettingsInput(Enabled: true), default);
-        var runner = new HhSearchRunner(db, hh, store, sp.GetRequiredService<HhMatchAnalysis>(), sp.GetServices<IHhQueryWriter>(), sp.GetRequiredService<RecruitmentExceptions>(),
+        var runner = new HhSearchRunner(db, hh, store, sp.GetRequiredService<HhMatchAnalysis>(), RecruitmentHhContactsTests.Evaluator(db, store, sp),
+            sp.GetServices<IHhQueryWriter>(), sp.GetRequiredService<RecruitmentExceptions>(),
             sp.GetRequiredService<UserNotifier>(), sp.GetRequiredService<IAuditLogger>(), fixture.Clock, NullLogger<HhSearchRunner>.Instance);
 
         // 3. Час пришёл: AI-запрос по вакансии, поиск, приём, AI-оценки — в очередь.
@@ -109,28 +111,30 @@ public class RecruitmentHhEndToEndTests(DataManagerDb fixture) : IClassFixture<D
         Assert.Equal((nameof(HhSearchRunStatus.Done), 2, 2, 2), (run.Status, run.Found, run.New, run.Analyzed));
         Assert.Contains(fake.Requests, r => Uri.UnescapeDataString(r.Url).Contains("text=\"системный администратор\" OR сисадмин"));
 
-        // 4. Очередь: AI-оценка (s1 — 94 %, s2 — 76 %), уведомление HR о 90 %+.
+        // 4. Очередь: AI-оценка, итог Match Score (s1 — 93 %, s2 — 78 %), уведомление HR о 90 %+.
         fixture.Gateway.Script.Enqueue(_ => Analysis(28));
         fixture.Gateway.Script.Enqueue(_ => Analysis(10));
         await fixture.Services.GetRequiredService<RecruitmentJobRunner>().DrainAsync(default);
         db.ChangeTracker.Clear();
         var scores = await db.HhMatches.AsNoTracking().OrderByDescending(m => m.Score).Select(m => m.Score).ToListAsync();
-        Assert.Equal(new int?[] { 94, 76 }, scores);
-        Assert.True(await db.UserNotifications.AnyAsync(n => n.Title.StartsWith("HH: кандидат 94%")));
+        Assert.Equal(new int?[] { 93, 78 }, scores);
+        Assert.True(await db.UserNotifications.AnyAsync(n => n.Title.StartsWith("HH: кандидат 93%")));
 
         // 5. Список и карточка: лучший — первым; открытие карточки — в историю; ФИО скрыто до контактов.
-        var prospects = new HhProspects(db, store, hh, sp.GetRequiredService<HhMatchAnalysis>(), recruitment, guard, sp.GetRequiredService<IAuditLogger>(), fixture.Clock);
+        var prospects = new HhProspects(db, store, hh, sp.GetRequiredService<HhMatchAnalysis>(), RecruitmentHhContactsTests.Evaluator(db, store, sp), recruitment, guard,
+            sp.GetRequiredService<IAuditLogger>(), fixture.Clock);
         var page = await prospects.ListAsync(hr, new HhProspectQuery(), default);
         Assert.Equal((2, 1), (page.Kpis.Total, page.Kpis.High));
         var best = page.Items[0];
-        Assert.Equal((94, (string?)null), (best.Match!.Score, best.Name));
+        Assert.Equal((93, (string?)null, ContactUnlockEligibility.Eligible), (best.Match!.Score, best.Name, best.Match.Eligibility));
         var card = await prospects.ViewAsync(manager, best.Id, default);
         Assert.True(card.CanOpenContacts);
         Assert.Null(card.Contacts);
 
         // 6. Платные контакты: без права — нельзя; с правом — окно подтверждения, один запрос, контакты в карточке и списке.
         Assert.False((await prospects.ViewAsync(hr, best.Id, default)).CanOpenContacts);
-        var contacts = new HhContacts(db, store, hh, guard, sp.GetRequiredService<IAuditLogger>(), fixture.Clock, NullLogger<HhContacts>.Instance);
+        var contacts = new HhContacts(db, store, RecruitmentHhContactsTests.Evaluator(db, store, sp), hh, guard, sp.GetRequiredService<IAuditLogger>(), fixture.Clock,
+            NullLogger<HhContacts>.Instance);
         Assert.Equal(0, fake.Requests.Count(r => r.Url.Contains("with_contact", StringComparison.Ordinal))); // поиск и AI контакты не открывают
         var quote = await contacts.QuoteAsync(manager, best.Id, vacancy.Id, default);
         Assert.Equal((true, "передать HR"), (quote.CanOpen, quote.Recommendation));

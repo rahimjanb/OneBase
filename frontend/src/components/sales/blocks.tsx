@@ -240,7 +240,8 @@ export function DataQualityNotes({ quality, period, republicWide = false }: { qu
   const serious = quality.deliveredWithoutAcceptance > 0 || quality.returnsWithoutLines > 0;
   const otherCurrency = quality.otherCurrency ?? [];
   const pending = period.closed ? 0 : quality.acceptedInFuture;
-  const info = quality.zeroHeaderReturns > 0 || quality.uncategorized.length > 0 || pending > 0 || otherCurrency.length > 0;
+  const inTransit = period.closed ? 0 : (quality.inTransit ?? 0);
+  const info = quality.zeroHeaderReturns > 0 || quality.uncategorized.length > 0 || pending > 0 || inTransit > 0 || otherCurrency.length > 0;
   if (!serious && !info) return null;
 
   const missing = quality.deliveredWithoutAcceptance;
@@ -282,6 +283,19 @@ export function DataQualityNotes({ quality, period, republicWide = false }: { qu
                 "проданных заказа этого месяца приняты после отчётного дня — с датой приёмки в будущем: в факт они попадут в день приёмки.",
                 "проданных заказов этого месяца приняты после отчётного дня — с датой приёмки в будущем: в факт они попадут в день приёмки.",
               ]),
+            )}
+          </Alert>
+        )}
+        {inTransit > 0 && (
+          <Alert tone="info">
+            <b>{num(inTransit)}</b>{" "}
+            {t(
+              plural(inTransit, [
+                "заказ «отдан» (у курьера) на {kg} кг — в факт месяца не входит: войдёт после доставки.",
+                "заказа «отдан» (у курьера) на {kg} кг — в факт месяца не входят: войдут после доставки.",
+                "заказов «отдан» (у курьера) на {kg} кг — в факт месяца не входят: войдут после доставки.",
+              ]),
+              { kg: kg(quality.inTransitKg ?? 0) },
             )}
           </Alert>
         )}

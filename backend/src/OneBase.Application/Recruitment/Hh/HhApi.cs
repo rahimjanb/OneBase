@@ -10,6 +10,25 @@ public sealed record HhMe(string? EmployerId, string? EmployerName, string? Mana
 
 public sealed record HhVacancyRef(string Id, string Name, string? Area);
 
+/// <summary>Списки вакансий работодателя на HH (бесплатно): опубликованные, архив, удалённые (скрытые).</summary>
+public static class HhVacancyLists
+{
+    public const string Active = "active";
+    public const string Archived = "archived";
+    public const string Hidden = "hidden";
+}
+
+/// <summary>Вакансия работодателя из списка HH (опубликованные, архив, удалённые): поля для импорта и статуса.</summary>
+public sealed record HhEmployerVacancy(string Id, string Name, string? Area, decimal? SalaryFrom, decimal? SalaryTo, string? Currency,
+    DateTimeOffset? CreatedAt, DateTimeOffset? ArchivedAt, bool ClosedForApplicants, bool Archived);
+
+/// <summary>
+/// Вакансия HH целиком (GET /vacancies/{id}, свои вакансии — бесплатно): описание — текстом без разметки, ключевые навыки, занятость и график,
+/// признаки архива и «закрыта для откликов». Контактов и данных соискателей здесь нет.
+/// </summary>
+public sealed record HhVacancyDetail(string Id, string Name, string? Area, decimal? SalaryFrom, decimal? SalaryTo, string? Currency, string? Description,
+    IReadOnlyList<string> Skills, string? Employment, string? Schedule, bool Archived, bool ClosedForApplicants, DateTimeOffset? CreatedAt);
+
 /// <summary>Действие по отклику из ответа HH (actions[]): выполняется запросом по url и method, которые отдал HH.</summary>
 public sealed record HhAction(string Id, string Name, string Method, string Url);
 
@@ -166,6 +185,15 @@ public interface IHhApi
     Task<HhMe> MeAsync(HhApp app, string token, CancellationToken ct);
 
     Task<HhPage<HhVacancyRef>> ActiveVacanciesAsync(HhApp app, string token, string employerId, int page, CancellationToken ct);
+
+    /// <summary>Вакансии работодателя (текущего менеджера) из списка <see cref="HhVacancyLists"/>: active, archived или hidden.</summary>
+    Task<HhPage<HhEmployerVacancy>> EmployerVacanciesAsync(HhApp app, string token, string employerId, string list, int page, CancellationToken ct);
+
+    /// <summary>Вакансия целиком (GET /vacancies/{id}). Нет такой или нет прав — HhApiException 404.</summary>
+    Task<HhVacancyDetail> VacancyAsync(HhApp app, string token, string vacancyId, CancellationToken ct);
+
+    /// <summary>Перенести вакансию в архив HH (PUT /employers/{id}/vacancies/archived/{id}); успех — только ответ 204.</summary>
+    Task ArchiveVacancyAsync(HhApp app, string token, string employerId, string vacancyId, CancellationToken ct);
 
     Task<HhPage<HhNegotiationItem>> ResponsesAsync(HhApp app, string token, string vacancyId, int page, CancellationToken ct);
 

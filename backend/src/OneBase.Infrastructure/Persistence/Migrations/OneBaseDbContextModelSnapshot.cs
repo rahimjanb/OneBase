@@ -12856,6 +12856,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("GuardTrippedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ImportDepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("ImportVacancies")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset?>("LastSyncAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -12999,11 +13005,17 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)");
 
+                    b.Property<string>("BreakdownJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("Category")
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
 
                     b.Property<int?>("Completeness")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Confidence")
                         .HasColumnType("integer");
 
                     b.Property<DateTimeOffset>("CreatedAt")
@@ -13012,14 +13024,53 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<string>("DetailsJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("Eligibility")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("EligibilityDecision")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<DateTimeOffset?>("EligibilityDecisionAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("EligibilityDecisionById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EligibilityDecisionNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("EligibilityReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("EngineVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("EvaluatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvaluatedHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTimeOffset>("FirstFoundAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid?>("FoundInRunId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("IndustryScore")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MatchGroup")
+                        .HasMaxLength(1)
+                        .HasColumnType("character varying(1)");
 
                     b.Property<string>("Model")
                         .HasMaxLength(100)
@@ -13043,6 +13094,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<string>("ReviewNote")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("ReviewReason")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
 
                     b.Property<DateTimeOffset?>("ReviewedAt")
                         .HasColumnType("timestamp with time zone");
@@ -13073,12 +13128,16 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ApplicationId");
 
+                    b.HasIndex("EngineVersion");
+
                     b.HasIndex("ResumeRowId");
 
                     b.HasIndex("AnalysisStatus", "VacancyId");
 
                     b.HasIndex("ProspectId", "VacancyId")
                         .IsUnique();
+
+                    b.HasIndex("VacancyId", "MatchGroup");
 
                     b.HasIndex("VacancyId", "Score");
 
@@ -13096,6 +13155,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)");
 
+                    b.Property<string>("BreakdownJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("Category")
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
@@ -13103,11 +13165,29 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<int>("Completeness")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("Confidence")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("DetailsJson")
                         .HasColumnType("jsonb");
+
+                    b.Property<string>("Eligibility")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("EligibilityReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int?>("IndustryScore")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MatchGroup")
+                        .HasMaxLength(1)
+                        .HasColumnType("character varying(1)");
 
                     b.Property<Guid>("MatchId")
                         .HasColumnType("uuid");
@@ -13565,6 +13645,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<int>("AutoFullResumesPerDay")
                         .HasColumnType("integer");
 
+                    b.Property<string>("CompanyProfileJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<int>("ContactsPerDay")
                         .HasColumnType("integer");
 
@@ -13648,6 +13731,20 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<bool>("Priority")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTimeOffset?>("ProfileBuiltAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProfileJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ProfileOrigin")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("ProfileSourceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTimeOffset?>("QueryBuiltAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -13669,6 +13766,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(12)
                         .HasColumnType("character varying(12)");
+
+                    b.Property<string>("ThresholdsJson")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -14293,6 +14394,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AiRecruiter")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTimeOffset?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("City")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -14328,6 +14432,25 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<int>("Headcount")
                         .HasColumnType("integer");
 
+                    b.Property<string>("HhDataHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("HhEmployerId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("HhState")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("HhSyncError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("HhSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("HhVacancyId")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -14362,6 +14485,11 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<string>("ScreeningQuestions")
                         .HasColumnType("text");
 
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -14384,9 +14512,56 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.HasIndex("Number")
                         .IsUnique();
 
+                    b.HasIndex("HhEmployerId", "HhVacancyId")
+                        .IsUnique()
+                        .HasFilter("\"HhVacancyId\" IS NOT NULL");
+
                     b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("Vacancies", "recruitment");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Recruitment.VacancyHhEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Error")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("HhVacancyId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("VacancyId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("VacancyId", "At");
+
+                    b.ToTable("VacancyHhEvents", "recruitment");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Recruitment.VacancyInterviewSettings", b =>
@@ -15654,6 +15829,53 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("AgentProfiles", "sales");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Sales.SalesChannelPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("CategoryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("PlanKg")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelId", "Kind", "Year", "Month", "CategoryId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ChannelId", "Kind", "Year", "Month", "CategoryId"), false);
+
+                    b.ToTable("ChannelPlans", "sales");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Sales.SalesDealerLedgerEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -15705,6 +15927,55 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.HasIndex("Field", "DealerKey", "Date");
 
                     b.ToTable("DealerLedger", "sales");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Sales.SalesDealerSchedule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Car")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Counterparty")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.PrimitiveCollection<List<int>>("Slots")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("TruckMaxKg")
+                        .HasPrecision(12, 1)
+                        .HasColumnType("numeric(12,1)");
+
+                    b.Property<decimal?>("TruckMinKg")
+                        .HasPrecision(12, 1)
+                        .HasColumnType("numeric(12,1)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Counterparty")
+                        .IsUnique();
+
+                    b.ToTable("DealerSchedules", "sales");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Sales.SalesDealerTerm", b =>
@@ -16138,6 +16409,30 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("StaffPlans", "sales");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Sales.SalesStockMorning", b =>
+                {
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<long>("StockId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ProductId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("Pieces")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTimeOffset>("TakenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Date", "StockId", "ProductId");
+
+                    b.HasIndex("StockId", "Date");
+
+                    b.ToTable("StockMornings", "sales");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Sales.SalesTarget", b =>

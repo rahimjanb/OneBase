@@ -215,7 +215,7 @@ function MonthTable({ data, onDealer }: { data: PnlView; onDealer: (d: PnlDealer
     ].join("\n");
 
   return (
-    <Section title={t("P&L таблицей · {month}", { month: title })} hint={t("сум; клик по дилеру — его P&L по месяцам")} actions={<CopyButton onCopy={tsv} />}>
+    <Section title={t("P&L таблицей · {month}", { month: title })} hint={t("сум; клик по дилеру — его P&L по месяцам")} actions={<CopyButton onCopy={tsv} excel={t("P&L таблицей · {month}", { month: title })} />}>
       <div className="-mx-4 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-max border-separate border-spacing-0 text-sm">
           <thead>

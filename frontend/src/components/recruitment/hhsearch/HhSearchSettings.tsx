@@ -21,6 +21,7 @@ import {
 } from "@/lib/hh-search";
 import { hhIntegrationPath } from "@/lib/integrations";
 import { when } from "@/lib/recruitment";
+import { CompanyProfileCard, FeedbackCard, VacancyProfileEditor } from "./MatchingSettings";
 import { Pill } from "./parts";
 
 const NUMBERS: [keyof SettingsInput, string, string?][] = [
@@ -190,6 +191,11 @@ export function HhSearchSettingsView() {
         </p>
       </Card>
 
+      <CompanyProfileCard key={JSON.stringify(s.company)} s={s} onSaved={(x) => {
+        apply(x);
+        void hhSearchApi.vacancies().then(setVacancies, () => undefined);
+      }} />
+
       <Card title="Вакансии в поиске">
         {!vacancies || vacancies.length === 0 ? (
           <p className="text-sm text-ink-3">{t("Открытых вакансий нет.")}</p>
@@ -200,7 +206,7 @@ export function HhSearchSettingsView() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[14px] font-medium text-ink">
-                      {v.code} · {v.title}
+                      {v.title}
                       {v.priority && <Pill tone="warn">{t("приоритетная")}</Pill>}
                       {!v.enabled && <Pill>{t("не участвует")}</Pill>}
                     </p>
@@ -230,13 +236,16 @@ export function HhSearchSettingsView() {
                   </div>
                 </div>
                 {open === v.vacancyId && (
-                  <VacancyEditor v={v} s={s} manage={manage} busy={!!busy} onSave={(input) => run("vacancy", async () => setVacancies(await hhSearchApi.saveVacancy(v.vacancyId, input)))} />
+                  <VacancyEditor v={v} s={s} manage={manage} busy={!!busy} onSave={(input) => run("vacancy", async () => setVacancies(await hhSearchApi.saveVacancy(v.vacancyId, input)))}
+                    onBuild={() => run("profile", async () => setVacancies(await hhSearchApi.buildProfile(v.vacancyId)))} />
                 )}
               </li>
             ))}
           </ul>
         )}
       </Card>
+
+      {vacancies && vacancies.length > 0 && <FeedbackCard vacancies={vacancies} />}
 
       <Card title="История запусков">
         {runs.length === 0 ? (
@@ -257,7 +266,7 @@ export function HhSearchSettingsView() {
                     <ul className="mt-1 space-y-0.5 pl-4 text-ink-2">
                       {r.details.map((d) => (
                         <li key={d.vacancyId}>
-                          {d.code} · {d.title}: {t("найдено {a}, новых {b}, обновлено {c}", { a: d.found, b: d.new, c: d.updated })}
+                          {d.title}: {t("найдено {a}, новых {b}, обновлено {c}", { a: d.found, b: d.new, c: d.updated })}
                           {d.full > 0 && `, ${t("полных резюме {n}", { n: d.full })}`}
                           {d.error && <span className="text-bad"> · {d.error}</span>}
                         </li>
@@ -295,7 +304,7 @@ export function HhSearchSettingsView() {
                       ) : (
                         <span className="text-ink-3">{t("данные удалены")}</span>
                       )}
-                      {o.vacancyCode && <span className="text-ink-3"> · {o.vacancyCode}</span>}
+                      {o.vacancyTitle && <span className="text-ink-3"> · {o.vacancyTitle}</span>}
                     </td>
                     <td className="px-3 py-2">
                       <Pill tone={o.status === "Opened" ? "ok" : o.status === "Uncertain" ? "warn" : o.status === "Failed" || o.status === "Hidden" ? "bad" : "neutral"}>{t(openingStatusLabel[o.status])}</Pill>
@@ -313,12 +322,13 @@ export function HhSearchSettingsView() {
   );
 }
 
-function VacancyEditor({ v, s, manage, busy, onSave }: {
+function VacancyEditor({ v, s, manage, busy, onSave, onBuild }: {
   v: VacancySearch;
   s: SearchSettings;
   manage: boolean;
   busy: boolean;
   onSave: (input: Parameters<typeof hhSearchApi.saveVacancy>[1]) => void;
+  onBuild: () => void;
 }) {
   const t = useT();
   const [weights, setWeights] = useState<Record<string, number>>(v.weights);
@@ -330,6 +340,7 @@ function VacancyEditor({ v, s, manage, busy, onSave }: {
 
   return (
     <div className="mt-3 grid gap-4 rounded-xl bg-muted/40 p-4 lg:grid-cols-2">
+      <VacancyProfileEditor v={v} tax={s.taxonomy} manage={manage} busy={busy} onSave={onSave} onBuild={onBuild} />
       <div className="space-y-3">
         <div className="flex flex-wrap gap-4 text-sm">
           <label className="flex items-center gap-2">
@@ -342,7 +353,7 @@ function VacancyEditor({ v, s, manage, busy, onSave }: {
           </label>
         </div>
         <div>
-          <p className="text-[13px] font-semibold text-ink">{t("Веса критериев AI Match Score")}</p>
+          <p className="text-[13px] font-semibold text-ink">{t("Веса критериев AI-разбора резюме (входят в Match Score)")}</p>
           <div className="mt-2 grid max-w-sm gap-2">
             {s.criteria.map((c) => (
               <label key={c.code} className="flex items-center justify-between gap-2 text-[13px] text-ink-2">

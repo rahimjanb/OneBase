@@ -513,7 +513,17 @@ public sealed class WeeklyReportBuilder(
         DsoView? dso = null;
         if (money)
         {
-            dso = DsoCompute.Build(await settlements.BaseAsync(ct));
+            // Оплаты не привязаны (или синхронизация реестров сломалась) — долг был бы суммой всех отгрузок Linko («Самарканд 46 356 млн, просрочено
+            // 44 648») — денег в отчёте нет, только замечание; как «Система» и «Цифровой двойник» (HasPayments).
+            var built = DsoCompute.Build(await settlements.BaseAsync(ct));
+            if (built.HasPayments)
+            {
+                dso = built;
+            }
+            else
+            {
+                warnings.Add(WeeklyNote.Of("dso-no-payments"));
+            }
         }
 
         // Прежние и вторые имена дилеров регионов («Настройки продаж» → «Другие имена дилера»): после смены дилера долг и оплаты остаются

@@ -119,6 +119,7 @@ public class HhMatchRulesTests
 /// данные HH — оценка «пропущено» без вызова AI, с разрешением — очередь в пределах чисел на запуск и в сутки, итог на сервере, история версий,
 /// уведомление «кандидат 90%+» со ссылкой на карточку, пересчёт по новым весам без AI, оценка для другой вакансии, AI не настроен — понятная ошибка.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhMatchTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private sealed record Ctx(IServiceScope Scope, OneBaseDbContext Db, RecruitmentContext Hr, HhService Hh, HhSearchStore Store, HhMatchAnalysis Analysis,
@@ -206,7 +207,7 @@ public class RecruitmentHhMatchTests(DataManagerDb fixture) : IClassFixture<Data
         return new Ctx(scope, db, hr, hh, sp.GetRequiredService<HhSearchStore>(), sp.GetRequiredService<HhMatchAnalysis>(), fake, a, b, hrUser);
     }
 
-    private HhSearchRunner Runner(Ctx c, bool aiQuery) => new(c.Db, c.Hh, c.Store, c.Analysis,
+    private HhSearchRunner Runner(Ctx c, bool aiQuery) => new(c.Db, c.Hh, c.Store, c.Analysis, RecruitmentHhContactsTests.Evaluator(c.Db, c.Store, c.Scope.ServiceProvider),
         aiQuery ? c.Scope.ServiceProvider.GetServices<IHhQueryWriter>() : [], c.Scope.ServiceProvider.GetRequiredService<RecruitmentExceptions>(),
         c.Scope.ServiceProvider.GetRequiredService<UserNotifier>(), c.Scope.ServiceProvider.GetRequiredService<IAuditLogger>(), fixture.Clock,
         NullLogger<HhSearchRunner>.Instance);
@@ -286,23 +287,27 @@ public class RecruitmentHhMatchTests(DataManagerDb fixture) : IClassFixture<Data
         await DrainAsync(c);
         var s1 = await c.Db.HhProspectResumes.AsNoTracking().SingleAsync(r => r.ResumeId == "s1");
         var match = await c.Db.HhMatches.AsNoTracking().SingleAsync(m => m.ResumeRowId == s1.Id && m.VacancyId == c.A);
-        Assert.Equal((HhAnalysisStatus.Done, 94, 100, 0, "short", "very_high", HhMatchRules.PassToHr, 1),
+        // Итог — модель Match Score (AI-разбор + отраслевой анализ): 93 %; версия 1 — оценка правилами сразу после поиска, версия 2 — AI.
+        Assert.Equal((HhAnalysisStatus.Done, 93, 100, 0, "short", "very_high", HhMatchRules.PassToHr, 2),
             (match.AnalysisStatus, match.Score, match.Completeness, match.Unconfirmed, match.Basis, match.Category, match.Recommendation, match.AnalysisVersion));
         var call = fixture.Gateway.Calls.Single(x => x.Options.Context!.Purpose == "hr.hh.match");
         var sent = string.Concat(call.Messages.Select(m => m.Content));
         Assert.Contains("[J1] Системный администратор — ООО «Сеть»", sent);
         Assert.Contains("full=\"false\"", sent);
         Assert.DoesNotContain("Мужской", sent); // пол из HH не берётся вовсе
-        Assert.Equal(94, (await c.Db.HhProspects.AsNoTracking().SingleAsync(p => p.Id == match.ProspectId)).BestScore);
+        Assert.Equal(93, (await c.Db.HhProspects.AsNoTracking().SingleAsync(p => p.Id == match.ProspectId)).BestScore);
+        Assert.Equal((ContactUnlockEligibility.Eligible, "A"), (match.Eligibility, match.MatchGroup));
         var details = HhMatchRules.Details(match.DetailsJson)!;
         Assert.Equal("Windows Server", details.ToVerify.Single());
         Assert.True(details.RelevantExperienceMonths > 40); // профильный стаж — по отмеченному месту работы [J1] (с 10.2022 по сегодня)
-        Assert.Single(await c.Db.HhMatchScores.AsNoTracking().Where(s => s.MatchId == match.Id).ToListAsync());
+        var models = await c.Db.HhMatchScores.AsNoTracking().Where(s => s.MatchId == match.Id).OrderBy(s => s.Version).Select(s => s.Model).ToListAsync();
+        Assert.Equal(2, models.Count); // правила сразу после поиска, затем AI-оценка (итог записан в неё же)
+        Assert.Equal(HhMatchEvaluator.EngineModel, models[0]);
+        Assert.NotEqual(HhMatchEvaluator.EngineModel, models[1]);
 
         // 90%+ — уведомление HR со ссылкой на карточку; одно на соответствие.
         var note = await c.Db.UserNotifications.AsNoTracking().SingleAsync(n => n.RecipientId == c.HrUser && n.Title.StartsWith("HH: кандидат"));
-        var code = (await c.Db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == c.A)).Code;
-        Assert.Equal(($"HH: кандидат 94% — {code} Системный администратор", $"/hr/recruitment/hh-search/{match.ProspectId}?vacancy={c.A}"), (note.Title, note.Link));
+        Assert.Equal(("HH: кандидат 93% — Системный администратор", $"/hr/recruitment/hh-search/{match.ProspectId}?vacancy={c.A}"), (note.Title, note.Link));
         Assert.Contains("предварительно — по краткому резюме", note.Body);
 
         // Веса вакансии изменились — оценка пересчитана без вызова AI; в истории — вторая версия «по новым весам».
@@ -312,8 +317,8 @@ public class RecruitmentHhMatchTests(DataManagerDb fixture) : IClassFixture<Data
         c.Db.ChangeTracker.Clear();
         Assert.Equal(calls, fixture.Gateway.Calls.Count);
         var rescored = await c.Db.HhMatches.AsNoTracking().SingleAsync(m => m.Id == match.Id);
-        Assert.Equal((2, HhSearchStore.WeightsModel), (rescored.AnalysisVersion, rescored.Model));
-        Assert.NotEqual(94, rescored.Score);
+        Assert.Equal((3, HhSearchStore.WeightsModel), (rescored.AnalysisVersion, rescored.Model));
+        Assert.NotEqual(93, rescored.Score);
         Assert.Contains(await c.Db.HhProspectEvents.AsNoTracking().Where(e => e.MatchId == match.Id).Select(e => e.Kind).ToListAsync(), k => k == "rescored");
 
         // Суточное число (2): одна оценка уже была, s2 — вторая (кнопкой), третьей — нет.
@@ -338,7 +343,8 @@ public class RecruitmentHhMatchTests(DataManagerDb fixture) : IClassFixture<Data
         fixture.Gateway.Script.Enqueue(_ => HighScore.Replace("\"points\":28", "\"points\":10"));
         await DrainAsync(c);
         var b = await c.Db.HhMatches.AsNoTracking().SingleAsync(m => m.Id == matchB);
-        Assert.Equal((HhAnalysisStatus.Done, 76), (b.AnalysisStatus, b.Score));
+        // Итог Match Score по AI-разбору и правилам: опыт сисадмина для «инженера техподдержки» засчитывается не полностью.
+        Assert.Equal((HhAnalysisStatus.Done, 63), (b.AnalysisStatus, b.Score));
         Assert.Contains("Инженер техподдержки", string.Concat(fixture.Gateway.Calls[^1].Messages.Select(m => m.Content)));
         Assert.Equal(2, await c.Db.HhMatches.CountAsync(m => m.ProspectId == prospect));
 

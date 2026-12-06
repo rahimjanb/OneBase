@@ -107,7 +107,7 @@ export function NewInterviewForm({ date, onDone, onCancel }: { date?: string; on
                     {r.phone && <span className="font-normal text-ink-3"> · {r.phone}</span>}
                   </span>
                   <span className="text-xs text-ink-2">
-                    {r.vacancyCode} {r.vacancyTitle} · {t(stageLabel[r.stage as Stage] ?? r.stage)}
+                    {r.vacancyTitle} · {t(stageLabel[r.stage as Stage] ?? r.stage)}
                     {r.interviewStatus && (
                       <span className="text-warn">
                         {" "}
@@ -136,7 +136,7 @@ export function NewInterviewForm({ date, onDone, onCancel }: { date?: string; on
         <div className="min-w-0">
           <p className="font-medium text-ink">{picked.candidateName}</p>
           <p className="text-xs text-ink-2">
-            {picked.vacancyCode} {picked.vacancyTitle}
+            {picked.vacancyTitle}
             {!picked.hasTelegram && ` · ${t("нет диалога в Telegram")}`}
           </p>
         </div>

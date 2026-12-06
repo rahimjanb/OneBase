@@ -25,6 +25,7 @@ namespace OneBase.AI.Tests;
 /// продолжают загружаться), 429 + Retry-After — пауза, полное резюме без защищённых признаков и без ссылок со списанием, контакты — только
 /// кнопкой HR с подтверждением; скрытые контакты не открываются.
 /// </summary>
+[Collection(HhTestCollection.Name)]
 public class RecruitmentHhSearchTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
     private static readonly string[] Protected = ["\"age\"", "\"birth_date\"", "\"gender\"", "\"photo\"", "\"citizenship\"", "\"contact\"", "with_contact"];

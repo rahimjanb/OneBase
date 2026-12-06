@@ -48,9 +48,26 @@ internal static class RecruitmentModel
             e.Property(x => x.HhVacancyId).HasMaxLength(50);
             e.Property(x => x.Criteria).HasMaxLength(2000);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Source).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.HhEmployerId).HasMaxLength(50);
+            e.Property(x => x.HhState).HasMaxLength(16);
+            e.Property(x => x.HhSyncError).HasMaxLength(500);
+            e.Property(x => x.HhDataHash).HasMaxLength(64);
             e.HasOne(x => x.Department).WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<HiringRequest>().WithMany().HasForeignKey(x => x.HiringRequestId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.Status, x.CreatedAt });
+            // Защита от дублей: одна вакансия HH работодателя — одна вакансия OneBase (повторный импорт обновляет, а не создаёт).
+            e.HasIndex(x => new { x.HhEmployerId, x.HhVacancyId }).IsUnique().HasFilter("\"HhVacancyId\" IS NOT NULL");
+        });
+
+        b.Entity<VacancyHhEvent>(e =>
+        {
+            e.ToTable("VacancyHhEvents", Schema);
+            e.Property(x => x.HhVacancyId).HasMaxLength(50);
+            e.Property(x => x.Kind).HasMaxLength(24);
+            e.Property(x => x.Message).HasMaxLength(1000);
+            e.HasIndex(x => new { x.VacancyId, x.At });
+            e.HasIndex(x => x.At);
         });
 
         b.Entity<Candidate>(e =>
@@ -367,6 +384,7 @@ internal static class RecruitmentModel
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.AccessJson).HasColumnType("jsonb");
+            e.Property(x => x.CompanyProfileJson).HasColumnType("jsonb");
         });
 
         b.Entity<HhVacancySearch>(e =>
@@ -377,6 +395,10 @@ internal static class RecruitmentModel
             e.Property(x => x.QueryOrigin).HasMaxLength(8);
             e.Property(x => x.QuerySourceHash).HasMaxLength(64);
             e.Property(x => x.WeightsJson).HasMaxLength(300);
+            e.Property(x => x.ProfileJson).HasColumnType("jsonb");
+            e.Property(x => x.ProfileOrigin).HasMaxLength(8);
+            e.Property(x => x.ProfileSourceHash).HasMaxLength(64);
+            e.Property(x => x.ThresholdsJson).HasMaxLength(300);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
             e.Property(x => x.LastError).HasMaxLength(1000);
             e.HasOne<Vacancy>().WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Cascade);
@@ -446,12 +468,22 @@ internal static class RecruitmentModel
             e.Property(x => x.AnalyzedHash).HasMaxLength(64);
             e.Property(x => x.Review).HasConversion<string>().HasMaxLength(12);
             e.Property(x => x.ReviewNote).HasMaxLength(1000);
+            e.Property(x => x.ReviewReason).HasMaxLength(24);
+            e.Property(x => x.MatchGroup).HasMaxLength(1);
+            e.Property(x => x.Eligibility).HasMaxLength(24);
+            e.Property(x => x.EligibilityReason).HasMaxLength(1000);
+            e.Property(x => x.BreakdownJson).HasColumnType("jsonb");
+            e.Property(x => x.EvaluatedHash).HasMaxLength(64);
+            e.Property(x => x.EligibilityDecision).HasMaxLength(8);
+            e.Property(x => x.EligibilityDecisionNote).HasMaxLength(1000);
             e.HasOne<HhProspectResume>().WithMany().HasForeignKey(x => x.ResumeRowId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<Vacancy>().WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.ProspectId, x.VacancyId }).IsUnique();
             e.HasIndex(x => new { x.VacancyId, x.Score });
             e.HasIndex(x => new { x.AnalysisStatus, x.VacancyId });
+            e.HasIndex(x => new { x.VacancyId, x.MatchGroup });
+            e.HasIndex(x => x.EngineVersion);
         });
 
         b.Entity<HhMatchScore>(e =>
@@ -464,6 +496,10 @@ internal static class RecruitmentModel
             e.Property(x => x.WeightsJson).HasMaxLength(300);
             e.Property(x => x.Model).HasMaxLength(100);
             e.Property(x => x.ResumeHash).HasMaxLength(64);
+            e.Property(x => x.MatchGroup).HasMaxLength(1);
+            e.Property(x => x.Eligibility).HasMaxLength(24);
+            e.Property(x => x.EligibilityReason).HasMaxLength(1000);
+            e.Property(x => x.BreakdownJson).HasColumnType("jsonb");
             e.HasOne<HhMatch>().WithMany().HasForeignKey(x => x.MatchId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.MatchId, x.Version }).IsUnique();
         });

@@ -14,19 +14,69 @@ namespace OneBase.Application.Sales.Dmp;
 /// </summary>
 public sealed class DmpService(IAppDbContext db, SalesOptions options, SalesDataLoader loader, IMemoryCache cache, SalesCacheSignal signal)
 {
-    public Task<DmpView?> GetAsync(CancellationToken ct = default) => SalesViewCache.GetAsync(cache, signal, "sales:dmp", () => BuildAsync(ct));
+    /// <summary>
+    /// ДМП за период period («ГГГГ-ММ» — месяц ДМП с 5-го по 4-е; пусто или неизвестный — всё время). Строки Linko читаются один раз (кэш до
+    /// синхронизации), вид периода считается из них.
+    /// </summary>
+    public async Task<DmpView?> GetAsync(string? period = null, CancellationToken ct = default)
+    {
+        var inputs = await SalesViewCache.GetAsync(cache, signal, "sales:dmp:inputs", () => LoadAsync(ct));
+        if (inputs is null)
+        {
+            return null;
+        }
 
-    private async Task<DmpView?> BuildAsync(CancellationToken ct)
+        var all = DmpCompute.Periods(inputs.First, inputs.AsOf);
+        var picked = all.FirstOrDefault(p => p.Key == period?.Trim());
+        return await SalesViewCache.GetAsync(cache, signal, $"sales:dmp:{picked?.Key ?? "all"}", () => Task.FromResult<DmpView?>(DmpCompute.Build(
+            inputs.AsOf, inputs.Products, inputs.FocusCategory, inputs.Receipts, inputs.Balances, inputs.Shelves, inputs.Sales, inputs.Markets, inputs.Agents,
+            picked, inputs.Visits, inputs.DayOrders)));
+    }
+
+    /// <summary>ДМП охвата РМ (allowed — id его регионов): регионы и магазины только его, итоги — по ним (DmpCompute.ForRegions).</summary>
+    public async Task<DmpView?> GetAsync(IReadOnlySet<Guid> allowed, string? period = null, CancellationToken ct = default)
+    {
+        var view = await GetAsync(period, ct);
+        if (view is null)
+        {
+            return null;
+        }
+
+        var ids = allowed.ToList();
+        var names = (await db.SalesRegions.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => r.Name).ToListAsync(ct))
+            .Select(n => n.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return DmpCompute.ForRegions(view, names);
+    }
+
+    /// <summary>Строки Linko для ДМП: First — первый приход или установка (начало периодов).</summary>
+    private sealed record DmpInputs(
+        DateOnly AsOf,
+        DateOnly First,
+        IReadOnlyList<string> Products,
+        string? FocusCategory,
+        IReadOnlyList<DmpReceipt> Receipts,
+        IReadOnlyList<DmpBalance> Balances,
+        IReadOnlyList<DmpShelfLine> Shelves,
+        IReadOnlyList<DmpSale> Sales,
+        IReadOnlyDictionary<long, string> Markets,
+        IReadOnlyDictionary<long, string> Agents,
+        IReadOnlyList<DmpVisit> Visits,
+        IReadOnlyList<DmpDayOrder> DayOrders);
+
+    private async Task<DmpInputs?> LoadAsync(CancellationToken ct)
     {
         var types = await LinkoTypeTree.LoadAsync(db, ct);
         var roots = types.Names
             .Where(t => options.DmpProductTypes.Any(n => string.Equals(n.Trim(), t.Value.Trim(), StringComparison.OrdinalIgnoreCase)))
             .Select(t => t.Key);
         var shelfTypes = SalesCategories.WithDescendants(roots, types.Parents, SalesCategories.Build(options.Categories, types));
-        var shelfProducts = await db.LinkoProducts.AsNoTracking()
-            .Where(p => p.TypeId != null && shelfTypes.Contains(p.TypeId.Value))
-            .Select(p => new { p.Id, p.Name })
-            .ToListAsync(ct);
+        var names = options.DmpProductNames.Select(n => n.Trim()).Where(n => n.Length > 0).ToList();
+        var shelfProducts = (await db.LinkoProducts.AsNoTracking()
+                .Where(p => p.TypeId != null && shelfTypes.Contains(p.TypeId.Value))
+                .Select(p => new { p.Id, p.Name })
+                .ToListAsync(ct))
+            .Where(p => names.Count == 0 || names.Any(n => p.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
         if (shelfProducts.Count == 0)
         {
             return null;
@@ -109,25 +159,26 @@ public sealed class DmpService(IAppDbContext db, SalesOptions options, SalesData
                 join o in db.LinkoOrders on l.OrderId equals o.Id
                 where o.MarketId != null && marketIds.Contains(o.MarketId.Value) && sold.Contains(o.Status) && o.CreatedDate >= createdFrom
                       && (l.ProductId == null || !shelfIds.Contains(l.ProductId.Value))
-                select new { o.Id, o.CreatedDate, o.DeliveryDate, o.AcceptedDate, MarketId = o.MarketId!.Value, l.ProductId, l.TotalWeight })
+                select new { o.Id, o.CreatedDate, o.DeliveryDate, o.AcceptedDate, MarketId = o.MarketId!.Value, l.ProductId, l.TotalWeight, l.TotalPrice })
             .ToListAsync(ct);
         var returnLines = await (
                 from l in db.LinkoOrderReturnLines
                 join r in db.LinkoOrderReturns on l.ReturnId equals r.Id
                 where r.MarketId != null && marketIds.Contains(r.MarketId.Value) && returned.Contains(r.Status) && r.CreatedDate >= since
                       && (l.ProductId == null || !shelfIds.Contains(l.ProductId.Value))
-                select new { r.Id, r.CreatedDate, MarketId = r.MarketId!.Value, l.ProductId, l.TotalWeight })
+                select new { r.Id, r.CreatedDate, MarketId = r.MarketId!.Value, l.ProductId, l.TotalWeight, Sum = l.Amount * l.Price })
             .ToListAsync(ct);
         var sales = orderLines
             .Select(o => (Line: o, Date: SaleDate(o.CreatedDate, o.DeliveryDate, o.AcceptedDate)))
             .Where(x => x.Date is { } d && d >= since)
             .GroupBy(x => (x.Line.MarketId, x.Line.Id, Date: x.Date!.Value))
             .Select(g => new DmpSale(g.Key.MarketId, g.Key.Id, false, g.Key.Date, g.Sum(x => x.Line.TotalWeight),
-                g.Where(x => IsFocus(x.Line.ProductId)).Sum(x => x.Line.TotalWeight)))
+                g.Where(x => IsFocus(x.Line.ProductId)).Sum(x => x.Line.TotalWeight), g.Sum(x => x.Line.TotalPrice),
+                g.Where(x => IsFocus(x.Line.ProductId)).Sum(x => x.Line.TotalPrice)))
             .Concat(returnLines
                 .GroupBy(r => (r.MarketId, r.Id, r.CreatedDate))
                 .Select(g => new DmpSale(g.Key.MarketId, g.Key.Id, true, g.Key.CreatedDate, -g.Sum(x => x.TotalWeight),
-                    -g.Where(x => IsFocus(x.ProductId)).Sum(x => x.TotalWeight))))
+                    -g.Where(x => IsFocus(x.ProductId)).Sum(x => x.TotalWeight), -g.Sum(x => x.Sum), -g.Where(x => IsFocus(x.ProductId)).Sum(x => x.Sum))))
             .ToList();
 
         var markets = await db.LinkoMarkets.AsNoTracking().Where(m => marketIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
@@ -135,8 +186,29 @@ public sealed class DmpService(IAppDbContext db, SalesOptions options, SalesData
         var agents = (await db.LinkoUsers.AsNoTracking().Where(u => agentIds.Contains(u.Id)).ToListAsync(ct))
             .ToDictionary(u => u.Id, u => u.DisplayName.Length > 0 ? u.DisplayName : u.Username ?? $"ТП {u.Id}");
 
-        return DmpCompute.Build(asOf, shelfProducts.Select(p => p.Name).Order(StringComparer.CurrentCulture).ToList(),
-            focus is null ? null : options.DmpFocusCategory, receipts, balances, shelves, sales, markets, agents);
+        // «ДМП на маршруте»: визиты магазинов со стеллажом и их заказы по дню создания (кроме отменённых) — с первого прихода или установки.
+        var first = receipts.Select(r => r.Date).Concat(shelves.Select(x => x.Date)).Where(d => d <= asOf).DefaultIfEmpty(asOf).Min();
+        var routeFrom = new DateOnly(first.Year, first.Month, 1);
+        var visits = (await db.LinkoVisits.AsNoTracking()
+                .Where(v => v.MarketId != null && marketIds.Contains(v.MarketId.Value) && v.Day >= routeFrom && v.Day <= asOf)
+                .Select(v => new { MarketId = v.MarketId!.Value, v.Day, v.IsInPlan, v.Status })
+                .ToListAsync(ct))
+            .Select(v => new DmpVisit(v.MarketId, v.Day, v.IsInPlan, v.Status == "done"))
+            .ToList();
+        var skipped = options.DmpRouteSkippedStatuses;
+        var dayOrders = (await (
+                    from l in db.LinkoOrderLines
+                    join o in db.LinkoOrders on l.OrderId equals o.Id
+                    where o.MarketId != null && marketIds.Contains(o.MarketId.Value) && o.CreatedDate >= routeFrom && o.CreatedDate <= asOf
+                          && !skipped.Contains(o.Status) && (l.ProductId == null || !shelfIds.Contains(l.ProductId.Value))
+                    select new { o.Id, MarketId = o.MarketId!.Value, o.CreatedDate, l.ProductId })
+                .ToListAsync(ct))
+            .GroupBy(o => (o.MarketId, o.Id, o.CreatedDate))
+            .Select(g => new DmpDayOrder(g.Key.MarketId, g.Key.Id, g.Key.CreatedDate, g.Any(x => IsFocus(x.ProductId))))
+            .ToList();
+
+        return new DmpInputs(asOf, first, shelfProducts.Select(p => p.Name).Order(StringComparer.CurrentCulture).ToList(),
+            focus is null ? null : options.DmpFocusCategory, receipts, balances, shelves, sales, markets, agents, visits, dayOrders);
 
         bool IsExport(long? id) => id is { } s && stocks.TryGetValue(s, out var name) && options.IsExportStock(name);
     }

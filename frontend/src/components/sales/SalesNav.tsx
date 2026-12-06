@@ -2,6 +2,7 @@
 
 import { usePathname, useSearchParams } from "next/navigation";
 import { PrimaryStrip, PrimaryStripActions } from "./primary/PrimaryFilters";
+import { ScheduleStrip } from "./primary/ScheduleStrip";
 import { SalesToolbar } from "./SalesToolbar";
 import { SyncControls } from "./SyncButton";
 import { activeSalesTab, usesPlan, type SalesTab } from "./tabs";
@@ -28,12 +29,19 @@ export function SalesNav({ months, status }: { months: SalesMonth[]; status: Syn
   const month = Number(params.get("month") ?? months[0]?.month ?? new Date().getMonth() + 1);
   // Обзор «Первички» — свой период (месяц, квартал, с начала года), единицы и «Excel»; на телефоне фильтры — в самой странице.
   const primaryOverview = pathname === "/sales/primary";
+  // «График отгрузок» — свои месяцы (прошлый, текущий, следующий) и чип цикла; на телефоне фильтры — в самой странице, полосы нет.
+  const schedule = pathname === "/sales/primary/schedule";
+  const scheduleSetup = pathname.startsWith("/sales/primary/schedule/");
   const through = status.dataAsOf ? status.dataAsOf.slice(0, 10) : null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-3" data-sales-bar-mobile-off={schedule || undefined}>
       {primaryOverview ? (
         <PrimaryStrip years={[...new Set(months.map((m) => m.year))]} through={through} />
+      ) : schedule ? (
+        <ScheduleStrip />
+      ) : scheduleSetup ? (
+        <span />
       ) : !withoutPeriod.includes(active) ? (
         <SalesToolbar
           months={months}
@@ -47,7 +55,7 @@ export function SalesNav({ months, status }: { months: SalesMonth[]; status: Syn
       )}
       <div className="flex items-center gap-2">
         {primaryOverview && <PrimaryStripActions through={through} />}
-        <SyncControls initial={status} />
+        <SyncControls initial={status} variant={schedule ? "compact" : "default"} />
       </div>
     </div>
   );
