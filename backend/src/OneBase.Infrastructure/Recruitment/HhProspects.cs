@@ -21,7 +21,7 @@ public sealed record HhMatchBrief(Guid Id, Guid VacancyId, string VacancyCode, s
 
 public sealed record HhProspectRow(Guid Id, string? Name, string? Title, string? Area, int? ExperienceMonths, int? SalaryAmount, string? SalaryCurrency,
     IReadOnlyList<string> Skills, string Status, bool DoNotContact, bool InBase, bool ContactsOpened, DateTimeOffset FirstFoundAt, DateTimeOffset? HhUpdatedAt,
-    HhMatchBrief? Match, int Matches);
+    HhMatchBrief? Match, int Matches, string? JobSearchStatus = null, string? Freshness = null, int? ResumeAgeDays = null);
 
 public sealed record HhSearchKpis(int Total, int New, int High, int Awaiting, int Viewed, int ContactsOpened, int InBase);
 
@@ -53,7 +53,9 @@ public sealed record HhEventView(DateTimeOffset At, string Kind, string? Actor, 
 public sealed record HhProspectView(Guid Id, string Status, bool DoNotContact, bool ContactsHidden, Guid? CandidateId, DateTimeOffset FirstFoundAt,
     DateTimeOffset LastSeenAt, DateTimeOffset? FirstViewedAt, HhProspectContacts? Contacts, DateTimeOffset? ContactsOpenedAt, string? ContactsOpenedBy,
     IReadOnlyList<HhResumeEntry> Resumes, IReadOnlyList<HhMatchView> Matches, IReadOnlyList<HhEventView> Events, IReadOnlyList<HhVacancyOption> OpenVacancies,
-    bool CanManage, bool AiAllowed, bool? CanViewFound, int FullLeftToday, int ContactsLeftToday, bool CanOpenContacts = false, HhOpeningView? Opening = null);
+    bool CanManage, bool AiAllowed, bool? CanViewFound, int FullLeftToday, int ContactsLeftToday, bool CanOpenContacts = false, HhOpeningView? Opening = null,
+    DateTimeOffset? HhUpdatedAt = null, string? JobSearchStatus = null, string? Freshness = null, string? FreshnessReason = null, int? ResumeAgeDays = null,
+    int MaxResumeAgeDays = HhResumeFreshness.DefaultMaxAgeDays);
 
 public sealed record HhReviewInput(Guid MatchId, string Review, string? Note, string? Reason = null);
 
@@ -199,9 +201,10 @@ public sealed class HhProspects(
             var own = rowMatches.Where(m => m.ProspectId == p.Id).ToList();
             var chosen = q.VacancyId is { } v ? own.FirstOrDefault(m => m.VacancyId == v) : own.OrderByDescending(m => m.Score ?? -1).ThenBy(m => m.FirstFoundAt).FirstOrDefault();
             var data = HhSearchRules.FromDataJson(resumes.FirstOrDefault(r => r.ProspectId == p.Id)?.DataJson);
+            var fresh = store.Freshness(settings, p.HhUpdatedAt, p.JobSearchStatus);
             return new HhProspectRow(p.Id, Name(p.ProtectedContacts), p.Title, p.Area, p.ExperienceMonths, p.SalaryAmount, p.SalaryCurrency, Skills(data), p.Status.ToString(),
                 p.DoNotContact, p.CandidateId is not null, p.ContactsOpenedAt is not null, p.FirstFoundAt, p.HhUpdatedAt, chosen is null ? null : Brief(chosen, vacancies),
-                own.Count);
+                own.Count, p.JobSearchStatus, fresh.State, fresh.AgeDays);
         }).ToList();
 
         return new HhSearchPage(await KpisAsync(settings, ct), await StatusAsync(settings, ct), await VacancyOptionsAsync(ct), items, total, page, PageSize, ctx.CanManage);
@@ -301,6 +304,7 @@ public sealed class HhProspects(
         var actors = await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
         var codes = await VacancyNamesAsync(events.Where(e => e.VacancyId != null).Select(e => e.VacancyId!.Value), ct);
         var access = HhService.CachedAccess(settings);
+        var freshness = store.Freshness(settings, p.HhUpdatedAt, p.JobSearchStatus);
 
         var views = matches.Select(m =>
         {
@@ -328,7 +332,7 @@ public sealed class HhProspects(
             await VacancyOptionsAsync(ct), ctx.CanManage, await analysis.AllowedAsync(ct), access?.CanViewFound,
             Math.Max(0, settings.FullResumesPerDay - await guard.UsedTodayAsync(HhOperations.ResumeViewFound, ct)),
             Math.Max(0, settings.ContactsPerDay - await guard.UsedTodayAsync(HhOperations.Contacts, ct)), ctx.SeesCandidates && ctx.CanOpenHhContacts,
-            await LastOpeningAsync(id, ct));
+            await LastOpeningAsync(id, ct), p.HhUpdatedAt, p.JobSearchStatus, freshness.State, freshness.Reason, freshness.AgeDays, settings.MaxResumeAgeDays);
     }
 
     /// <summary>Последнее открытие контактов человека (для «без ответа» — кнопка «Проверить»).</summary>

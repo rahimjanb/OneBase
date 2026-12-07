@@ -36,7 +36,8 @@ import {
 import { experienceLong, languageParts, monthsBetween, monthYearLong, placeLine, rawName } from "@/lib/hh-resume";
 import { day, when } from "@/lib/recruitment";
 import { IndustryAnalysis, MatchSummary } from "./MatchAnalysis";
-import { Breakdown, Bullets, CategoryPill, Fact, MatchRing, Pill, toneSoftOf } from "./parts";
+import { jobStatusLabel } from "@/lib/hh-freshness";
+import { Breakdown, Bullets, CategoryPill, Fact, FreshnessPills, MatchRing, Pill, toneSoftOf } from "./parts";
 
 /** Разделы под резюме; старые ссылки «?tab=…» открывают и прокручивают к нужному. */
 const SECTION_OF_TAB: Record<string, string> = { industry: "industry", analysis: "analysis", skills: "analysis", original: "original", history: "history" };
@@ -98,8 +99,10 @@ export function HhProspectView({ id }: { id: string }) {
   const uncertain = v.opening?.status === "Uncertain" || (v.opening?.status === "Sending" && Date.now() - new Date(v.opening.at).getTime() > 120_000);
   // Активное «Открыть контакт» — только у кандидата, допущенного отраслевым анализом (или HR после ручной проверки).
   const eligible = match?.eligibility === "eligible";
-  const canAskContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain && eligible;
-  const lockedContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain && !eligible && !!match?.eligibility;
+  // И только у того, кто правда ищет работу: резюме свежее срока из настроек и на HH не стоит «Не ищет работу» (07.12).
+  const fresh = v.freshness == null || v.freshness === "fresh";
+  const canAskContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain && eligible && fresh;
+  const lockedContacts = v.canOpenContacts && !v.contacts && !v.contactsHidden && !v.doNotContact && !uncertain && !eligible && !!match?.eligibility && fresh;
   const askContacts = () => run("quote", async () => setQuote(await hhSearchApi.contactsQuote(id, match?.vacancyId ?? null)));
   const openContacts = () => {
     const vacancyId = quote?.vacancyId ?? null;
@@ -265,6 +268,16 @@ export function HhProspectView({ id }: { id: string }) {
             {quote.eligibility && (
               <div><dt className="inline text-ink-3">{t("Допуск по отраслевому анализу")}: </dt><dd className="inline text-ink">{t(eligibilityLabel[quote.eligibility])}{quote.group && ` · ${t("группа {g}", { g: quote.group })}`}{quote.confidence != null && ` · ${t("достоверность {n}%", { n: quote.confidence })}`}</dd></div>
             )}
+            <div>
+              <dt className="inline text-ink-3">{t("Резюме обновлено")}: </dt>
+              <dd className={`inline ${quote.freshness === "fresh" ? "text-ink" : "text-bad"}`}>
+                {quote.resumeUpdatedAt ? day(quote.resumeUpdatedAt) : t("неизвестно")}
+                {" · "}
+                {quote.jobSearchStatus ? t(jobStatusLabel(quote.jobSearchStatus)!) : t("статус поиска работы HH не сообщил")}
+                {" · "}
+                {t("допускается не старше {n} дн.", { n: quote.maxResumeAgeDays })}
+              </dd>
+            </div>
             {(quote.recommendation || quote.reason) && (
               <div><dt className="inline text-ink-3">{t("Причина рекомендации AI")}: </dt><dd className="inline text-ink">{[quote.recommendation, quote.reason].filter(Boolean).join(" — ")}</dd></div>
             )}
@@ -373,7 +386,9 @@ function Contacts({ v, m, busy, onAsk, locked, onCheck, uncertain }: {
             ? t("По этому человеку действует запрет связи — контакты не открываются.")
             : v.contactsHidden
               ? t("Соискатель скрыл телефоны и почту — открывать контакты бессмысленно (HH всё равно спишет оплату).")
-              : t("ФИО, телефон и почта скрыты. Открытие контактов в HH платное — только кнопкой HR с подтверждением.")}
+              : v.freshnessReason
+                ? <span className="text-bad">{t(v.freshnessReason)}</span>
+                : t("ФИО, телефон и почта скрыты. Открытие контактов в HH платное — только кнопкой HR с подтверждением.")}
         </span>
       </p>
       {v.opening && (
@@ -686,6 +701,7 @@ function Evaluation({ v, m, busy, onVacancy, onAddVacancy }: {
           <Pill tone={m.completeness >= 50 ? "ok" : m.completeness >= 40 ? "warn" : "bad"}>{t("полнота анализа {n}%", { n: m.completeness })}</Pill>
         )}
         {m?.unconfirmed != null && m.unconfirmed > 0 && <Pill tone="warn">{t("неподтверждённых критериев: {n}", { n: m.unconfirmed })}</Pill>}
+        <FreshnessPills freshness={v.freshness} ageDays={v.resumeAgeDays} status={v.jobSearchStatus} />
         {v.doNotContact && (
           <Pill tone="bad">
             <Ban className="size-3" />

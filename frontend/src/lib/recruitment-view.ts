@@ -172,3 +172,57 @@ export function hiredProgress(hired: number, planned: number): { pct: number; do
   if (planned <= 0) return { pct: 0, done: false };
   return { pct: Math.min(100, Math.round((hired / planned) * 100)), done: hired >= planned };
 }
+
+/** Итог кнопки «Обновить из HH» (POST /api/hr/recruitment/hh/vacancies/import). */
+export type HhImportResult = {
+  found: number;
+  imported: number;
+  importedArchived: number;
+  linked: number;
+  existing: number;
+  updated: number;
+  statusChanged: number;
+  skipped: number;
+  errors: number;
+  managers: number;
+  lastError: string | null;
+  skippedTitles: string[];
+};
+
+/** Строка итога для перевода: текст-ключ словаря и подстановки. */
+export type TextLine = { text: string; vars?: Record<string, string | number> };
+
+/**
+ * Итог «Обновить из HH» по строкам (без склонений: «Новых: 3»): сколько на HH, новые (закрытые — в «Архивных»), связанные с заведёнными вручную,
+ * уже бывшие, обновлённые, пропущенные (похожих несколько) и ошибки. tone: bad — были ошибки, warn — есть пропущенные, иначе ok.
+ */
+export function hhImportLines(r: HhImportResult): { tone: "ok" | "warn" | "bad"; lines: TextLine[] } {
+  const lines: TextLine[] = [];
+  if (r.found === 0) {
+    lines.push({ text: "На HH нет вакансий, доступных подключённому аккаунту." });
+  } else if (r.imported + r.linked === 0 && r.skipped === 0) {
+    lines.push({ text: "Вакансий на HH: {n} — все уже в OneBase, новых нет.", vars: { n: r.found } });
+  } else {
+    lines.push({ text: "Вакансий на HH: {n}.", vars: { n: r.found } });
+    if (r.imported > 0) {
+      lines.push(
+        r.importedArchived > 0
+          ? { text: "Новых: {n}, из них закрытых на HH: {closed} — они в «Архивных».", vars: { n: r.imported, closed: r.importedArchived } }
+          : { text: "Новых: {n}.", vars: { n: r.imported } },
+      );
+    }
+    if (r.linked > 0) lines.push({ text: "Связано с вакансиями, уже заведёнными в OneBase (то же название и город): {n}.", vars: { n: r.linked } });
+    if (r.existing > 0) lines.push({ text: "Уже были в OneBase: {n}.", vars: { n: r.existing } });
+  }
+  if (r.updated + r.statusChanged > 0) lines.push({ text: "Обновлено из HH: {n}.", vars: { n: r.updated + r.statusChanged } });
+  if (r.skipped > 0) {
+    lines.push({
+      text: "Не импортированы: {n} — в OneBase уже есть похожие, и неясно, какая из них та же. Свяжите нужную с HH в карточке вакансии: {titles}.",
+      vars: { n: r.skipped, titles: [...new Set(r.skippedTitles)].join("; ") },
+    });
+  }
+  if (r.errors > 0) {
+    lines.push({ text: "Ошибок: {n} — {error} Журнал — в «Настройки → Интеграции → HR → HH.uz».", vars: { n: r.errors, error: r.lastError ?? "" } });
+  }
+  return { tone: r.errors > 0 ? "bad" : r.skipped > 0 ? "warn" : "ok", lines };
+}

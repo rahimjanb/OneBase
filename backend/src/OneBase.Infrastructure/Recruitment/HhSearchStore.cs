@@ -42,7 +42,10 @@ public sealed record HhSearchSettingsView(
     IReadOnlyDictionary<string, HhRange> Ranges,
     bool CanManage,
     CompanyProfile? Company = null,
-    HhTaxonomyView? Taxonomy = null);
+    HhTaxonomyView? Taxonomy = null,
+    int MaxResumeAgeDays = HhResumeFreshness.DefaultMaxAgeDays,
+    IReadOnlyList<string>? JobSearchStatuses = null,
+    IReadOnlyList<HhJobStatusOption>? JobSearchStatusOptions = null);
 
 /// <summary>Поиск по открытой вакансии для экрана: участие, приоритет, веса, порог, запрос и откуда он, итог последнего прохода, сколько найдено.</summary>
 public sealed record HhVacancySearchView(
@@ -141,6 +144,18 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         row.NotifyNew = input.NotifyNew ?? row.NotifyNew;
         row.NotifyMinScore = Pick(input.NotifyMinScore, row.NotifyMinScore, "notifyMinScore", "Уведомлять о кандидатах от, %");
         row.RetentionDays = Pick(input.RetentionDays, row.RetentionDays, "retentionDays", "Хранить найденных, дней");
+        var (ageBefore, statusesBefore) = (row.MaxResumeAgeDays, HhResumeFreshness.Parse(row.JobSearchStatuses));
+        row.MaxResumeAgeDays = Pick(input.MaxResumeAgeDays, row.MaxResumeAgeDays, "maxResumeAgeDays", "Резюме обновлено не позже, дней");
+        if (input.JobSearchStatuses is not null)
+        {
+            row.JobSearchStatuses = HhResumeFreshness.Normalize(input.JobSearchStatuses);
+        }
+
+        // Окно поиска шире (срок больше или добавлен статус) — следующий проход ищет заново по всему окну, а не только новое с прошлого раза.
+        if (row.MaxResumeAgeDays > ageBefore || HhResumeFreshness.Parse(row.JobSearchStatuses).Except(statusesBefore).Any())
+        {
+            await db.HhVacancySearches.Where(v => v.SearchedUntil != null).ExecuteUpdateAsync(u => u.SetProperty(v => v.SearchedUntil, (DateTimeOffset?)null), ct);
+        }
         if (row.AutoFullResumesPerDay > row.FullResumesPerDay)
         {
             throw new FieldValidationException("Полных резюме автоматически — не больше, чем всего в сутки.");
@@ -161,6 +176,7 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         {
             row.Enabled, row.IntervalMinutes, row.MinScore, row.ResultsPerVacancy, row.SearchRequestsPerDay, row.AutoFullResumesPerDay, row.FullResumesPerDay,
             row.ContactsPerDay, row.AiPerVacancyRun, row.AiPerDay, row.NotifyNew, row.NotifyMinScore, row.RetentionDays, row.CompanyProfileJson,
+            row.MaxResumeAgeDays, row.JobSearchStatuses,
         }, ct);
         return row;
     }
@@ -169,6 +185,10 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
     /// Разрешение OneBase на расход по настройкам: поиск — запросов в сутки; полное резюме — всего в сутки, автоматически — своё число; контакты —
     /// в сутки и только с записью подтверждения. Quota Guard считает вызовы операции за 24 часа по журналу (автоматические и кнопкой HR вместе).
     /// </summary>
+    /// <summary>Свежесть резюме по настройкам поиска: сейчас, срок в днях и допущенные статусы поиска работы.</summary>
+    public HhFreshness Freshness(HhSearchSettings s, DateTimeOffset? updatedAt, string? status) =>
+        HhResumeFreshness.Check(updatedAt, status, clock.GetUtcNow(), s.MaxResumeAgeDays, HhResumeFreshness.Parse(s.JobSearchStatuses));
+
     public async Task<HhSpendPermit> PermitAsync(string operation, bool manual, Guid? confirmationId, CancellationToken ct)
     {
         var s = await SettingsAsync(ct);
@@ -196,7 +216,8 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         return new HhSearchSettingsView(s.Enabled, s.IntervalMinutes, s.MinScore, s.ResultsPerVacancy, s.SearchRequestsPerDay, s.AutoFullResumesPerDay,
             s.FullResumesPerDay, s.ContactsPerDay, s.AiPerVacancyRun, s.AiPerDay, s.NotifyNew, s.NotifyMinScore, s.RetentionDays, s.LastRunAt, s.LastSuccessAt, next,
             connected, c?.Enabled ?? false, c?.AiOnHhData ?? false, HhService.CachedAccess(s), running, HhSearchRules.Criteria, HhSearchRules.Ranges, ctx.CanManage,
-            CompetencyProfiles.CompanyFromJson(s.CompanyProfileJson), HhTaxonomyView.Instance);
+            CompetencyProfiles.CompanyFromJson(s.CompanyProfileJson), HhTaxonomyView.Instance, s.MaxResumeAgeDays, HhResumeFreshness.Parse(s.JobSearchStatuses),
+            HhResumeFreshness.Options);
     }
 
     /// <summary>Открытые вакансии и поиск по каждой (настройки по умолчанию — для тех, по которым ещё не искали).</summary>
@@ -346,6 +367,8 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
 
         resume.LastSeenAt = now;
         resume.ContactUrl = Cut(data.ContactLinks.GetWithContact, 1000) ?? resume.ContactUrl;
+        // Статус поиска работы меняется и без правки резюме — берём каждый раз, когда HH его сообщил.
+        resume.JobSearchStatus = Cut(data.JobSearchStatus, 32) ?? resume.JobSearchStatus;
 
         // Сводка человека — из этого (последнего найденного) резюме.
         prospect.Title = Cut(data.Title, 300);
@@ -353,6 +376,7 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         (prospect.SalaryAmount, prospect.SalaryCurrency, prospect.ExperienceMonths) = (data.SalaryAmount, Cut(data.SalaryCurrency, 8), data.ExperienceMonths);
         prospect.EducationLevel = Cut(data.EducationLevel, 100);
         prospect.HhUpdatedAt = data.UpdatedAt ?? prospect.HhUpdatedAt;
+        prospect.JobSearchStatus = Cut(data.JobSearchStatus, 32) ?? prospect.JobSearchStatus;
         prospect.ContactsHidden = data.ContactsHidden;
         prospect.LastSeenAt = now;
 
@@ -490,6 +514,13 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         Apply(resume, full with { Full = true }, HhSearchRules.Hash(full with { Full = true }));
         (resume.Full, resume.FullFetchedAt, resume.FullFetchedById, resume.LastSeenAt) = (true, now, actorId, now);
         resume.ContactUrl = Cut(full.ContactLinks.GetWithContact, 1000) ?? resume.ContactUrl;
+        if (await db.HhProspects.FirstOrDefaultAsync(p => p.Id == resume.ProspectId, ct) is { } prospect)
+        {
+            // Полное резюме — самые свежие дата обновления и статус поиска работы.
+            prospect.HhUpdatedAt = full.UpdatedAt ?? prospect.HhUpdatedAt;
+            prospect.JobSearchStatus = Cut(full.JobSearchStatus, 32) ?? prospect.JobSearchStatus;
+        }
+
         await db.HhMatches.Where(m => m.ResumeRowId == resumeRowId && m.AnalysisStatus != HhAnalysisStatus.Pending)
             .ExecuteUpdateAsync(u => u.SetProperty(m => m.AnalysisStatus, HhAnalysisStatus.Pending), ct);
         Event(resume.ProspectId, "full_loaded", actorId, null, null, actorId is null ? "Полное резюме загружено автоматически." : "Полное резюме загружено HR.",
@@ -562,6 +593,7 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         (row.SalaryAmount, row.SalaryCurrency, row.ExperienceMonths) = (data.SalaryAmount, Cut(data.SalaryCurrency, 8), data.ExperienceMonths);
         row.EducationLevel = Cut(data.EducationLevel, 100);
         (row.HhCreatedAt, row.HhUpdatedAt) = (data.CreatedAt, data.UpdatedAt);
+        row.JobSearchStatus = Cut(data.JobSearchStatus, 32) ?? row.JobSearchStatus;
         row.SiteUrl = Cut(data.SiteUrl, 500);
         row.ApiUrl = Cut(data.ApiUrl, 500);
         row.PdfUrl = Cut(data.PdfUrl, 1000) ?? row.PdfUrl;

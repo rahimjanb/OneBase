@@ -385,6 +385,7 @@ internal static class RecruitmentModel
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.AccessJson).HasColumnType("jsonb");
             e.Property(x => x.CompanyProfileJson).HasColumnType("jsonb");
+            e.Property(x => x.JobSearchStatuses).HasMaxLength(200);
         });
 
         b.Entity<HhVacancySearch>(e =>
@@ -420,6 +421,7 @@ internal static class RecruitmentModel
         {
             e.ToTable("HhProspects", Schema);
             e.Property(x => x.PersonKey).HasMaxLength(120);
+            e.Property(x => x.JobSearchStatus).HasMaxLength(32);
             e.Property(x => x.OwnerId).HasMaxLength(100);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(12);
             e.Property(x => x.Title).HasMaxLength(300);
@@ -439,6 +441,7 @@ internal static class RecruitmentModel
         {
             e.ToTable("HhProspectResumes", Schema);
             e.Property(x => x.ResumeId).HasMaxLength(100);
+            e.Property(x => x.JobSearchStatus).HasMaxLength(32);
             e.Property(x => x.Title).HasMaxLength(300);
             e.Property(x => x.Area).HasMaxLength(200);
             e.Property(x => x.SalaryCurrency).HasMaxLength(8);

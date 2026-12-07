@@ -1,4 +1,5 @@
 import { bff } from "@/lib/bff";
+import type { Freshness } from "@/lib/hh-freshness";
 
 /** HR → «Подбор» → «HeadHunter AI Search»: найденные в базе резюме hh.uz, соответствие вакансиям, настройки и запуски поиска. */
 
@@ -41,10 +42,19 @@ export type SearchSettings = {
   canManage: boolean;
   company: CompanyProfile | null;
   taxonomy: Taxonomy | null;
+  /** Свежесть резюме (07.12): ищем и открываем контакты только у обновлённых не раньше стольких дней назад. */
+  maxResumeAgeDays: number;
+  /** Статусы поиска работы на HH, при которых ищем и открываем контакты. */
+  jobSearchStatuses: string[];
+  /** Справочник статусов: selectable = false — «не ищет работу» и «вышел на новое место», не допускаются никогда. */
+  jobSearchStatusOptions: { code: string; label: string; selectable: boolean }[];
 };
 
 export type SettingsInput = Partial<
-  Omit<SearchSettings, "lastRunAt" | "lastSuccessAt" | "nextRunAt" | "connected" | "hhEnabled" | "aiOnHhData" | "access" | "runningId" | "criteria" | "ranges" | "canManage" | "company" | "taxonomy">
+  Omit<
+    SearchSettings,
+    "lastRunAt" | "lastSuccessAt" | "nextRunAt" | "connected" | "hhEnabled" | "aiOnHhData" | "access" | "runningId" | "criteria" | "ranges" | "canManage" | "company" | "taxonomy" | "jobSearchStatusOptions"
+  >
 > & { companyProducts?: string[]; companyChannels?: string[]; companyModel?: string };
 
 export type SearchText = { text: string; logic: string; field: string; period: string };
@@ -153,6 +163,10 @@ export type ProspectRow = {
   hhUpdatedAt: string | null;
   match: MatchBrief | null;
   matches: number;
+  /** Статус поиска работы на HH (null — HH не сообщил) и свежесть резюме по настройкам (lib/hh-freshness). */
+  jobSearchStatus: string | null;
+  freshness: Freshness | null;
+  resumeAgeDays: number | null;
 };
 
 export type SearchKpis = { total: number; new: number; high: number; awaiting: number; viewed: number; contactsOpened: number; inBase: number };
@@ -350,6 +364,10 @@ export type ContactQuote = {
   eligibilityReason: string | null;
   group: MatchGroup | null;
   confidence: number | null;
+  resumeUpdatedAt: string | null;
+  jobSearchStatus: string | null;
+  freshness: Freshness | null;
+  maxResumeAgeDays: number;
 };
 
 export type ContactResult = { status: "Opened" | "Failed" | "Uncertain"; message: string; contacts: ProspectContacts | null };
@@ -386,6 +404,13 @@ export type ProspectView = {
   contactsLeftToday: number;
   canOpenContacts: boolean;
   opening: ContactOpening | null;
+  hhUpdatedAt: string | null;
+  jobSearchStatus: string | null;
+  freshness: Freshness | null;
+  /** Почему платные контакты не откроются (резюме устарело, не ищет работу) — null, если свежее. */
+  freshnessReason: string | null;
+  resumeAgeDays: number | null;
+  maxResumeAgeDays: number;
 };
 
 export type ProspectFilters = {

@@ -233,9 +233,9 @@ internal sealed class WTelegramGateway(
             switch (dialogs.UserOrChat(dialog.Peer))
             {
                 case User u when !u.flags.HasFlag(User.Flags.self) && !u.flags.HasFlag(User.Flags.deleted):
-                    // Ботам и служебному чату Telegram (коды входа, 777000) рассылки и ответы агента не нужны.
-                    var userReason = u.id == 777000 ? "служебный чат Telegram"
-                        : u.flags.HasFlag(User.Flags.bot) ? "это бот, а не человек"
+                    // Ботам и служебному чату Telegram (коды входа, 777000; официальная поддержка) рассылки и ответы агента не нужны.
+                    var userReason = IsService(u) ? TelegramRules.ServiceChatReason
+                        : u.flags.HasFlag(User.Flags.bot) ? TelegramRules.BotChatReason
                         : null;
                     result.Add(new TelegramDialog(new TelegramPeerRef(u.id, TelegramChatType.Private, false, u.access_hash),
                         Name(u), u.MainUsername, userReason is null, userReason));
@@ -702,7 +702,7 @@ internal sealed class WTelegramGateway(
                 m.flags.HasFlag(Message.Flags.out_) || fromId == session.Client.UserId,
                 m.flags.HasFlag(Message.Flags.mentioned),
                 file,
-                from is not null && from.flags.HasFlag(User.Flags.bot),
+                NotPerson(from ?? (m.peer_id is PeerUser ? chat as User : null), fromId),
                 ReplyTo(m),
                 photoFile));
             ScheduleStateSave(session);
@@ -722,6 +722,16 @@ internal sealed class WTelegramGateway(
             PhotoSizeProgressive p => p.sizes is { Length: > 0 } sizes ? sizes.Max() : 0L,
             _ => 0L,
         }) ?? 0;
+
+    /// <summary>Служебный аккаунт Telegram: коды входа (777000) или официальная поддержка.</summary>
+    private static bool IsService(User u) => u.id == TelegramRules.ServiceUserId || u.flags.HasFlag(User.Flags.support);
+
+    /// <summary>
+    /// Написал не человек: бот или служебный аккаунт Telegram (агенты таким не отвечают — признак FromBot). В личном чате отправитель — сам
+    /// собеседник, поэтому он берётся и из чата, если в памяти приёма нет отправителя.
+    /// </summary>
+    private static bool NotPerson(User? sender, long? senderId) =>
+        senderId == TelegramRules.ServiceUserId || sender is not null && (sender.flags.HasFlag(User.Flags.bot) || IsService(sender));
 
     /// <summary>На какое сообщение этого чата ответ (null — не ответ или ответ на сообщение из другого чата).</summary>
     private static int? ReplyTo(Message m) =>

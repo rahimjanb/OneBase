@@ -40,6 +40,15 @@ public sealed record HhVacancyLink(string HhVacancyId, string Name, string? Area
 /// <summary>Итог синхронизации: отклики и — с 04.12 — вакансии HH (импортировано, обновлено полей, сменился статус).</summary>
 public sealed record HhSyncResult(int Vacancies, int Responses, int NewCandidates, int Errors, string Message, int Imported = 0, int Updated = 0, int StatusChanged = 0);
 
+/// <summary>
+/// Итог «Обновить из HH»: Found — вакансий на HH (опубликованные + архив доступных менеджеров), Imported — заведено новых (из них ImportedArchived —
+/// закрытых, в архиве OneBase), Linked — связано с вакансиями OneBase с тем же названием и городом, Existing — уже были в OneBase, Updated — поля
+/// обновлены из HH, StatusChanged — сменился статус, Skipped — не импортированы (похожих несколько; SkippedTitles — до 10), Managers — чьи архивы
+/// просмотрены.
+/// </summary>
+public sealed record HhImportResult(int Found, int Imported, int ImportedArchived, int Linked, int Existing, int Updated, int StatusChanged, int Skipped,
+    int Errors, int Managers, string? LastError, IReadOnlyList<string> SkippedTitles);
+
 public sealed record HhNegotiationView(Guid Id, string NegotiationId, string? State, DateTimeOffset? HhUpdatedAt, string? LastError, IReadOnlyList<HhAction> Actions);
 
 /// <summary>
@@ -423,8 +432,9 @@ public sealed partial class HhService(
             await exceptions.RaiseAsync("hh", lastError, dedupKey: "hh:sync", ct: ct);
         }
 
-        var vacancyPart = sync.Imported + sync.Updated + sync.Changed > 0
-            ? $"Вакансии HH: импортировано {sync.Imported}, обновлено {sync.Updated}, статус изменён у {sync.Changed}. "
+        var vacancyPart = sync.Imported + sync.Updated + sync.Changed + sync.Linked > 0
+            ? $"Вакансии HH: импортировано {sync.Imported}, обновлено {sync.Updated}, статус изменён у {sync.Changed}"
+              + (sync.Linked > 0 ? $", связано с вакансиями OneBase {sync.Linked}. " : ". ")
             : string.Empty;
         var message = errors == 0
             ? $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}."

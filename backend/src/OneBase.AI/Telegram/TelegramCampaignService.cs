@@ -114,7 +114,7 @@ public sealed class TelegramCampaignService(
     {
         var campaign = await CampaignAsync(campaignId, ct);
         var added = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == campaignId).Select(r => r.PeerId).ToListAsync(ct);
-        var query = db.TelegramChats.AsNoTracking().Where(c => c.AccountId == campaign.AccountId);
+        var query = db.TelegramChats.AsNoTracking().Where(c => c.AccountId == campaign.AccountId && c.PeerId != TelegramRules.ServiceUserId);
         if (Enum.TryParse<TelegramChatType>(type, true, out var t))
         {
             query = query.Where(c => c.Type == t);

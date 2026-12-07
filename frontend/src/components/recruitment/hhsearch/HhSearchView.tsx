@@ -30,7 +30,7 @@ import {
 } from "@/lib/hh-search";
 import { hhIntegrationPath } from "@/lib/integrations";
 import { when } from "@/lib/recruitment";
-import { CategoryPill, MatchRing, Pill, toneSoftOf } from "./parts";
+import { CategoryPill, FreshnessPills, MatchRing, Pill, toneSoftOf } from "./parts";
 
 const SORTS: [string, string][] = [
   ["score", "по проценту соответствия"],
@@ -424,9 +424,9 @@ function ProspectCard({ p, vacancyId }: { p: ProspectRow; vacancyId?: string }) 
             )}
           </div>
         )}
-        <p className="mt-1.5 text-[11px] text-ink-4">
-          {t("найден {when}", { when: when(p.firstFoundAt) })}
-          {p.hhUpdatedAt && ` · ${t("резюме обновлено {when}", { when: when(p.hhUpdatedAt) })}`}
+        <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-ink-4">
+          <span>{t("найден {when}", { when: when(p.firstFoundAt) })}</span>
+          <FreshnessPills freshness={p.freshness} ageDays={p.resumeAgeDays} status={p.jobSearchStatus} />
         </p>
       </div>
     </Link>

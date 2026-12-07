@@ -327,13 +327,17 @@ public sealed class HhSearchRunner(
             return (Result(nameof(HhVacancySearchStatus.Skipped), error: config.LastError), null);
         }
 
-        // Новые и обновлённые с прошлого прохода (с запасом в час); первый проход — без ограничения по дате, лучшие по релевантности.
-        var since = config.SearchedUntil?.AddHours(-1);
+        // Новые и обновлённые с прошлого прохода (с запасом в час), но не старше срока свежести (07.12: по умолчанию 60 дней) и только те, кто ищет
+        // работу (статусы из настроек) — «не ищет работу» и давно не обновлявшие резюме HH не отдаёт вовсе.
+        var freshFrom = clock.GetUtcNow().AddDays(-settings.MaxResumeAgeDays);
+        var since = config.SearchedUntil?.AddHours(-1) is { } last && last > freshFrom ? last : freshFrom;
+        var statuses = HhResumeFreshness.Parse(settings.JobSearchStatuses);
         var permit = await store.PermitAsync(HhOperations.ResumeSearch, run.ActorId is not null, null, ct);
         HhPage<HhResumeData> page;
         try
         {
-            page = await RetryAsync(() => hh.SearchResumesAsync(query with { DateFrom = since }, 0, settings.ResultsPerVacancy, permit, run.ActorId, ct), ct);
+            page = await RetryAsync(() => hh.SearchResumesAsync(query with { DateFrom = since, JobSearchStatuses = statuses }, 0, settings.ResultsPerVacancy, permit,
+                run.ActorId, ct), ct);
             run.Requests++;
         }
         catch (HhBlockedException ex)
@@ -359,6 +363,12 @@ public sealed class HhSearchRunner(
         for (var i = 0; i < page.Items.Count; i++)
         {
             var item = page.Items[i];
+            // HH вернул всё же устаревшее или «не ищет работу» — не заводим (дата не указана — заводим: проверка будет при открытии контактов).
+            if (store.Freshness(settings, item.UpdatedAt, item.JobSearchStatus).State is HhResumeFreshness.Stale or HhResumeFreshness.NotLooking)
+            {
+                continue;
+            }
+
             var r = await store.UpsertFoundAsync(item, vacancy.Id, run.Id, i + 1, ct);
             fresh += r.NewProspect ? 1 : 0;
             updated += r.ResumeChanged ? 1 : 0;

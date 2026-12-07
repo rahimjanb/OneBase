@@ -35,7 +35,7 @@ public sealed class TelegramConversationService(IAppDbContext db, IAuditLogger a
     /// <summary>Диалоги аккаунта, новые сверху. department: код подразделения, <see cref="Unassigned"/> или пусто — все.</summary>
     public async Task<IReadOnlyList<TelegramConversationView>> ListAsync(Guid accountId, string? department, CancellationToken ct = default)
     {
-        var query = db.TelegramConversations.AsNoTracking().Where(c => c.AccountId == accountId);
+        var query = db.TelegramConversations.AsNoTracking().Where(c => c.AccountId == accountId).PeopleOnly(db);
         query = department switch
         {
             null or "" => query,

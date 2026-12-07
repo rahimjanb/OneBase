@@ -55,20 +55,25 @@ internal sealed class HhClient(HttpClient http) : IHhApi
 
     public async Task<HhPage<HhVacancyRef>> ActiveVacanciesAsync(HhApp app, string token, string employerId, int page, CancellationToken ct)
     {
-        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"employers/{Uri.EscapeDataString(employerId)}/vacancies/active", $"page={page}&per_page=50"), token), ct);
+        using var doc = await SendAsync(Request(app, HttpMethod.Get,
+            Url($"employers/{Uri.EscapeDataString(employerId)}/vacancies/active", $"page={page}&per_page=50&all_accessible=true"), token), ct);
         return Page(doc.RootElement, item => new HhVacancyRef(Str(item, "id") ?? string.Empty, Str(item, "name") ?? "—",
             item.TryGetProperty("area", out var area) && area.ValueKind == JsonValueKind.Object ? Str(area, "name") : null));
     }
 
-    public async Task<HhPage<HhEmployerVacancy>> EmployerVacanciesAsync(HhApp app, string token, string employerId, string list, int page, CancellationToken ct)
+    public async Task<HhPage<HhEmployerVacancy>> EmployerVacanciesAsync(HhApp app, string token, string employerId, string list, int page, string? managerId,
+        bool allAccessible, CancellationToken ct)
     {
         if (list is not (HhVacancyLists.Active or HhVacancyLists.Archived or HhVacancyLists.Hidden))
         {
             throw new ArgumentOutOfRangeException(nameof(list), list, "Список вакансий HH: active, archived или hidden.");
         }
 
-        using var doc = await SendAsync(Request(app, HttpMethod.Get,
-            Url($"employers/{Uri.EscapeDataString(employerId)}/vacancies/{list}", $"page={page}&per_page={(list == HhVacancyLists.Active ? 50 : 100)}"), token), ct);
+        // all_accessible есть только у опубликованных и не сочетается с manager_id (спецификация); архив и удалённые — по одному менеджеру.
+        var query = $"page={page}&per_page={(list == HhVacancyLists.Active ? 50 : 100)}"
+                    + (allAccessible && list == HhVacancyLists.Active ? "&all_accessible=true"
+                        : managerId is { Length: > 0 } m ? $"&manager_id={Uri.EscapeDataString(m)}" : string.Empty);
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"employers/{Uri.EscapeDataString(employerId)}/vacancies/{list}", query), token), ct);
         return Page(doc.RootElement, item =>
         {
             var (from, to, currency) = Salary(item);
@@ -76,6 +81,13 @@ internal sealed class HhClient(HttpClient http) : IHhApi
                 Date(Str(item, "created_at")), Date(Str(item, "archived_at")), Bool(item, "closed_for_applicants"),
                 list != HhVacancyLists.Active || Bool(item, "archived"));
         });
+    }
+
+    public async Task<HhPage<HhManager>> ManagersAsync(HhApp app, string token, string employerId, int page, CancellationToken ct)
+    {
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"employers/{Uri.EscapeDataString(employerId)}/managers", $"page={page}&per_page=200"), token), ct);
+        return Page(doc.RootElement, item => new HhManager(Str(item, "id") ?? string.Empty, Str(item, "full_name") ?? Str(item, "name"),
+            item.TryGetProperty("vacancies_count", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetDecimal(out var n) ? (int)n : null));
     }
 
     public async Task<HhVacancyDetail> VacancyAsync(HhApp app, string token, string vacancyId, CancellationToken ct)
@@ -272,6 +284,13 @@ internal sealed class HhClient(HttpClient http) : IHhApi
             Add("professional_role", role);
         }
 
+        foreach (var status in q.JobSearchStatuses ?? [])
+        {
+            Add("job_search_status", status);
+        }
+
+        // Статус поиска работы в выдаче приходит только с этим параметром (спецификация GET /resumes).
+        Add("with_job_search_status", "true");
         Add("vacancy_id", q.HhVacancyId);
         Add("order_by", q.OrderBy);
         Add("date_from", q.DateFrom?.ToOffset(TimeSpan.FromHours(5)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture).Remove(22, 1));
@@ -295,11 +314,17 @@ internal sealed class HhClient(HttpClient http) : IHhApi
                 throw new HhApiException("Это ссылка со списанием контакта (with_contact) — для просмотра резюме не используется.", 0);
             }
 
-            uri = new Uri($"{given.GetLeftPart(UriPartial.Path)}?{(string.IsNullOrEmpty(given.Query) ? string.Empty : given.Query[1..] + "&")}host={Site}");
+            var query = string.IsNullOrEmpty(given.Query) ? string.Empty : given.Query[1..] + "&";
+            if (!query.Contains("with_job_search_status=", StringComparison.Ordinal))
+            {
+                query += "with_job_search_status=true&";
+            }
+
+            uri = new Uri($"{given.GetLeftPart(UriPartial.Path)}?{query}host={Site}");
         }
         else
         {
-            uri = Url($"resumes/{Uri.EscapeDataString(resumeIdOrUrl)}");
+            uri = Url($"resumes/{Uri.EscapeDataString(resumeIdOrUrl)}", "with_job_search_status=true");
         }
 
         using var doc = await SendAsync(Request(app, HttpMethod.Get, uri, token), ct);
@@ -452,7 +477,10 @@ internal sealed class HhClient(HttpClient http) : IHhApi
             new HhContactLinks(getWithContact is not null && Trusted(getWithContact) ? getWithContact : null,
                 pdfWithContact is not null && Trusted(pdfWithContact) ? pdfWithContact : null),
             pdf is not null && Trusted(pdf) && !HasContactParam(new Uri(pdf)) ? pdf : null,
-            Clean(r));
+            Clean(r),
+            Str(Obj(r, "job_search_status"), "id"),
+            Str(Obj(r, "job_search_status"), "name"),
+            Date(Str(Obj(r, "job_search_status"), "last_change_time")));
     }
 
     /// <summary>Ответ HH без защищённых признаков, контактов и ссылок со списанием — для раздела «Ответ API HH» в карточке кандидата.</summary>

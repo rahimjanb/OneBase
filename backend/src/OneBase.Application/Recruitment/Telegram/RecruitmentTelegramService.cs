@@ -107,7 +107,7 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
     public async Task<IReadOnlyList<HrConversationRow>> ConversationsAsync(RecruitmentContext ctx, Guid? accountId, string? search, CancellationToken ct)
     {
         Read(ctx);
-        var query = db.TelegramConversations.AsNoTracking().Where(c => c.Department == TelegramDepartments.Hr && c.ChatType == TelegramChatType.Private);
+        var query = db.TelegramConversations.AsNoTracking().Where(c => c.Department == TelegramDepartments.Hr && c.ChatType == TelegramChatType.Private).PeopleOnly(db);
         if (accountId is { } a)
         {
             query = query.Where(c => c.AccountId == a);

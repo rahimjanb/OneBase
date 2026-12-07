@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Abstractions;
+using OneBase.Application.Telegram;
 using OneBase.Application.Telegram.Routing;
 using OneBase.Domain.AI;
 using OneBase.Domain.Recruitment;
@@ -181,7 +182,7 @@ public sealed class DialogAgentHealth(IAppDbContext db, DialogAgentService agent
         Func<string?, string> dept, CancellationToken ct)
     {
         var ids = numbers.Select(n => n.Id).ToList();
-        var conversations = await db.TelegramConversations.AsNoTracking().Where(c => ids.Contains(c.AccountId) && c.ChatType == TelegramChatType.Private)
+        var conversations = await db.TelegramConversations.AsNoTracking().Where(c => ids.Contains(c.AccountId) && c.ChatType == TelegramChatType.Private).PeopleOnly(db)
             .OrderByDescending(c => c.LastInboundAt ?? c.LastMessageAt).Take(DialogsShown).ToListAsync(ct);
         var keys = conversations.Select(c => c.Id).ToList();
         var peers = conversations.Select(c => c.PeerId).ToList();

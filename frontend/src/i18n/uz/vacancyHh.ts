@@ -43,11 +43,13 @@ const dict: Dict = {
   "Вакансия в архиве: её кандидаты и история сохранены.": "Vakansiya arxivda: uning nomzodlari va tarixi saqlangan.",
   "Вакансия возвращена из архива (закрыта).": "Vakansiya arxivdan qaytarildi (yopiq).",
   "HH подтвердил: вакансия закрыта и перенесена в архив hh.uz.": "HH tasdiqladi: vakansiya yopildi va hh.uz arxiviga o'tkazildi.",
-  "Импортировать вакансии из HH": "HH dan vakansiyalarni import qilish",
+  "Импортировать новые вакансии из HH автоматически": "HH dan yangi vakansiyalarni avtomatik import qilish",
   "По умолчанию — HR": "Standart — HR",
   "Импортировано из HH: {n}": "HH dan import qilingan: {n}",
-  "При каждой синхронизации (раз в 15 минут и кнопкой) опубликованные вакансии подключённого менеджера HH появляются в «Подбор → Вакансии» с источником HeadHunter — по одной записи на вакансию HH, без дублей. Закрыли или удалили вакансию на HH — в OneBase она закрывается и уходит в архив; кандидаты и история сохраняются.":
-    "Har bir sinxronizatsiyada (15 daqiqada bir marta va tugma bilan) ulangan HH menejerining e'lon qilingan vakansiyalari «Xodim tanlash → Vakansiyalar» bo'limida HeadHunter manbasi bilan paydo bo'ladi — har bir HH vakansiyasi uchun bitta yozuv, takrorlarsiz. HH da vakansiya yopilsa yoki o'chirilsa — OneBase da u yopiladi va arxivga o'tadi; nomzodlar va tarix saqlanadi.",
+  "При каждой синхронизации (раз в 15 минут и кнопкой) опубликованные вакансии HH — подключённого менеджера и тех, к чьим вакансиям у него есть доступ, — появляются в «Подбор → Вакансии» с источником HeadHunter — по одной записи на вакансию HH, без дублей. Закрыли или удалили вакансию на HH — в OneBase она закрывается и уходит в архив; кандидаты и история сохраняются.":
+    "Har bir sinxronizatsiyada (15 daqiqada bir marta va tugma bilan) HH ning e'lon qilingan vakansiyalari — ulangan menejer va uning kirish huquqi bor menejerlarniki — «Xodim tanlash → Vakansiyalar» bo'limida HeadHunter manbasi bilan paydo bo'ladi — har bir HH vakansiyasi uchun bitta yozuv, takrorlarsiz. HH da vakansiya yopilsa yoki o'chirilsa — OneBase da u yopiladi va arxivga o'tadi; nomzodlar va tarix saqlanadi.",
+  "Кнопка «Обновить из HH» в «Подбор → Вакансии» загружает все вакансии компании сразу — и опубликованные, и архив — даже при выключенном автоимпорте. Вакансию, которую уже завели в OneBase вручную с тем же названием и городом, она связывает с HH, а не повторяет.":
+    "«Xodim tanlash → Vakansiyalar» dagi «HH dan yangilash» tugmasi kompaniyaning barcha vakansiyalarini birdaniga yuklaydi — e'lon qilinganlarini ham, arxivni ham — avtoimport o'chirilgan bo'lsa ham. OneBase da qo'lda xuddi shu nom va shahar bilan yaratilgan vakansiyani u takrorlamaydi, balki HH bilan bog'laydi.",
   "опубликована на HH": "HH da e'lon qilingan",
   "на HH закрыта для откликов": "HH da javoblar uchun yopiq",
   "на HH в архиве": "HH da arxivda",
@@ -63,6 +65,23 @@ const dict: Dict = {
     "Standart bo'yicha o'chirilgan: HH dasturchi kelishuvi (4.6-band) xizmat orqali olingan ma'lumotlarni uchinchi xizmatlarga berishni taqiqlaydi. Yurist tasdiqlagandan keyin yoqing. Fayl bilan yuklangan rezyumelar bunga kirmaydi.",
   "Завершаем подключение…": "Ulanish yakunlanmoqda…",
   "HH.uz подключён: {name}.": "HH.uz ulandi: {name}.",
+  // «Обновить из HH» в списке вакансий
+  "Обновить из HH": "HH dan yangilash",
+  "Обновляем из HH…": "HH dan yangilanmoqda…",
+  "Загрузить все вакансии компании с hh.uz — опубликованные и архив. Уже загруженные не повторяются.":
+    "Kompaniyaning barcha vakansiyalarini hh.uz dan yuklash — e'lon qilinganlari va arxiv. Avval yuklanganlari takrorlanmaydi.",
+  "На HH нет вакансий, доступных подключённому аккаунту.": "HH da ulangan akkauntga ochiq vakansiyalar yo'q.",
+  "Вакансий на HH: {n} — все уже в OneBase, новых нет.": "HH dagi vakansiyalar: {n} — hammasi OneBase da bor, yangilari yo'q.",
+  "Вакансий на HH: {n}.": "HH dagi vakansiyalar: {n}.",
+  "Новых: {n}, из них закрытых на HH: {closed} — они в «Архивных».": "Yangilari: {n}, shundan HH da yopilganlari: {closed} — ular «Arxivdagilar» da.",
+  "Новых: {n}.": "Yangilari: {n}.",
+  "Связано с вакансиями, уже заведёнными в OneBase (то же название и город): {n}.":
+    "OneBase da allaqachon yaratilgan vakansiyalar bilan bog'landi (nomi va shahri bir xil): {n}.",
+  "Уже были в OneBase: {n}.": "OneBase da avvaldan bor edi: {n}.",
+  "Обновлено из HH: {n}.": "HH dan yangilandi: {n}.",
+  "Не импортированы: {n} — в OneBase уже есть похожие, и неясно, какая из них та же. Свяжите нужную с HH в карточке вакансии: {titles}.":
+    "Import qilinmadi: {n} — OneBase da o'xshashlari bor va qaysi biri aynan shu ekani noaniq. Keraklisini vakansiya kartasida HH bilan bog'lang: {titles}.",
+  "Ошибок: {n} — {error} Журнал — в «Настройки → Интеграции → HR → HH.uz».": "Xatolar: {n} — {error} Jurnal — «Sozlamalar → Integratsiyalar → HR → HH.uz» da.",
 };
 
 export default dict;

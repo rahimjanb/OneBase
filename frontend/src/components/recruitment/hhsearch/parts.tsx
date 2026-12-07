@@ -2,6 +2,7 @@
 
 import { CheckCircle2, CircleHelp, XCircle } from "lucide-react";
 import { useT } from "@/i18n/client";
+import { freshnessBadge, jobStatusBadge, type Badge } from "@/lib/hh-freshness";
 import { categoryLabel, categoryOf, criterionStatusLabel, scoreTone, toneSoft, toneStroke, toneText, type CriterionResult, type Tone } from "@/lib/hh-search";
 
 /** Процент соответствия кольцом (90 / 75 / 60 — цвет); нет оценки — серое кольцо и «—». Размер 44 — список, 96 — карточка. */
@@ -38,6 +39,21 @@ export function Pill({ tone = "neutral", children, title }: { tone?: Tone; child
     <span title={title} className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] px-2 py-[3px] text-[11px] font-semibold ${toneSoft[tone]}`}>
       {children}
     </span>
+  );
+}
+
+/** Свежесть резюме и статус поиска работы (07.12): «обновлено 12 дн. назад» + «Активно ищет работу», «резюме устарело: 150 дн.», «Не ищет работу». */
+export function FreshnessPills({ freshness, ageDays, status }: { freshness: string | null; ageDays: number | null; status: string | null }) {
+  const t = useT();
+  const badges = [freshnessBadge(freshness, ageDays, status), jobStatusBadge(freshness, status)].filter((b): b is Badge => b !== null);
+  return (
+    <>
+      {badges.map((b) => (
+        <Pill key={b.text} tone={b.tone}>
+          {t(b.text, b.vars)}
+        </Pill>
+      ))}
+    </>
   );
 }
 

@@ -35,6 +35,7 @@ public static class HhOperations
     public const string VacanciesArchived = "vacancies.archived";
     public const string VacanciesHidden = "vacancies.hidden";
     public const string VacancyView = "vacancy.view";
+    public const string Managers = "employer.managers";
     public const string VacancyArchive = "vacancy.archive";
     public const string Negotiations = "negotiations.list";
     public const string Action = "negotiations.action";
@@ -57,9 +58,14 @@ public static class HhOperations
     [
         new(Token, "POST", "/token", Free, true, true, "Вход и обновление токена OAuth — не платный метод.", Spec),
         new(Me, "GET", "/me", Free, true, true, "Кто вошёл: работодатель и менеджер. В группы платных методов не входит.", Spec),
-        new(Vacancies, "GET", "/employers/{id}/vacancies/active", Free, true, true, "Свои опубликованные вакансии. В группы платных методов не входит.", Spec),
+        new(Vacancies, "GET", "/employers/{id}/vacancies/active", Free, true, true,
+            "Опубликованные вакансии: свои и менеджеров, к которым выдан доступ (all_accessible). В группы платных методов не входит.", Spec),
         new(VacanciesArchived, "GET", "/employers/{id}/vacancies/archived", Free, true, true,
-            "Свои вакансии в архиве (закрытые): синхронизация статусов. В группы платных методов не входит.", Spec),
+            "Вакансии в архиве (закрытые): синхронизация статусов и импорт кнопкой «Обновить из HH» — по каждому доступному менеджеру (manager_id). "
+            + "В группы платных методов не входит.", Spec),
+        new(Managers, "GET", "/employers/{id}/managers", Free, true, true,
+            "Список менеджеров компании — чьи вакансии видны подключённому аккаунту (vacancies_count = null — прав нет). Справочный метод, в группы "
+            + "платных методов не входит.", Spec),
         new(VacanciesHidden, "GET", "/employers/{id}/vacancies/hidden", Free, true, true,
             "Свои удалённые вакансии: синхронизация статусов. В группы платных методов не входит.", Spec),
         new(VacancyView, "GET", "/vacancies/{id}", Free, true, true,

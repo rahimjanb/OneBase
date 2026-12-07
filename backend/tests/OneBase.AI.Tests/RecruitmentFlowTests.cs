@@ -69,6 +69,32 @@ public sealed class FakeHh : HttpMessageHandler
     /// <summary>Сколько раз подряд список опубликованных вакансий ответит 503.</summary>
     public int VacancyListFailures;
 
+    /// <summary>Резюме s1, s2…: своя дата обновления (HH-формат) и статус поиска работы (нет в словаре — 6 дней назад и active_search).</summary>
+    public Dictionary<string, string> ResumeUpdatedAt { get; } = [];
+
+    public Dictionary<string, string> ResumeJobStatus { get; } = [];
+
+    /// <summary>Строки запросов поиска GET /resumes — проверить date_from и job_search_status.</summary>
+    public List<string> ResumeQueries { get; } = [];
+
+    /// <summary>Резюме как отдаёт HH: статус поиска работы — только при with_job_search_status=true (спецификация).</summary>
+    private object Found(Uri uri, string id, bool full, bool hidden, bool contacts) =>
+        FoundResume(id, full, hidden, contacts, ResumeUpdatedAt.GetValueOrDefault(id),
+            QueryValue(uri, "with_job_search_status") == "true" ? ResumeJobStatus.GetValueOrDefault(id, "active_search") : null);
+
+    /// <summary>
+    /// Менеджеры компании 777: m1 — подключённый; Access — выдан ли доступ к его вакансиям (нет — vacancies_count = null, архив отвечает 404).
+    /// ManagersForbidden — список менеджеров отвечает 403.
+    /// </summary>
+    public List<(string Id, string Name, bool Access)> Managers { get; } = [("m1", "Тестовый менеджер", true)];
+
+    public bool ManagersForbidden;
+
+    private bool Accessible(string manager) => manager == "m1" || Managers.Any(m => m.Id == manager && m.Access);
+
+    private static string? QueryValue(Uri uri, string name) =>
+        uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2)).Where(p => p.Length == 2 && p[0] == name).Select(p => Uri.UnescapeDataString(p[1])).LastOrDefault();
+
     private object VacancyItem(string id, FakeHhVacancy v) => new
     {
         id, name = v.Name, area = new { name = v.Area }, salary_range = v.From is null && v.To is null ? null : new { from = v.From, to = v.To, currency = v.Currency },
@@ -76,8 +102,20 @@ public sealed class FakeHh : HttpMessageHandler
         archived_at = v.State is "archived" or "hidden" ? "2026-12-01T10:00:00+0500" : null,
     };
 
-    private HttpResponseMessage VacancyList(params string[] states) =>
-        Json(new { items = HhVacancies.Where(x => states.Contains(x.Value.State)).Select(x => VacancyItem(x.Key, x.Value)).ToArray(), page = 0, pages = 1 });
+    /// <summary>Список вакансий как у HH: по умолчанию — подключённого менеджера m1; all_accessible — его и доступных; manager_id — того менеджера.</summary>
+    private HttpResponseMessage VacancyList(Uri uri, params string[] states)
+    {
+        var manager = QueryValue(uri, "manager_id");
+        if (manager is not null && !Accessible(manager))
+        {
+            return Json(new { errors = new[] { new { type = "not_found" } } }, HttpStatusCode.NotFound);
+        }
+
+        var all = QueryValue(uri, "all_accessible") == "true";
+        var items = HhVacancies.Where(x => states.Contains(x.Value.State) && (all ? Accessible(x.Value.Manager) : x.Value.Manager == (manager ?? "m1")))
+            .Select(x => VacancyItem(x.Key, x.Value)).ToArray();
+        return Json(new { items, page = 0, pages = 1 });
+    }
 
     private static HttpResponseMessage Json(object body, HttpStatusCode code = HttpStatusCode.OK) =>
         new(code) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
@@ -149,7 +187,11 @@ public sealed class FakeHh : HttpMessageHandler
                 return busy;
             }
             case ("GET", "/resumes"):
-                return Json(new { found = 2, page = 0, pages = 1, per_page = 20, items = new object[] { FoundResume("s1", false, false), FoundResume("s2", false, true) } });
+            {
+                ResumeQueries.Add(request.RequestUri.Query);
+                var items = new[] { ("s1", false), ("s2", true) }.Select(x => Found(request.RequestUri, x.Item1, false, x.Item2, false)).ToArray();
+                return Json(new { found = 2, page = 0, pages = 1, per_page = 20, items });
+            }
             case ("GET", var p) when p.StartsWith("/resumes/s", StringComparison.Ordinal) && request.RequestUri.Query.Contains("with_contact=", StringComparison.Ordinal):
             {
                 var rid = p["/resumes/".Length..];
@@ -167,23 +209,35 @@ public sealed class FakeHh : HttpMessageHandler
                         throw new HttpRequestException("Соединение разорвано (тест).");
                     default:
                         Opened.Add(rid);
-                        return Json(FoundResume(rid, true, false, contacts: true));
+                        return Json(Found(request.RequestUri, rid, true, false, true));
                 }
             }
             case ("GET", var p) when p.StartsWith("/resumes/s", StringComparison.Ordinal):
             {
                 var rid = p["/resumes/".Length..];
-                return Json(FoundResume(rid, true, false, contacts: Opened.Contains(rid)));
+                return Json(Found(request.RequestUri, rid, true, false, Opened.Contains(rid)));
             }
             case ("GET", "/employers/777/vacancies/active") when VacancyListFailures > 0:
                 VacancyListFailures--;
                 return Json(new { errors = new[] { new { type = "service_unavailable" } } }, HttpStatusCode.ServiceUnavailable);
             case ("GET", "/employers/777/vacancies/active"):
-                return VacancyList("active", "closed");
+                return VacancyList(request.RequestUri, "active", "closed");
             case ("GET", "/employers/777/vacancies/archived"):
-                return VacancyList("archived");
+                return VacancyList(request.RequestUri, "archived");
             case ("GET", "/employers/777/vacancies/hidden"):
-                return VacancyList("hidden");
+                return VacancyList(request.RequestUri, "hidden");
+            case ("GET", "/employers/777/managers") when ManagersForbidden:
+                return Json(new { errors = new[] { new { type = "forbidden" } } }, HttpStatusCode.Forbidden);
+            case ("GET", "/employers/777/managers"):
+                return Json(new
+                {
+                    found = Managers.Count, page = 0, pages = 1, per_page = 200,
+                    items = Managers.Select(m => new
+                    {
+                        id = m.Id, full_name = m.Name, email = $"{m.Id}@example.com", position = "HR",
+                        vacancies_count = m.Access ? HhVacancies.Count(v => v.Value.Manager == m.Id && v.Value.State is "active" or "closed") : (int?)null,
+                    }).ToArray(),
+                });
             case ("GET", var p) when p.StartsWith("/vacancies/", StringComparison.Ordinal):
             {
                 if (!HhVacancies.TryGetValue(p["/vacancies/".Length..], out var v) || v.State == "gone")
@@ -270,7 +324,15 @@ public sealed class FakeHh : HttpMessageHandler
     /// навыками и языками; с контактами — ФИО и телефон/почта. Всегда есть защищённые признаки (возраст, дата рождения, пол, фото, гражданство) —
     /// OneBase их брать не должен. hidden — соискатель скрыл телефоны и почту.
     /// </summary>
-    public static object FoundResume(string id, bool full, bool hidden, bool contacts = false) => new
+    /// <summary>Дата обновления резюме по умолчанию — 6 дней назад (не зависит от даты прогона тестов).</summary>
+    public static string RecentUpdate => new DateTimeOffset(DateTimeOffset.UtcNow.Date.AddDays(-6).AddHours(5), TimeSpan.FromHours(5)).ToString("yyyy-MM-dd'T'HH:mm:sszzz",
+        System.Globalization.CultureInfo.InvariantCulture).Remove(22, 1);
+
+    /// <summary>
+    /// Резюме HH. updatedAt — дата обновления (по умолчанию 6 дней назад); jobStatus — статус поиска работы (null — HH его не прислал: так
+    /// бывает без with_job_search_status=true).
+    /// </summary>
+    public static object FoundResume(string id, bool full, bool hidden, bool contacts = false, string? updatedAt = null, string? jobStatus = "active_search") => new
     {
         id,
         title = "Системный администратор",
@@ -319,7 +381,8 @@ public sealed class FakeHh : HttpMessageHandler
         alternate_url = $"https://hh.uz/resume/{id}",
         url = $"https://api.hh.ru/resumes/{id}",
         created_at = "2026-10-01T09:00:00+0500",
-        updated_at = "2026-12-01T10:00:00+0500",
+        updated_at = updatedAt ?? RecentUpdate,
+        job_search_status = jobStatus is null ? null : (object)new { id = jobStatus, name = jobStatus, last_change_time = "2026-11-20T10:00:00+0500" },
         actions = new
         {
             get_with_contact = new { url = $"https://api.hh.ru/resumes/{id}?with_contact=hash-{id}" },
@@ -792,6 +855,10 @@ public sealed class FakeHhVacancy(string name, string area)
     public decimal? To { get; set; }
     public string Currency { get; set; } = "UZS";
     public string State { get; set; } = "active";
+
+    /// <summary>Чья вакансия на HH: m1 — подключённого менеджера.</summary>
+    public string Manager { get; set; } = "m1";
+
     public string Description { get; set; } = "<p>Развозка товара по <strong>Ташкенту</strong>.</p><ul><li>Права категории C</li><li>Опыт от 2 лет</li></ul>";
     public string[] Skills { get; set; } = ["Категория C", "Знание города"];
 }

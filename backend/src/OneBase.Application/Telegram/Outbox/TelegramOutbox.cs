@@ -50,7 +50,7 @@ public interface ITelegramOutboxGate
     long LockKey(long peerId);
 
     /// <summary>Почему нельзя отправлять (null — можно).</summary>
-    Task<string?> BlockReasonAsync(string department, long peerId, string kind, string author, CancellationToken ct);
+    Task<string?> BlockReasonAsync(string department, Guid accountId, long peerId, string kind, string author, CancellationToken ct);
 }
 
 /// <summary>
@@ -94,7 +94,7 @@ public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, Telegra
         string? blocked = null;
         foreach (var gate in _gates.Where(g => g.Guards(r.Department)))
         {
-            blocked ??= await gate.BlockReasonAsync(r.Department, r.PeerId, r.Kind, r.Author, ct);
+            blocked ??= await gate.BlockReasonAsync(r.Department, r.AccountId, r.PeerId, r.Kind, r.Author, ct);
         }
 
         if (blocked is not null && r.Author == "user")
@@ -265,7 +265,7 @@ public sealed class TelegramOutboxRunner(
     private async Task<bool> GuardedClaimAsync(Guid id, DateTimeOffset now, CancellationToken ct)
     {
         var head = await db.TelegramOutgoingMessages.AsNoTracking().Where(m => m.Id == id)
-            .Select(m => new { m.Department, m.PeerId, m.Kind, m.Author }).FirstOrDefaultAsync(ct);
+            .Select(m => new { m.Department, m.AccountId, m.PeerId, m.Kind, m.Author }).FirstOrDefaultAsync(ct);
         var gates = head is null ? [] : _gates.Where(g => g.Guards(head.Department)).ToList();
         if (head is null || gates.Count == 0)
         {
@@ -275,7 +275,7 @@ public sealed class TelegramOutboxRunner(
         await using var tx = await db.LockedTransactionAsync(gates.Select(g => g.LockKey(head.PeerId)).ToList(), ct);
         foreach (var gate in gates)
         {
-            if (await gate.BlockReasonAsync(head.Department, head.PeerId, head.Kind, head.Author, ct) is { } reason)
+            if (await gate.BlockReasonAsync(head.Department, head.AccountId, head.PeerId, head.Kind, head.Author, ct) is { } reason)
             {
                 await db.TelegramOutgoingMessages.Where(m => m.Id == id && m.Status == TelegramOutboxStatus.Pending)
                     .ExecuteUpdateAsync(u => u.SetProperty(m => m.Status, TelegramOutboxStatus.Cancelled).SetProperty(m => m.Error, reason)

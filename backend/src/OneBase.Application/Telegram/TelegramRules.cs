@@ -28,6 +28,29 @@ public static partial class TelegramRules
     /// <summary>Файл рассылки — не больше (Telegram принимает до 2 ГБ, но рассылка — не файлообменник).</summary>
     public const long MaxAttachmentBytes = 50L * 1024 * 1024;
 
+    /// <summary>
+    /// Служебный аккаунт «Telegram»: присылает коды входа и уведомления о новых входах. Не собеседник — ни диалога, ни ответа AI, в списках
+    /// диалогов его нет.
+    /// </summary>
+    public const long ServiceUserId = 777000;
+
+    /// <summary>Почему в чат нельзя писать (сохраняется в чатах аккаунта): служебный чат Telegram и бот.</summary>
+    public const string ServiceChatReason = "служебный чат Telegram";
+
+    public const string BotChatReason = "это бот, а не человек";
+
+    /// <summary>Личный чат со служебным аккаунтом Telegram (коды входа).</summary>
+    public static bool IsServiceChat(TelegramPeerRef peer) => peer.Type == TelegramChatType.Private && peer.PeerId == ServiceUserId;
+
+    /// <summary>
+    /// Диалоги с людьми: без служебного чата Telegram и ботов (по отметке в чатах аккаунта) — в списках диалогов их не показываем, даже если
+    /// диалог открыли раньше.
+    /// </summary>
+    public static IQueryable<TelegramConversation> PeopleOnly(this IQueryable<TelegramConversation> conversations, IAppDbContext db) =>
+        conversations.Where(c => c.PeerId != ServiceUserId
+                                 && !db.TelegramChats.Any(ch => ch.AccountId == c.AccountId && ch.PeerId == c.PeerId && ch.Type == TelegramChatType.Private
+                                                                && (ch.CannotSendReason == BotChatReason || ch.CannotSendReason == ServiceChatReason)));
+
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     /// <summary>Новый код привязки: «OB-» и 8 символов без похожих (0/O, 1/I).</summary>

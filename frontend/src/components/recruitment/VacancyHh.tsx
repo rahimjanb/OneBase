@@ -151,6 +151,8 @@ const eventTone: Record<VacancyHhEvent["kind"], string> = {
   closed_on_hh: "text-ok",
   close_failed: "text-bad",
   error: "text-bad",
+  linked: "text-ok",
+  skipped: "text-warn",
 };
 
 /** Журнал синхронизации вакансий с HH: строки со временем, вакансией (в общем журнале) и тем, кто запустил. */

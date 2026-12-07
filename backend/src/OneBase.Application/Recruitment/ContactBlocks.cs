@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Field;
+using OneBase.Application.Telegram;
 using OneBase.Application.Telegram.Outbox;
 using OneBase.Application.Telegram.Routing;
 using OneBase.Domain.Audit;
@@ -84,7 +85,8 @@ public static class IntentJournal
 
 /// <summary>
 /// Проверка очереди исходящих HR перед каждой отправкой: запрет связи (список запретов — по Telegram ID собеседника, переживает удаление данных
-/// кандидата) — ни одного сообщения; пауза по просьбе кандидата — без автоматических напоминаний (ответы на его сообщения и действия HR идут).
+/// кандидата) — ни одного сообщения; пауза по просьбе кандидата — без автоматических напоминаний (ответы на его сообщения и действия HR идут);
+/// ответ AI и автосообщение — только человеку в личном чате (не в группу, канал, боту или служебному чату Telegram).
 /// Только чтение базы — без зависимостей от служб подбора (их нет в цепочке очереди).
 /// </summary>
 public sealed class HrContactGate(IAppDbContext db, TimeProvider clock) : ITelegramOutboxGate
@@ -98,11 +100,16 @@ public sealed class HrContactGate(IAppDbContext db, TimeProvider clock) : ITeleg
 
     public long LockKey(long peerId) => ContactKeys.LockKey(peerId);
 
-    public async Task<string?> BlockReasonAsync(string department, long peerId, string kind, string author, CancellationToken ct)
+    public async Task<string?> BlockReasonAsync(string department, Guid accountId, long peerId, string kind, string author, CancellationToken ct)
     {
         if (kind == "publication")
         {
             return null; // публикация вакансии — в группу или канал, не кандидату
+        }
+
+        if (author is "ai" or "system" && await NotPersonAsync(accountId, peerId, ct) is { } notPerson)
+        {
+            return notPerson;
         }
 
         var hash = ContactKeys.Hash(ContactKeys.Telegram, peerId.ToString(CultureInfo.InvariantCulture));
@@ -125,6 +132,37 @@ public sealed class HrContactGate(IAppDbContext db, TimeProvider clock) : ITeleg
         }
 
         return null;
+    }
+
+    public const string GroupText = "AI-рекрутер не пишет в группы и каналы — только людям в личные сообщения. Сообщение не отправлено.";
+    public const string BotText = "AI-рекрутер не пишет ботам и служебному чату Telegram — только людям. Сообщение не отправлено.";
+
+    /// <summary>
+    /// Ответ AI и автосообщение HR — только человеку в личном чате: группа, канал, бот или служебный чат Telegram (коды входа) — причина отказа.
+    /// Сообщения HR из OneBase и публикации вакансий это правило не трогает.
+    /// </summary>
+    private async Task<string?> NotPersonAsync(Guid accountId, long peerId, CancellationToken ct)
+    {
+        if (peerId == TelegramRules.ServiceUserId)
+        {
+            return BotText;
+        }
+
+        var chat = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId && c.PeerId == peerId)
+            .Select(c => new { c.Type, c.CannotSendReason }).FirstOrDefaultAsync(ct);
+        if (chat is not null && chat.Type != TelegramChatType.Private)
+        {
+            return GroupText;
+        }
+
+        if (chat?.CannotSendReason is TelegramRules.BotChatReason or TelegramRules.ServiceChatReason)
+        {
+            return BotText;
+        }
+
+        var conversation = await db.TelegramConversations.AsNoTracking().Where(c => c.AccountId == accountId && c.PeerId == peerId)
+            .Select(c => (TelegramChatType?)c.ChatType).FirstOrDefaultAsync(ct);
+        return conversation is { } type && type != TelegramChatType.Private ? GroupText : null;
     }
 }
 

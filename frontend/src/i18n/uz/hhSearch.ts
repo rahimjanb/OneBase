@@ -655,6 +655,25 @@ const dict: Dict = {
   "{n} месяцев": "{n} oy",
   "допуск к контактам": "kontaktlarga ruxsat",
   "ручная проверка HR": "HR qo'lda tekshiruvi",
+  // Свежесть резюме и статус поиска работы (07.12)
+  "обновлено сегодня": "bugun yangilangan",
+  "обновлено {n} дн. назад": "{n} kun oldin yangilangan",
+  "резюме устарело: {n} дн.": "rezyume eskirgan: {n} kun",
+  "статус «{s}» не допущен": "«{s}» holatiga ruxsat berilmagan",
+  "дата обновления неизвестна": "yangilangan sanasi noma'lum",
+  "Активно ищет работу": "Faol ish qidirmoqda",
+  "Рассматривает предложения": "Takliflarni ko'rib chiqmoqda",
+  "Предложили работу, решает": "Ish taklif qilingan, qaror qilmoqda",
+  "Не ищет работу": "Ish qidirmayapti",
+  "Вышел на новое место": "Yangi ishga chiqqan",
+  "статус поиска работы HH не сообщил": "HH ish qidirish holatini bildirmadi",
+  "допускается не старше {n} дн.": "{n} kundan eski bo'lmasligi kerak",
+  "Резюме обновлено не позже, дней": "Rezyume yangilangan, ko'pi bilan necha kun oldin",
+  "старше — не ищем и контакты не открываем": "eskirog'ini qidirmaymiz va kontaktlarni ochmaymiz",
+  "Ищем и открываем контакты, если на HH стоит": "HH da quyidagi holat bo'lsa, qidiramiz va kontaktlarni ochamiz",
+  "— никогда": "— hech qachon",
+  "Платные контакты HH открываются только у тех, кто правда ищет работу: резюме обновлялось не раньше срока выше и статус — из отмеченных. Иначе OneBase не откроет контакт и ничего не спишет.":
+    "HH ning pullik kontaktlari faqat haqiqatan ish qidirayotganlarda ochiladi: rezyume yuqoridagi muddatdan oldin yangilangan va holati belgilanganlardan biri. Aks holda OneBase kontaktni ochmaydi va hech narsa yechilmaydi.",
 };
 
 export default dict;

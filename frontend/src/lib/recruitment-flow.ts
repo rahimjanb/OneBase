@@ -1,5 +1,6 @@
 import { bff } from "./bff";
 import type { Stage, Vacancy } from "./recruitment";
+import type { HhImportResult } from "./recruitment-view";
 
 /** Этапы 3–7 подбора: Telegram HR, HH.uz, AI-оценка, собеседования, исключения, настройки AI, аналитика (/api/hr/recruitment/...). */
 
@@ -430,6 +431,8 @@ export const hhApi = {
   saveImport: (importVacancies: boolean, departmentId: string | null) => bff<HhStatus>(`${hh}/import`, body("PUT", { importVacancies, departmentId })),
   /** «Закрыть и на HH» — confirmed только если HH ответил «готово». */
   closeOnHh: (vacancyId: string) => bff<{ confirmed: boolean; message: string }>(`${hh}/vacancies/${vacancyId}/close`, body("POST")),
+  /** «Обновить из HH»: все вакансии компании на HH (опубликованные и архив доступных менеджеров) — в общий список без дублей; уже идёт — 409. */
+  importAll: () => bff<HhImportResult>(`${hh}/vacancies/import`, body("POST")),
   /** Журнал синхронизации вакансий с HH: всех или одной. */
   syncLog: (vacancyId?: string, take = 50) => bff<VacancyHhEvent[]>(`${hh}/sync-log?take=${take}${vacancyId ? `&vacancyId=${vacancyId}` : ""}`),
 };
@@ -441,7 +444,7 @@ export type VacancyHhEvent = {
   vacancyCode: string | null;
   vacancyTitle: string | null;
   hhVacancyId: string | null;
-  kind: "imported" | "updated" | "state" | "archived" | "restored" | "closed_on_hh" | "close_failed" | "error";
+  kind: "imported" | "updated" | "state" | "archived" | "restored" | "closed_on_hh" | "close_failed" | "error" | "linked" | "skipped";
   message: string;
   error: boolean;
   actor: string | null;

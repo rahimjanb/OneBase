@@ -72,6 +72,7 @@ public interface ITelegramRouteClaim
 /// Маршрутизатор входящих Telegram: решает, какое подразделение отвечает в диалоге. Правила (без AI):
 /// <list type="number">
 /// <item>у аккаунта нет подразделений — продажи, как до маршрутизации (диалог не записывается);</item>
+/// <item>написал не человек (бот, служебный чат Telegram с кодами входа) — диалог не открывается и не обновляется, отвечать некому;</item>
 /// <item>диалог уже закреплён — его хозяин (подразделение выключено у аккаунта — «не распределён»);</item>
 /// <item>новый диалог: признак ровно одного включённого подразделения — ему; признаки двух — «не распределён»; признаков нет —
 ///   подразделение аккаунта по умолчанию (нет такого — «не распределён»);</item>
@@ -91,12 +92,19 @@ public sealed class TelegramMessageRouter(IAppDbContext db, IEnumerable<ITelegra
 
         var enabled = departments.Select(d => d.Department).ToHashSet(StringComparer.Ordinal);
         var fallback = departments.FirstOrDefault(d => d.IsDefault)?.Department;
+
+        // Не человек — служебный чат Telegram (коды входа) или бот: ни диалога, ни обработки подразделением, даже если диалог открыли раньше.
+        if (TelegramRules.IsServiceChat(m.Chat) || !m.Outgoing && m.FromBot)
+        {
+            return new TelegramRoute(fallback, "service");
+        }
+
         var conversation = await db.TelegramConversations.AsNoTracking()
             .FirstOrDefaultAsync(c => c.AccountId == m.AccountId && c.PeerId == m.Chat.PeerId, ct);
         if (conversation is null)
         {
-            // Свои исходящие и сообщения ботов диалог не открывают: их видит подразделение по умолчанию (агент такие пропускает сам).
-            if (m.Outgoing || m.FromBot || m.FromUserId is null)
+            // Свои исходящие и сообщения без автора диалог не открывают: их видит подразделение по умолчанию (агент такие пропускает сам).
+            if (m.Outgoing || m.FromUserId is null)
             {
                 return new TelegramRoute(fallback, "service");
             }

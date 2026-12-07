@@ -23,6 +23,12 @@ public sealed record HhEmployerVacancy(string Id, string Name, string? Area, dec
     DateTimeOffset? CreatedAt, DateTimeOffset? ArchivedAt, bool ClosedForApplicants, bool Archived);
 
 /// <summary>
+/// Менеджер компании на HH (GET /employers/{id}/managers): VacanciesCount — его опубликованные вакансии; null — у подключённого аккаунта нет прав
+/// на просмотр вакансий этого менеджера (по спецификации).
+/// </summary>
+public sealed record HhManager(string Id, string? Name, int? VacanciesCount);
+
+/// <summary>
 /// Вакансия HH целиком (GET /vacancies/{id}, свои вакансии — бесплатно): описание — текстом без разметки, ключевые навыки, занятость и график,
 /// признаки архива и «закрыта для откликов». Контактов и данных соискателей здесь нет.
 /// </summary>
@@ -60,7 +66,8 @@ public sealed record HhSearchText(string Text, string Logic = "all", string Fiel
 /// Запрос поиска резюме — только параметры из спецификации GET /resumes. Возраст и пол в запрос не попадают никогда (защищённые признаки).
 /// Areas — регионы HH (id); Relocation — living / living_or_relocation / relocation; Experience — noExperience / between1And3 / between3And6 /
 /// moreThan6; OrderBy — relevance / publication_time / salary_desc / salary_asc; DateFrom — резюме, обновлённые с этого момента; HhVacancyId —
-/// «похожие резюме» на вакансию HH (параметр vacancy_id).
+/// «похожие резюме» на вакансию HH (параметр vacancy_id); JobSearchStatuses — только с этими статусами поиска работы (job_search_status; задаётся
+/// при запуске из настроек свежести, в запросе вакансии не хранится).
 /// </summary>
 public sealed record HhResumeQuery(
     IReadOnlyList<HhSearchText> Texts,
@@ -73,7 +80,8 @@ public sealed record HhResumeQuery(
     string OrderBy = "relevance",
     DateTimeOffset? DateFrom = null,
     string? HhVacancyId = null,
-    IReadOnlyList<string>? ProfessionalRoles = null);
+    IReadOnlyList<string>? ProfessionalRoles = null,
+    IReadOnlyList<string>? JobSearchStatuses = null);
 
 /// <summary>Место работы из резюме HH. Description — обязанности и достижения (в выдаче поиска их нет, только в полном резюме).</summary>
 public sealed record HhJob(string? Company, string? Position, string? Start, string? End, string? Description, string? Industry, string? Area);
@@ -89,7 +97,8 @@ public sealed record HhContactLinks(string? GetWithContact, string? PdfWithConta
 /// обязанностей, уровень образования, дата обновления; из полного резюме (Full = true) — ещё обязанности, навыки, «о себе», языки, курсы,
 /// условия работы. Контакты и ФИО — только если компания их уже открыла (иначе null). Возраст, дата рождения, пол, фото, гражданство и
 /// разрешение на работу не берутся вовсе (защищённые признаки) — их нет и в RawJson. ApiUrl — адрес просмотра без контактов (не списывает
-/// контакт); ссылки со списанием — отдельно в ContactLinks.
+/// контакт); ссылки со списанием — отдельно в ContactLinks. JobSearchStatus — статус поиска работы на HH (job_search_status, справочник
+/// job_search_statuses_employer: active_search, looking_for_offers, not_looking_for_job, has_job_offer, accepted_job_offer); null — HH не сообщил.
 /// </summary>
 public sealed record HhResumeData(
     string Id,
@@ -129,7 +138,10 @@ public sealed record HhResumeData(
     IReadOnlyList<string> Sites,
     HhContactLinks ContactLinks,
     string? PdfUrl,
-    string RawJson)
+    string RawJson,
+    string? JobSearchStatus = null,
+    string? JobSearchStatusName = null,
+    DateTimeOffset? JobSearchStatusChangedAt = null)
 {
     /// <summary>
     /// Соискатель скрыл и телефоны, и почту (hidden_fields: phones, email): открытие всё равно спишет контакт, а связаться будет не по чему
@@ -186,8 +198,16 @@ public interface IHhApi
 
     Task<HhPage<HhVacancyRef>> ActiveVacanciesAsync(HhApp app, string token, string employerId, int page, CancellationToken ct);
 
-    /// <summary>Вакансии работодателя (текущего менеджера) из списка <see cref="HhVacancyLists"/>: active, archived или hidden.</summary>
-    Task<HhPage<HhEmployerVacancy>> EmployerVacanciesAsync(HhApp app, string token, string employerId, string list, int page, CancellationToken ct);
+    /// <summary>
+    /// Вакансии работодателя из списка <see cref="HhVacancyLists"/>: active, archived или hidden. По умолчанию HH отдаёт вакансии текущего менеджера;
+    /// managerId — вакансии другого менеджера (manager_id), allAccessible — опубликованные текущего и всех менеджеров, к которым выдан доступ
+    /// (all_accessible, только для active).
+    /// </summary>
+    Task<HhPage<HhEmployerVacancy>> EmployerVacanciesAsync(HhApp app, string token, string employerId, string list, int page, string? managerId, bool allAccessible,
+        CancellationToken ct);
+
+    /// <summary>Менеджеры компании (GET /employers/{id}/managers, до 200 на странице).</summary>
+    Task<HhPage<HhManager>> ManagersAsync(HhApp app, string token, string employerId, int page, CancellationToken ct);
 
     /// <summary>Вакансия целиком (GET /vacancies/{id}). Нет такой или нет прав — HhApiException 404.</summary>
     Task<HhVacancyDetail> VacancyAsync(HhApp app, string token, string vacancyId, CancellationToken ct);

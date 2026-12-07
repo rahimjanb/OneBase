@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Field;
+using OneBase.Application.Telegram;
 using OneBase.Application.Telegram.Outbox;
 using OneBase.Application.Telegram.Routing;
 using OneBase.Domain.AI;
@@ -461,7 +462,7 @@ public sealed class DialogAgentService(
     public async Task<IReadOnlyList<AgentConversationRow>> ConversationsAsync(AgentAccess access, Guid id, CancellationToken ct)
     {
         var agent = await AgentAsync(access, id, ct);
-        var rows = await (from c in db.TelegramConversations.AsNoTracking()
+        var rows = await (from c in db.TelegramConversations.AsNoTracking().PeopleOnly(db)
                           where c.Department == agent.Department && c.ChatType == TelegramChatType.Private
                           join chat in db.TelegramChats.AsNoTracking() on new { c.AccountId, c.PeerId } equals new { chat.AccountId, chat.PeerId } into chats
                           from chat in chats.DefaultIfEmpty()

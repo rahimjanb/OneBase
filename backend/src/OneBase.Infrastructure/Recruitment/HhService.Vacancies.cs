@@ -24,7 +24,11 @@ public sealed partial class HhService
     /// <summary>Сколько страниц архива и удалённых смотреть, чтобы найти пропавшие из опубликованных вакансии (дальше — запрос по ID).</summary>
     private const int MaxClosedPages = 5;
 
-    private sealed record VacancySync(int Imported, int Updated, int Changed, int Errors, string? LastError);
+    private sealed record VacancySync(int Imported, int Updated, int Changed, int Errors, string? LastError, int Linked = 0, int Skipped = 0,
+        int ImportedArchived = 0, int Found = 0, int Existing = 0, int Managers = 0, IReadOnlyList<string>? SkippedTitles = null);
+
+    /// <summary>Одна сверка вакансий за раз: кнопка «Обновить из HH» и синхронизация по расписанию не идут параллельно (лишние запросы к HH, гонки).</summary>
+    private static readonly SemaphoreSlim VacancyLock = new(1, 1);
 
     // ---------- Настройки импорта ----------
 
@@ -50,32 +54,121 @@ public sealed partial class HhService
         ?? await db.Departments.AsNoTracking().FirstOrDefaultAsync(d => d.Code == "hr", ct)
         ?? await db.Departments.AsNoTracking().OrderBy(d => d.Name).FirstOrDefaultAsync(ct);
 
-    // ---------- Синхронизация ----------
+    // ---------- «Обновить из HH» ----------
 
     /// <summary>
-    /// Вакансии HH ↔ OneBase: опубликованные — импорт новых и сверка известных; известные, которых нет среди опубликованных, — ищутся в архиве и
-    /// удалённых, затем по ID (вакансия другого менеджера); не нашлись — «не найдена» (статус в OneBase не меняется). Ошибка одной вакансии не
-    /// останавливает остальные; Quota Guard остановил — дальше не идём.
+    /// Кнопка HR «Обновить из HH» в списке вакансий: все вакансии компании на HH — опубликованные (свои и менеджеров, к которым у подключённого
+    /// аккаунта есть доступ) и архив каждого такого менеджера; удалённые на HH не импортируются. Новые заводятся (архивные — закрытыми и в архиве
+    /// OneBase), известные сверяются. Дублей нет: та же вакансия HH (работодатель + ID) — та же строка OneBase; вакансия, которую HR завёл в OneBase
+    /// вручную с тем же названием и городом, связывается, а не повторяется; неоднозначно — не импортируется, HR связывает сам. Импортирует и при
+    /// выключенном автоимпорте: это явная команда HR. Только бесплатные методы HH через Quota Guard.
     /// </summary>
+    public async Task<HhImportResult> ImportAllAsync(RecruitmentContext ctx, CancellationToken ct)
+    {
+        Recruit(ctx);
+        var row = await RowAsync(ct);
+        if (row.EmployerId is null || row.ProtectedAccessToken is null)
+        {
+            throw new FieldValidationException("HH.uz не подключён: подключите его в «Настройки → Интеграции → HR → HH.uz».");
+        }
+
+        if (!row.Enabled)
+        {
+            throw new FieldValidationException("HH.uz выключен в «Настройки → Интеграции → HR → HH.uz» — включите, чтобы обновлять вакансии.");
+        }
+
+        if (!await VacancyLock.WaitAsync(TimeSpan.Zero, ct))
+        {
+            throw new FieldConflictException("Вакансии из HH уже обновляются — подождите минуту и обновите список.");
+        }
+
+        try
+        {
+            using var scope = HhCallScope.Begin(true, ctx.UserId);
+            var sync = await SyncVacanciesCoreAsync(row, ctx.UserId, true, ct);
+            await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh.vacancies_import", nameof(HhConnection), "1",
+                new { sync.Found, sync.Imported, sync.ImportedArchived, sync.Linked, sync.Existing, sync.Updated, sync.Changed, sync.Skipped, sync.Errors, sync.Managers }, ct);
+            return new HhImportResult(sync.Found, sync.Imported, sync.ImportedArchived, sync.Linked, sync.Existing, sync.Updated, sync.Changed, sync.Skipped,
+                sync.Errors, sync.Managers, sync.LastError, sync.SkippedTitles ?? []);
+        }
+        finally
+        {
+            VacancyLock.Release();
+        }
+    }
+
+    // ---------- Синхронизация ----------
+
+    /// <summary>Сверка по расписанию и кнопкой «Синхронизировать»: опубликованные вакансии (архив — только кнопкой «Обновить из HH»).</summary>
     private async Task<VacancySync> SyncVacanciesAsync(HhConnection row, Guid? actorId, CancellationToken ct)
+    {
+        await VacancyLock.WaitAsync(ct);
+        try
+        {
+            return await SyncVacanciesCoreAsync(row, actorId, false, ct);
+        }
+        finally
+        {
+            VacancyLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Вакансии HH ↔ OneBase: опубликованные — сверка известных и импорт новых (по расписанию — если включён автоимпорт); full — ещё архив каждого
+    /// доступного менеджера и импорт всегда. Известные, которых нет среди опубликованных, ищутся в архиве и удалённых, затем по ID; не нашлись —
+    /// «не найдена» (статус в OneBase не меняется). Ошибка одной вакансии не останавливает остальные; Quota Guard остановил — дальше не идём.
+    /// </summary>
+    private async Task<VacancySync> SyncVacanciesCoreAsync(HhConnection row, Guid? actorId, bool full, CancellationToken ct)
     {
         if (row.EmployerId is not { } employer)
         {
             return new VacancySync(0, 0, 0, 0, null);
         }
 
-        int imported = 0, updated = 0, changed = 0, errors = 0;
+        int imported = 0, importedArchived = 0, linked = 0, skipped = 0, updated = 0, changed = 0, errors = 0, managers = 0;
         string? lastError = null;
+        var skippedTitles = new List<string>();
         List<HhEmployerVacancy> active;
         try
         {
-            active = await ListAsync(row, employer, HhVacancyLists.Active, int.MaxValue, null, ct);
+            active = (await ListAsync(row, employer, HhVacancyLists.Active, int.MaxValue, null, null, ct)).Where(i => i.Id.Length > 0).DistinctBy(i => i.Id).ToList();
         }
         catch (Exception ex) when (ex is HhApiException or HhBlockedException or OneBase.Infrastructure.Recovery.RecoveryIsolatedException)
         {
             await EventAsync(null, null, VacancyHhEventKinds.Error, $"Список вакансий HH не получен: {ex.Message}", actorId, true, ct);
             await db.SaveChangesAsync(ct);
             return new VacancySync(0, 0, 0, 1, ex.Message);
+        }
+
+        // Архив — только кнопкой «Обновить из HH»: по каждому менеджеру, чьи вакансии видны подключённому аккаунту.
+        var seen = active.Select(i => i.Id).ToHashSet();
+        var archived = new List<HhEmployerVacancy>();
+        if (full)
+        {
+            try
+            {
+                var ids = await ManagerIdsAsync(row, employer, ct);
+                managers = ids.Count;
+                foreach (var manager in ids)
+                {
+                    try
+                    {
+                        archived.AddRange(await ListAsync(row, employer, HhVacancyLists.Archived, MaxPages, null, manager, ct));
+                    }
+                    catch (HhApiException ex) when (ex.Status is 403 or 404)
+                    {
+                        logger.LogInformation("HH: архив менеджера {Manager} недоступен подключённому аккаунту — {Error}", manager, ex.Message);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is HhApiException or HhBlockedException or OneBase.Infrastructure.Recovery.RecoveryIsolatedException)
+            {
+                errors++;
+                lastError = ex.Message;
+                await EventAsync(null, null, VacancyHhEventKinds.Error, $"Архив вакансий HH получен не полностью: {ex.Message}", actorId, true, ct);
+            }
+
+            archived = archived.Where(i => i.Id.Length > 0 && !seen.Contains(i.Id)).DistinctBy(i => i.Id).ToList();
         }
 
         var known = (await db.Vacancies.Where(v => v.HhVacancyId != null && (v.HhEmployerId == employer || v.HhEmployerId == null)).ToListAsync(ct))
@@ -85,36 +178,25 @@ public sealed partial class HhService
             v.HhEmployerId = employer; // связь до 04.12 — без работодателя
         }
 
-        var department = row.ImportVacancies ? await ImportDepartmentAsync(row, ct) : null;
+        var existing = active.Count(i => known.ContainsKey(i.Id)) + archived.Count(i => known.ContainsKey(i.Id));
+        var found = active.Count + archived.Count;
+        VacancySync Result() => new(imported, updated, changed, errors, lastError, linked, skipped, importedArchived, found, existing, managers, skippedTitles);
+
+        // Известные опубликованные: поля HH и статус.
         var now = clock.GetUtcNow();
-        foreach (var item in active.Where(i => i.Id.Length > 0))
+        foreach (var item in active.Where(i => known.ContainsKey(i.Id)))
         {
+            var vacancy = known[item.Id];
             try
             {
-                if (known.TryGetValue(item.Id, out var vacancy))
-                {
-                    updated += await RefreshAsync(row, vacancy, item, actorId, now, ct) ? 1 : 0;
-                    changed += await ApplyStateAsync(vacancy, HhVacancyRules.StateOf(item, HhVacancyLists.Active), actorId, now, ct) ? 1 : 0;
-                }
-                else if (row.ImportVacancies)
-                {
-                    if (department is null)
-                    {
-                        throw new FieldValidationException("Нет ни одного отдела — импортированной вакансии некуда относиться.");
-                    }
-
-                    if (await ImportAsync(row, employer, item, department.Id, actorId, now, ct) is { } created)
-                    {
-                        known[item.Id] = created;
-                        imported++;
-                    }
-                }
+                updated += await RefreshAsync(row, vacancy, item, actorId, now, ct) ? 1 : 0;
+                changed += await ApplyStateAsync(vacancy, HhVacancyRules.StateOf(item, HhVacancyLists.Active), actorId, now, ct) ? 1 : 0;
             }
             catch (Exception ex) when (ex is HhApiException or FieldValidationException)
             {
                 errors++;
                 lastError = ex.Message;
-                await VacancyErrorAsync(known.GetValueOrDefault(item.Id), item.Id, ex.Message, actorId, now, ct);
+                await VacancyErrorAsync(vacancy, item.Id, ex.Message, actorId, now, ct);
             }
             catch (Exception ex) when (ex is HhBlockedException or OneBase.Infrastructure.Recovery.RecoveryIsolatedException)
             {
@@ -122,23 +204,30 @@ public sealed partial class HhService
                 lastError = ex.Message;
                 await EventAsync(null, item.Id, VacancyHhEventKinds.Error, $"Синхронизация вакансий остановлена: {ex.Message}", actorId, true, ct);
                 await db.SaveChangesAsync(ct);
-                return new VacancySync(imported, updated, changed, errors, lastError);
+                return Result();
             }
         }
 
-        // Известные, которых нет среди опубликованных: архив → удалённые → по ID.
-        var seen = active.Select(i => i.Id).ToHashSet();
+        // Известные, которых нет среди опубликованных: полученный архив → архив и удалённые по страницам → по ID.
         var missing = known.Values.Where(v => !seen.Contains(v.HhVacancyId!)).ToDictionary(v => v.HhVacancyId!);
+        foreach (var item in archived)
+        {
+            if (missing.Remove(item.Id, out var vacancy))
+            {
+                changed += await ApplyStateAsync(vacancy, VacancyHhStates.Archived, actorId, now, ct) ? 1 : 0;
+            }
+        }
+
         try
         {
-            foreach (var list in new[] { HhVacancyLists.Archived, HhVacancyLists.Hidden })
+            foreach (var list in full ? new[] { HhVacancyLists.Hidden } : new[] { HhVacancyLists.Archived, HhVacancyLists.Hidden })
             {
                 if (missing.Count == 0)
                 {
                     break;
                 }
 
-                foreach (var item in await ListAsync(row, employer, list, MaxClosedPages, missing.Keys.ToHashSet(), ct))
+                foreach (var item in await ListAsync(row, employer, list, MaxClosedPages, missing.Keys.ToHashSet(), null, ct))
                 {
                     if (missing.Remove(item.Id, out var vacancy))
                     {
@@ -183,11 +272,156 @@ public sealed partial class HhService
         }
 
         await db.SaveChangesAsync(ct);
-        return new VacancySync(imported, updated, changed, errors, lastError);
+
+        // Новые: опубликованные (по расписанию — если включён автоимпорт) и архивные (кнопкой); вакансию OneBase с тем же названием и городом — связать.
+        var fresh = (row.ImportVacancies || full ? active.Where(i => !known.ContainsKey(i.Id)).Select(i => (Item: i, State: HhVacancyRules.StateOf(i, HhVacancyLists.Active))) : [])
+            .Concat(archived.Where(i => !known.ContainsKey(i.Id)).Select(i => (Item: i, State: VacancyHhStates.Archived))).ToList();
+        if (fresh.Count == 0)
+        {
+            return Result();
+        }
+
+        var department = await ImportDepartmentAsync(row, ct);
+        static bool OpenOnHh(string state) => state is VacancyHhStates.Active or VacancyHhStates.Closed;
+        var sameOnHh = fresh.GroupBy(f => (HhVacancyRules.MatchKey(f.Item.Name, f.Item.Area), OpenOnHh(f.State))).ToDictionary(g => g.Key, g => g.Count());
+        var unlinked = (await db.Vacancies.Where(v => v.Source == VacancySource.OneBase && v.HhVacancyId == null).ToListAsync(ct))
+            .ToLookup(v => HhVacancyRules.MatchKey(v.Title, v.City));
+        var taken = new HashSet<Guid>();
+        foreach (var (item, state) in fresh)
+        {
+            try
+            {
+                var key = HhVacancyRules.MatchKey(item.Name, item.Area);
+                var same = unlinked[key].Where(v => !taken.Contains(v.Id) && HhVacancyRules.CanLink(state, v.Status, v.ArchivedAt is not null)).ToList();
+                switch (HhVacancyRules.Match(sameOnHh[(key, OpenOnHh(state))], same.Count))
+                {
+                    case HhMatchDecision.Link:
+                        if (await LinkFoundAsync(same[0], employer, item, state, actorId, now, ct))
+                        {
+                            taken.Add(same[0].Id);
+                            known[item.Id] = same[0];
+                            linked++;
+                        }
+
+                        break;
+                    case HhMatchDecision.Skip:
+                        skipped++;
+                        if (skippedTitles.Count < 10)
+                        {
+                            skippedTitles.Add(item.Area is null ? item.Name : $"{item.Name}, {item.Area}");
+                        }
+
+                        await SkippedAsync(item, same.Count, sameOnHh[(key, OpenOnHh(state))], actorId, ct);
+                        break;
+                    default:
+                        if (department is null)
+                        {
+                            throw new FieldValidationException("Нет ни одного отдела — импортированной вакансии некуда относиться.");
+                        }
+
+                        if (await ImportAsync(row, employer, item, state, department.Id, actorId, now, ct) is { } created)
+                        {
+                            known[item.Id] = created;
+                            imported++;
+                            importedArchived += OpenOnHh(state) ? 0 : 1;
+                        }
+
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is HhApiException or FieldValidationException)
+            {
+                errors++;
+                lastError = ex.Message;
+                await VacancyErrorAsync(null, item.Id, ex.Message, actorId, now, ct);
+            }
+            catch (Exception ex) when (ex is HhBlockedException or OneBase.Infrastructure.Recovery.RecoveryIsolatedException)
+            {
+                errors++;
+                lastError = ex.Message;
+                await EventAsync(null, item.Id, VacancyHhEventKinds.Error, $"Импорт вакансий остановлен: {ex.Message}", actorId, true, ct);
+                break;
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        return Result();
     }
 
-    /// <summary>Список вакансий HH постранично (временные ошибки — с повтором); wanted — остановиться, как только все нужные найдены.</summary>
-    private async Task<List<HhEmployerVacancy>> ListAsync(HhConnection row, string employer, string list, int maxPages, HashSet<string>? wanted, CancellationToken ct)
+    /// <summary>Менеджеры, чьи вакансии видны аккаунту (vacancies_count не null); список недоступен или пуст — только свои (null = текущий менеджер).</summary>
+    private async Task<List<string?>> ManagerIdsAsync(HhConnection row, string employer, CancellationToken ct)
+    {
+        var ids = new List<string?>();
+        try
+        {
+            for (var page = 0; page < MaxPages; page++)
+            {
+                var current = page;
+                var result = await RetryAsync(() => CallAsync(row, HhOperations.Managers, $"/employers/{employer}/managers",
+                    (app, token) => api.ManagersAsync(app, token, employer, current, ct), ct), ct);
+                ids.AddRange(result.Items.Where(m => m.Id.Length > 0 && m.VacanciesCount is not null).Select(m => (string?)m.Id));
+                if (page + 1 >= result.Pages)
+                {
+                    break;
+                }
+            }
+        }
+        catch (HhApiException ex) when (ex.Status is 403 or 404)
+        {
+            logger.LogInformation("HH: список менеджеров недоступен ({Error}) — архив только подключённого менеджера", ex.Message);
+            ids.Clear();
+        }
+
+        return ids.Count > 0 ? ids.Distinct().ToList() : [null];
+    }
+
+    /// <summary>
+    /// Вакансия OneBase, заведённая вручную, — та же, что новая на HH (название и город совпали, подходящая ровно одна): связать вместо дубля. Поля
+    /// и статус по-прежнему ведёт HR (источник — OneBase); HH сам не меняет ничего, только отметка состояния.
+    /// </summary>
+    private async Task<bool> LinkFoundAsync(Vacancy vacancy, string employer, HhEmployerVacancy item, string state, Guid? actorId, DateTimeOffset now, CancellationToken ct)
+    {
+        (vacancy.HhEmployerId, vacancy.HhVacancyId, vacancy.HhState, vacancy.HhSyncedAt, vacancy.HhSyncError, vacancy.HhDataHash) =
+            (employer, item.Id, state, now, null, null);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            await db.Entry(vacancy).ReloadAsync(ct); // эту вакансию HH уже связали параллельно — дубль не создаём
+            return false;
+        }
+
+        await EventAsync(vacancy.Id, item.Id, VacancyHhEventKinds.Linked,
+            $"Связана с вакансией HH {item.Id} «{item.Name}»{(item.Area is null ? string.Empty : $", {item.Area}")}: совпали название и город, дубль не создан. "
+            + $"На HH — {HhVacancyRules.StateLabel(state)}.", actorId, false, ct);
+        await audit.LogAsync(actorId is null ? ActorType.System : ActorType.User, actorId?.ToString() ?? "hh-sync", "recruitment.hh.linked", nameof(Vacancy),
+            vacancy.Id.ToString(), new { hh = item.Id, employer, auto = true }, ct);
+        return true;
+    }
+
+    /// <summary>Новая вакансия HH не импортирована — похожих несколько, какая из них она, неясно. В журнал — один раз на вакансию HH.</summary>
+    private async Task SkippedAsync(HhEmployerVacancy item, int inOneBase, int onHh, Guid? actorId, CancellationToken ct)
+    {
+        if (await db.VacancyHhEvents.AnyAsync(e => e.HhVacancyId == item.Id && e.Kind == VacancyHhEventKinds.Skipped, ct))
+        {
+            return;
+        }
+
+        var what = $"«{item.Name}»{(item.Area is null ? string.Empty : $", {item.Area}")}";
+        await EventAsync(null, item.Id, VacancyHhEventKinds.Skipped, inOneBase > 1
+            ? $"Вакансия HH {item.Id} {what} не импортирована: в OneBase уже {inOneBase} вакансии с тем же названием и городом. Свяжите нужную с HH в её карточке."
+            : $"Вакансия HH {item.Id} {what} не импортирована: на HH таких {onHh}, а в OneBase — одна такая же, и неясно, какая из них она. Свяжите её с HH в карточке вакансии.",
+            actorId, false, ct);
+    }
+
+    /// <summary>
+    /// Список вакансий HH постранично (временные ошибки — с повтором); wanted — остановиться, как только все нужные найдены. Опубликованные — всех
+    /// доступных менеджеров (all_accessible), архив и удалённые — менеджера managerId (null — подключённого).
+    /// </summary>
+    private async Task<List<HhEmployerVacancy>> ListAsync(HhConnection row, string employer, string list, int maxPages, HashSet<string>? wanted, string? managerId,
+        CancellationToken ct)
     {
         var operation = list switch
         {
@@ -200,7 +434,7 @@ public sealed partial class HhService
         {
             var current = page;
             var result = await RetryAsync(() => CallAsync(row, operation, $"/employers/{employer}/vacancies/{list}",
-                (app, token) => api.EmployerVacanciesAsync(app, token, employer, list, current, ct), ct), ct);
+                (app, token) => api.EmployerVacanciesAsync(app, token, employer, list, current, managerId, list == HhVacancyLists.Active, ct), ct), ct);
             items.AddRange(result.Items);
             if (page + 1 >= result.Pages || (wanted is not null && wanted.All(id => items.Any(i => i.Id == id))))
             {
@@ -211,35 +445,44 @@ public sealed partial class HhService
         return items;
     }
 
-    /// <summary>Новая вакансия из HH: карточка вакансии целиком (описание), источник HeadHunter, AI-вопросы сами не заказываются.</summary>
-    private async Task<Vacancy?> ImportAsync(HhConnection row, string employer, HhEmployerVacancy item, Guid departmentId, Guid? actorId, DateTimeOffset now,
-        CancellationToken ct)
+    /// <summary>
+    /// Новая вакансия из HH: источник HeadHunter, AI-вопросы сами не заказываются. Опубликованная — по карточке HH целиком (описание, навыки,
+    /// занятость); архивная — по полям списка без запроса карточки (архив бывает в сотни вакансий): «Закрыта» и в архиве OneBase, отпечаток пуст —
+    /// опубликуют снова, и описание подтянется при сверке.
+    /// </summary>
+    private async Task<Vacancy?> ImportAsync(HhConnection row, string employer, HhEmployerVacancy item, string state, Guid departmentId, Guid? actorId,
+        DateTimeOffset now, CancellationToken ct)
     {
-        var detail = await RetryAsync(() => CallAsync(row, HhOperations.VacancyView, $"/vacancies/{item.Id}",
+        var closedOnHh = state is VacancyHhStates.Archived or VacancyHhStates.Hidden;
+        var detail = closedOnHh ? null : await RetryAsync(() => CallAsync(row, HhOperations.VacancyView, $"/vacancies/{item.Id}",
             (app, token) => api.VacancyAsync(app, token, item.Id, ct), ct), ct);
-        var (from, to) = HhVacancyRules.SalaryUzs(detail.SalaryFrom, detail.SalaryTo, detail.Currency);
-        var state = HhVacancyRules.StateOf(item, HhVacancyLists.Active);
+        var (salaryFrom, salaryTo, currency) = detail is null ? (item.SalaryFrom, item.SalaryTo, item.Currency) : (detail.SalaryFrom, detail.SalaryTo, detail.Currency);
+        var (from, to) = HhVacancyRules.SalaryUzs(salaryFrom, salaryTo, currency);
+        var createdAt = detail?.CreatedAt ?? item.CreatedAt ?? now;
+        var closedAt = closedOnHh ? item.ArchivedAt ?? now : (DateTimeOffset?)null;
         var vacancy = new Vacancy
         {
-            Title = Clip(detail.Name, 200) ?? "—",
+            Title = Clip(detail?.Name ?? item.Name, 200) ?? "—",
             DepartmentId = departmentId,
             CreatedById = actorId ?? row.ConnectedById ?? Guid.Empty,
-            CreatedAt = detail.CreatedAt ?? item.CreatedAt ?? now,
-            Description = Clip(detail.Description, 8000),
-            Requirements = detail.Skills.Count > 0 ? Clip($"Ключевые навыки: {string.Join(", ", detail.Skills)}", 4000) : null,
-            Conditions = HhVacancyRules.SalaryNote(detail.SalaryFrom, detail.SalaryTo, detail.Currency),
+            CreatedAt = createdAt,
+            Description = Clip(detail?.Description, 8000),
+            Requirements = detail is { Skills.Count: > 0 } ? Clip($"Ключевые навыки: {string.Join(", ", detail.Skills)}", 4000) : null,
+            Conditions = HhVacancyRules.SalaryNote(salaryFrom, salaryTo, currency),
             SalaryFrom = from,
             SalaryTo = to,
-            City = Clip(detail.Area ?? item.Area, 100),
-            EmploymentType = HhVacancyRules.Employment(detail.Employment, detail.Schedule),
-            Status = state == VacancyHhStates.Closed ? VacancyStatus.Paused : VacancyStatus.Open,
-            OpenedAt = detail.CreatedAt ?? item.CreatedAt ?? now,
+            City = Clip(detail?.Area ?? item.Area, 100),
+            EmploymentType = detail is null ? null : HhVacancyRules.Employment(detail.Employment, detail.Schedule),
+            Status = closedOnHh ? VacancyStatus.Closed : state == VacancyHhStates.Closed ? VacancyStatus.Paused : VacancyStatus.Open,
+            OpenedAt = createdAt,
+            ClosedAt = closedAt,
+            ArchivedAt = closedAt,
             Source = VacancySource.HeadHunter,
             HhEmployerId = employer,
             HhVacancyId = item.Id,
             HhState = state,
             HhSyncedAt = now,
-            HhDataHash = HhVacancyRules.Hash(item),
+            HhDataHash = closedOnHh ? null : HhVacancyRules.Hash(item),
         };
         db.Vacancies.Add(vacancy);
         try

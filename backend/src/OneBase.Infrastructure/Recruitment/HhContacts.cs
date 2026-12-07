@@ -13,7 +13,8 @@ namespace OneBase.Infrastructure.Recruitment;
 /// <summary>Что увидит HR в окне подтверждения перед платным открытием контактов.</summary>
 public sealed record HhContactQuote(Guid ProspectId, string? Title, string? Area, Guid? VacancyId, string? VacancyCode, string? VacancyTitle, int? Score,
     string? Recommendation, string? Reason, string Cost, int? PackageLeft, bool UnlimitedApi, int ContactsLeftToday, IReadOnlyList<string> PartlyHidden,
-    bool CanOpen, string? Blocked, bool AlreadyOpened, string? Eligibility = null, string? EligibilityReason = null, string? Group = null, int? Confidence = null);
+    bool CanOpen, string? Blocked, bool AlreadyOpened, string? Eligibility = null, string? EligibilityReason = null, string? Group = null, int? Confidence = null,
+    DateTimeOffset? ResumeUpdatedAt = null, string? JobSearchStatus = null, string? Freshness = null, int MaxResumeAgeDays = HhResumeFreshness.DefaultMaxAgeDays);
 
 /// <summary>Итог открытия: Opened — контакты получены (или уже были открыты), Failed — HH отказал или OneBase не отправил (не списано), Uncertain — ответа нет.</summary>
 public sealed record HhContactResult(string Status, string Message, HhProspectContacts? Contacts);
@@ -87,8 +88,15 @@ public sealed class HhContacts(
         _ => "Кандидат ещё не оценён для этой вакансии — откройте карточку позже.",
     };
 
-    /// <summary>Причина, по которой открыть нельзя (или null): уже открыты, запрет связи, контакты скрыты, нет ссылки, идёт или «повисло» другое открытие.</summary>
-    private async Task<string?> BlockedAsync(Target t, CancellationToken ct)
+    /// <summary>Свежесть резюме цели: дата обновления и статус поиска работы — последние полученные от HH по этому резюме.</summary>
+    private HhFreshness Freshness(Target t, HhSearchSettings settings) =>
+        store.Freshness(settings, t.Resume.HhUpdatedAt ?? t.Data.UpdatedAt, t.Resume.JobSearchStatus ?? t.Data.JobSearchStatus);
+
+    /// <summary>
+    /// Причина, по которой открыть нельзя (или null): уже открыты, запрет связи, контакты скрыты, резюме устарело или человек не ищет работу
+    /// (07.12), не допущен отраслевым анализом, нет ссылки, идёт или «повисло» другое открытие.
+    /// </summary>
+    private async Task<string?> BlockedAsync(Target t, HhSearchSettings settings, CancellationToken ct)
     {
         if (t.Prospect.ContactsOpenedAt is not null)
         {
@@ -103,6 +111,12 @@ public sealed class HhContacts(
         if (t.Data.ContactsHidden)
         {
             return "Соискатель скрыл телефоны и почту: HH всё равно спишет контакт, а связаться будет не по чему — не открываем.";
+        }
+
+        // Платим только за тех, кто правда ищет работу: резюме свежее срока из настроек и на HH не стоит «Не ищет работу».
+        if (Freshness(t, settings) is { Ok: false } outdated)
+        {
+            return outdated.Reason;
         }
 
         // ContactUnlockEligibility: платное открытие — только у кандидата, допущенного отраслевым анализом (или HR после ручной проверки).
@@ -143,7 +157,8 @@ public sealed class HhContacts(
         var settings = await store.SettingsAsync(ct);
         var access = HhService.CachedAccess(settings);
         var left = Math.Max(0, settings.ContactsPerDay - await guard.UsedTodayAsync(HhOperations.Contacts, ct));
-        var blocked = await BlockedAsync(t, ct) ?? (left <= 0 ? $"Суточное число платных открытий ({settings.ContactsPerDay}) исчерпано — завтра или увеличьте его в настройках поиска." : null);
+        var freshness = Freshness(t, settings);
+        var blocked = await BlockedAsync(t, settings, ct) ?? (left <= 0 ? $"Суточное число платных открытий ({settings.ContactsPerDay}) исчерпано — завтра или увеличьте его в настройках поиска." : null);
         var details = HhMatchRules.Details(t.Match?.DetailsJson);
         var reason = details?.RecommendationText ?? t.Match?.Summary;
         var partly = t.Data.HiddenFields.Where(f => f is "names_and_photo" or "phones" or "email" or "other_contacts").Select(f => f switch
@@ -157,7 +172,8 @@ public sealed class HhContacts(
             t.Match?.Recommendation is { } r ? HhMatchRules.RecommendationLabel(r) : null, reason,
             "Будет списан 1 контакт из услуги доступа к базе резюме HH — один раз на это резюме для всей компании (после открытия контакты видны всем менеджерам компании). Цену контакта HH через API не сообщает — она по вашему договору с HH.",
             access?.PackageLeft, access?.UnlimitedApi ?? false, left, partly, blocked is null, blocked, t.Prospect.ContactsOpenedAt is not null,
-            t.Match?.Eligibility, t.Match?.EligibilityReason, t.Match?.MatchGroup, t.Match?.Confidence);
+            t.Match?.Eligibility, t.Match?.EligibilityReason, t.Match?.MatchGroup, t.Match?.Confidence, t.Resume.HhUpdatedAt ?? t.Data.UpdatedAt,
+            t.Resume.JobSearchStatus ?? t.Data.JobSearchStatus, freshness.State, settings.MaxResumeAgeDays);
     }
 
     /// <summary>Открыть контакты (после подтверждения HR в окне).</summary>
@@ -172,7 +188,7 @@ public sealed class HhContacts(
         }
 
         var now = clock.GetUtcNow();
-        if (await BlockedAsync(t, ct) is { } reason)
+        if (await BlockedAsync(t, await store.SettingsAsync(ct), ct) is { } reason)
         {
             if (t.Data.ContactsHidden)
             {

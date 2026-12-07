@@ -715,7 +715,8 @@ public sealed class TelegramAccountService(
     public async Task<IReadOnlyList<TelegramChatView>> ChatsAsync(Guid accountId, string? search, string? type, CancellationToken ct = default)
     {
         await AccountAsync(accountId, ct);
-        var query = db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId);
+        // Служебный чат Telegram (коды входа) — не собеседник: в списке чатов его нет.
+        var query = db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId && c.PeerId != TelegramRules.ServiceUserId);
         if (Enum.TryParse<TelegramChatType>(type, true, out var t))
         {
             query = query.Where(c => c.Type == t);

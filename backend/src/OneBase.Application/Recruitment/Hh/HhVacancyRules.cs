@@ -12,6 +12,14 @@ namespace OneBase.Application.Recruitment.Hh;
 /// </summary>
 public sealed record HhVacancyTransition(VacancyStatus? Status, bool Archive, bool Unarchive, string Message, bool Notify = false);
 
+/// <summary>Новая вакансия HH и вакансии OneBase без связи с HH с тем же названием и городом: завести, связать с единственной или пропустить (неоднозначно).</summary>
+public enum HhMatchDecision
+{
+    Import,
+    Link,
+    Skip,
+}
+
 /// <summary>
 /// Правила синхронизации вакансий с HH (без запросов и базы — проверяются юнит-тестами): состояние на HH, что оно значит для статуса в OneBase,
 /// какие поля HH переносятся (название, город, зарплата в сумах, описание текстом, занятость) и отпечаток этих полей.
@@ -94,6 +102,32 @@ public static partial class HhVacancyRules
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{name.Trim()}|{area?.Trim()}|{from}|{to}|{currency}")))[..32];
 
     public static string Hash(HhEmployerVacancy v) => Hash(v.Name, v.Area, v.SalaryFrom, v.SalaryTo, v.Currency);
+
+    /// <summary>
+    /// Ключ «то же название и город» — найти вакансию OneBase, которую HR завёл вручную, а потом разместил на HH без связи: регистр, «ё», знаки
+    /// препинания и лишние пробелы не важны.
+    /// </summary>
+    public static string MatchKey(string? title, string? city) => $"{Normalize(title)}|{Normalize(city)}";
+
+    private static string Normalize(string? value) =>
+        string.Join(' ', new string((value ?? string.Empty).ToLowerInvariant().Replace('ё', 'е').Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>
+    /// Какую вакансию OneBase можно считать той же, что новая вакансия HH: опубликованной на HH — черновик, открытую или на паузе (не в архиве);
+    /// архивной на HH — закрытую. Иначе старая закрытая вакансия OneBase «съела» бы новую публикацию на HH, и наоборот.
+    /// </summary>
+    public static bool CanLink(string hhState, VacancyStatus status, bool archived) =>
+        hhState is VacancyHhStates.Archived or VacancyHhStates.Hidden
+            ? status == VacancyStatus.Closed
+            : !archived && status is VacancyStatus.Draft or VacancyStatus.Open or VacancyStatus.Paused;
+
+    /// <summary>
+    /// Решение по новой вакансии HH: подходящих вакансий OneBase нет — завести; ровно одна и на HH такая тоже одна — связать (дубль не создаётся);
+    /// иначе неясно, какая с какой, — пропустить: HR связывает сам в карточке вакансии.
+    /// </summary>
+    public static HhMatchDecision Match(int sameOnHh, int sameInOneBase) =>
+        sameInOneBase == 0 ? HhMatchDecision.Import : sameInOneBase == 1 && sameOnHh == 1 ? HhMatchDecision.Link : HhMatchDecision.Skip;
 
     /// <summary>Зарплата в OneBase — в сумах: из HH берётся только UZS; другая валюта — строкой в условиях (<see cref="SalaryNote"/>).</summary>
     public static (decimal? From, decimal? To) SalaryUzs(decimal? from, decimal? to, string? currency) =>

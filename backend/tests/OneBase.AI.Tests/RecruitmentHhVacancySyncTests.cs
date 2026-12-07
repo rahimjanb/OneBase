@@ -61,6 +61,29 @@ public class HhVacancyRulesTests
         Assert.Null(HhVacancyRules.Employment(null, null));
         Assert.NotEqual(HhVacancyRules.Hash("Бухгалтер", "Ташкент", 1, 2, "UZS"), HhVacancyRules.Hash("Бухгалтер", "Ташкент", 1, 3, "UZS"));
     }
+
+    [Fact]
+    public void Same_title_and_city_find_a_manual_vacancy_only_when_unambiguous()
+    {
+        // Регистр, «ё», знаки и пробелы не важны; другой город — другая вакансия.
+        Assert.Equal(HhVacancyRules.MatchKey("Торговый  представитель (ТП)", "ташкент"), HhVacancyRules.MatchKey("торговый представитель ТП", "Ташкент"));
+        Assert.Equal(HhVacancyRules.MatchKey("Грузчик-ёлка", null), HhVacancyRules.MatchKey("грузчик елка", " "));
+        Assert.NotEqual(HhVacancyRules.MatchKey("Водитель", "Ташкент"), HhVacancyRules.MatchKey("Водитель", "Самарканд"));
+
+        // Опубликованная на HH — только черновик, открытая или пауза (не архив); архивная на HH — только закрытая.
+        Assert.True(HhVacancyRules.CanLink(VacancyHhStates.Active, VacancyStatus.Draft, false));
+        Assert.True(HhVacancyRules.CanLink(VacancyHhStates.Closed, VacancyStatus.Paused, false));
+        Assert.False(HhVacancyRules.CanLink(VacancyHhStates.Active, VacancyStatus.Closed, false));
+        Assert.False(HhVacancyRules.CanLink(VacancyHhStates.Active, VacancyStatus.Open, true));
+        Assert.True(HhVacancyRules.CanLink(VacancyHhStates.Archived, VacancyStatus.Closed, true));
+        Assert.False(HhVacancyRules.CanLink(VacancyHhStates.Archived, VacancyStatus.Open, false));
+
+        // Похожих нет — завести; одна и одна — связать; иначе — пропустить.
+        Assert.Equal(HhMatchDecision.Import, HhVacancyRules.Match(3, 0));
+        Assert.Equal(HhMatchDecision.Link, HhVacancyRules.Match(1, 1));
+        Assert.Equal(HhMatchDecision.Skip, HhVacancyRules.Match(2, 1));
+        Assert.Equal(HhMatchDecision.Skip, HhVacancyRules.Match(1, 2));
+    }
 }
 
 /// <summary>
@@ -321,5 +344,144 @@ public class RecruitmentHhVacancySyncTests(DataManagerDb fixture) : IClassFixtur
         Assert.NotEmpty(calls);
         Assert.All(calls, x => Assert.Equal(HhOperations.Free, x.Cost));
         Assert.All(calls.Where(x => x.Operation == HhOperations.VacancyArchive), x => Assert.Equal("manual", x.Trigger));
+    }
+
+    private static void HoldVacancyLock(bool hold)
+    {
+        var gate = (SemaphoreSlim)typeof(HhService).GetField("VacancyLock", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        if (hold)
+        {
+            Assert.True(gate.Wait(TimeSpan.FromSeconds(5)));
+        }
+        else
+        {
+            gate.Release();
+        }
+    }
+
+    [PostgresFact]
+    public async Task Refresh_from_hh_imports_all_managers_and_archive_without_duplicates()
+    {
+        var c = await StartAsync();
+        using var _ = c.Scope;
+        var f = c.Fake;
+        f.Managers.Add(("m2", "Второй менеджер", true));
+        f.Managers.Add(("m3", "Чужой менеджер", false));
+        f.HhVacancies["9101"] = new FakeHhVacancy("Кладовщик", "Самарканд") { Manager = "m2" };
+        f.HhVacancies["9102"] = new FakeHhVacancy("Бухгалтер", "Ташкент") { Manager = "m2", State = "archived", From = 9_000_000, To = 11_000_000 };
+        f.HhVacancies["9103"] = new FakeHhVacancy("Охранник", "Ташкент") { State = "archived" };
+        f.HhVacancies["9104"] = new FakeHhVacancy("Секретарь", "Ташкент") { Manager = "m3" };
+        f.HhVacancies["9105"] = new FakeHhVacancy("Уборщица", "Ташкент") { State = "hidden" };
+        f.HhVacancies["9106"] = new FakeHhVacancy("Торговый  представитель", "ташкент");
+        f.HhVacancies["9107"] = new FakeHhVacancy("Грузчик", "Ташкент");
+        f.HhVacancies["9108"] = new FakeHhVacancy("Грузчик", "Ташкент");
+        f.HhVacancies["9109"] = new FakeHhVacancy("Мерчендайзер", "Ташкент");
+
+        // В OneBase заранее: ТП (открыта) — та же, что 9106; «Грузчик» — один на два таких на HH; «Мерчендайзер» закрыт давно — не та же, что новая.
+        var agent = await OneBaseVacancyAsync(c, "Торговый представитель");
+        var loader = await OneBaseVacancyAsync(c, "Грузчик");
+        var merch = await OneBaseVacancyAsync(c, "Мерчендайзер");
+        await c.Recruitment.SetVacancyStatusAsync(c.Hr, merch, VacancyStatus.Closed, default);
+        // Автоимпорт выключен — кнопка всё равно импортирует: это явная команда HR.
+        await c.Hh.SaveImportAsync(c.Hr, new HhImportInput(false, null), default);
+        var before = await c.Db.Vacancies.CountAsync();
+
+        c.Db.ChangeTracker.Clear();
+        var first = await c.Hh.ImportAllAsync(c.Hr, default);
+        Assert.Equal((8, 5, 2, 1, 0, 2, 0, 2), (first.Found, first.Imported, first.ImportedArchived, first.Linked, first.Existing, first.Skipped, first.Errors, first.Managers));
+        Assert.Equal(["Грузчик, Ташкент", "Грузчик, Ташкент"], first.SkippedTitles);
+        Assert.Equal(before + 5, await c.Db.Vacancies.CountAsync());
+
+        // Вакансии другого менеджера (с доступом) — тоже; без доступа и удалённые — нет.
+        var keeper = await HhVacancyAsync(c, "9101");
+        Assert.Equal((VacancySource.HeadHunter, VacancyStatus.Open, c.Hr0), (keeper.Source, keeper.Status, keeper.DepartmentId));
+        Assert.NotNull(keeper.Description);
+        Assert.False(await c.Db.Vacancies.AnyAsync(v => v.HhVacancyId == "9104" || v.HhVacancyId == "9105"));
+
+        // Архивная на HH — закрыта и в архиве OneBase, по полям списка (карточку HH не запрашивали).
+        var accountant = await HhVacancyAsync(c, "9102");
+        Assert.Equal((VacancyStatus.Closed, VacancyHhStates.Archived, 9_000_000m), (accountant.Status, accountant.HhState, accountant.SalaryFrom!.Value));
+        Assert.NotNull(accountant.ArchivedAt);
+        Assert.NotNull(accountant.ClosedAt);
+        Assert.Null(accountant.Description);
+        Assert.DoesNotContain(f.Requests, r => r.Url.Contains("/vacancies/9102?", StringComparison.Ordinal) || r.Url.Contains("/vacancies/9103?", StringComparison.Ordinal));
+
+        // ТП заведена вручную — связана, второй не появилось; закрытый давно «Мерчендайзер» новую публикацию не «съел».
+        var agentRow = await c.Db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == agent);
+        Assert.Equal(("9106", VacancySource.OneBase, VacancyStatus.Open, VacancyHhStates.Active), (agentRow.HhVacancyId, agentRow.Source, agentRow.Status, agentRow.HhState));
+        Assert.Equal(1, await c.Db.Vacancies.CountAsync(v => v.Title.StartsWith("Торговый")));
+        Assert.Null((await c.Db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == merch)).HhVacancyId);
+        Assert.Equal(VacancySource.HeadHunter, (await HhVacancyAsync(c, "9109")).Source);
+        // Два «Грузчика» на HH и один в OneBase — неясно, какой с каким: не импортированы, в журнале — по разу.
+        Assert.False(await c.Db.Vacancies.AnyAsync(v => v.HhVacancyId == "9107" || v.HhVacancyId == "9108"));
+        Assert.Equal(1, await c.Db.VacancyHhEvents.CountAsync(e => e.Kind == VacancyHhEventKinds.Linked));
+        Assert.Equal(2, await c.Db.VacancyHhEvents.CountAsync(e => e.Kind == VacancyHhEventKinds.Skipped));
+
+        // Запросы: опубликованные — all_accessible; архив — по каждому доступному менеджеру; всё бесплатно и вручную.
+        Assert.Contains(f.Requests, r => r.Url.Contains("/vacancies/active?", StringComparison.Ordinal) && r.Url.Contains("all_accessible=true", StringComparison.Ordinal));
+        Assert.Contains(f.Requests, r => r.Url.Contains("/vacancies/archived?", StringComparison.Ordinal) && r.Url.Contains("manager_id=m2", StringComparison.Ordinal));
+        Assert.DoesNotContain(f.Requests, r => r.Url.Contains("manager_id=m3", StringComparison.Ordinal));
+        var calls = await c.Db.HhApiCalls.AsNoTracking().Where(x => x.Operation.StartsWith("vacanc") || x.Operation == HhOperations.Managers).ToListAsync();
+        Assert.Contains(calls, x => x.Operation == HhOperations.Managers);
+        Assert.All(calls, x => Assert.Equal((HhOperations.Free, "manual"), (x.Cost, x.Trigger)));
+
+        // Нажали ещё раз — ни одного дубля; пропущенные — снова в итоге, но в журнале не повторяются.
+        c.Db.ChangeTracker.Clear();
+        var again = await c.Hh.ImportAllAsync(c.Hr, default);
+        Assert.Equal((8, 0, 0, 6, 2, 0), (again.Found, again.Imported, again.Linked, again.Existing, again.Skipped, again.Errors));
+        Assert.Equal(before + 5, await c.Db.Vacancies.CountAsync());
+        Assert.Equal(2, await c.Db.VacancyHhEvents.CountAsync(e => e.Kind == VacancyHhEventKinds.Skipped));
+
+        // HR связал «Грузчика» сам — второй импортируется следующим нажатием.
+        await c.Hh.LinkAsync(c.Hr, loader, "9107", default);
+        c.Db.ChangeTracker.Clear();
+        var third = await c.Hh.ImportAllAsync(c.Hr, default);
+        Assert.Equal((1, 0), (third.Imported, third.Skipped));
+        Assert.Equal(VacancySource.HeadHunter, (await HhVacancyAsync(c, "9108")).Source);
+
+        // Архивную снова опубликовали на HH — вернулась из архива, описание подтянулось из карточки HH.
+        f.HhVacancies["9103"].State = "active";
+        c.Db.ChangeTracker.Clear();
+        var republished = await c.Hh.ImportAllAsync(c.Hr, default);
+        Assert.Equal((0, 1, 1), (republished.Imported, republished.Updated, republished.StatusChanged));
+        var guard = await HhVacancyAsync(c, "9103");
+        Assert.Equal((VacancyStatus.Open, (DateTimeOffset?)null), (guard.Status, guard.ArchivedAt));
+        Assert.NotNull(guard.Description);
+    }
+
+    [PostgresFact]
+    public async Task Refresh_from_hh_without_managers_list_busy_or_disconnected()
+    {
+        var c = await StartAsync();
+        using var _ = c.Scope;
+        c.Fake.Managers.Add(("m2", "Второй менеджер", true));
+        c.Fake.HhVacancies["9102"] = new FakeHhVacancy("Бухгалтер", "Ташкент") { Manager = "m2", State = "archived" };
+        c.Fake.HhVacancies["9103"] = new FakeHhVacancy("Охранник", "Ташкент") { State = "archived" };
+
+        // Список менеджеров не дали — архив только подключённого менеджера, без ошибки.
+        c.Fake.ManagersForbidden = true;
+        var result = await c.Hh.ImportAllAsync(c.Hr, default);
+        Assert.Equal((2, 1, 1, 0), (result.Imported, result.ImportedArchived, result.Managers, result.Errors));
+        Assert.True(await c.Db.Vacancies.AnyAsync(v => v.HhVacancyId == "9103"));
+        Assert.False(await c.Db.Vacancies.AnyAsync(v => v.HhVacancyId == "9102"));
+
+        // Обновление уже идёт (сверка по расписанию) — вторая не запускается, понятный ответ.
+        HoldVacancyLock(true);
+        try
+        {
+            var busy = await Assert.ThrowsAsync<FieldConflictException>(() => c.Hh.ImportAllAsync(c.Hr, default));
+            Assert.Contains("уже обновляются", busy.Message);
+        }
+        finally
+        {
+            HoldVacancyLock(false);
+        }
+
+        // Без права «Подбор: управление» — нельзя; HH отключили — понятная ошибка, а не пустой результат.
+        await Assert.ThrowsAsync<FieldForbiddenException>(() => c.Hh.ImportAllAsync(c.Hr with { CanManage = false }, default));
+        await c.Hh.DisconnectAsync(c.Hr, default);
+        c.Db.ChangeTracker.Clear();
+        var off = await Assert.ThrowsAsync<FieldValidationException>(() => c.Hh.ImportAllAsync(c.Hr, default));
+        Assert.Contains("не подключён", off.Message);
     }
 }

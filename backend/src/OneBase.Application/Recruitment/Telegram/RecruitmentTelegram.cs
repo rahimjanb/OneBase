@@ -101,8 +101,9 @@ public sealed class RecruitmentRouteClaim(IAppDbContext db) : ITelegramRouteClai
 
 /// <summary>
 /// Обработчик подразделения HR: личный чат — диалог с кандидатом (кандидат заводится или находится по подтверждённому Telegram ID, сообщение
-/// и вложение-резюме сохраняются сразу, код вакансии — отклик на неё), затем ход AI-рекрутера, если в диалоге отвечает AI. Группа —
-/// только лиды: пост «ищу работу» в группе-источнике или ответ на публикацию вакансии (незнакомым OneBase сам не пишет).
+/// и вложение-резюме сохраняются сразу, код вакансии — отклик на неё), затем ход AI-рекрутера, если в диалоге отвечает AI. Группа и
+/// канал — только лиды: пост «ищу работу» в группе-источнике или ответ на публикацию вакансии; там AI не отвечает никогда (незнакомым
+/// OneBase сам не пишет). Боты и служебный чат Telegram — пропускаются целиком.
 /// </summary>
 public sealed class RecruitmentTelegramHandler(
     IAppDbContext db,
@@ -119,7 +120,8 @@ public sealed class RecruitmentTelegramHandler(
 
     public async Task HandleAsync(TelegramIncoming m, TelegramRoute route, CancellationToken ct)
     {
-        if (m.FromBot || m.FromUserId is null && !m.Outgoing)
+        // Рекрутер говорит только с людьми: боты и служебный чат Telegram (коды входа) — ни кандидата, ни диалога, ни ответа.
+        if (m.FromBot || m.FromUserId is null && !m.Outgoing || TelegramRules.IsServiceChat(m.Chat))
         {
             return;
         }

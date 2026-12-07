@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  avatarTone, hiredProgress, initials, matchesQuery, matchesSource, matchesStatus, navBadge, navCaption, parseSource, parseStatus, salaryFull, salaryShort,
+  avatarTone, hhImportLines, hiredProgress, initials, matchesQuery, matchesSource, matchesStatus, navBadge, navCaption, parseSource, parseStatus, salaryFull, salaryShort,
   shortName, sortVacancies, statusCounts,
 } from "./recruitment-view.ts";
 
@@ -93,3 +93,21 @@ test("рекрутер: инициалы, короткое имя, постоя�
   assert.deepEqual(hiredProgress(3, 2), { pct: 100, done: true });
   assert.deepEqual(hiredProgress(0, 0), { pct: 0, done: false });
 });
+
+test("итог «Обновить из HH»: новые, закрытые, связанные, пропущенные и ошибки", () => {
+  const base = { found: 0, imported: 0, importedArchived: 0, linked: 0, existing: 0, updated: 0, statusChanged: 0, skipped: 0, errors: 0, managers: 1, lastError: null, skippedTitles: [] };
+  assert.deepEqual(hhImportLines(base), { tone: "ok", lines: [{ text: "На HH нет вакансий, доступных подключённому аккаунту." }] });
+  // Повторное нажатие: всё уже есть — одна строка.
+  assert.deepEqual(hhImportLines({ ...base, found: 12, existing: 12 }).lines, [{ text: "Вакансий на HH: {n} — все уже в OneBase, новых нет.", vars: { n: 12 } }]);
+  const full = hhImportLines({ ...base, found: 20, imported: 9, importedArchived: 6, linked: 1, existing: 8, updated: 1, statusChanged: 1, skipped: 2,
+    skippedTitles: ["Грузчик, Ташкент", "Грузчик, Ташкент"] });
+  assert.equal(full.tone, "warn");
+  assert.deepEqual(full.lines.map((l) => l.vars), [
+    { n: 20 }, { n: 9, closed: 6 }, { n: 1 }, { n: 8 }, { n: 2 }, { n: 2, titles: "Грузчик, Ташкент" },
+  ]);
+  const failed = hhImportLines({ ...base, found: 3, imported: 3, errors: 1, lastError: "HH ответил 503." });
+  assert.equal(failed.tone, "bad");
+  assert.deepEqual(failed.lines.at(-1)?.vars, { n: 1, error: "HH ответил 503." });
+  assert.equal(failed.lines[1].text, "Новых: {n}.");
+});
+

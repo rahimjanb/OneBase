@@ -136,7 +136,12 @@ public class RecruitmentHhRunnerTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal(2, searches.Count);
         Assert.Contains(searches, s => s.Contains("text=Системный администратор&text.logic=all&text.field=title") && s.Contains("area=2759"));
         Assert.Contains(searches, s => s.Contains("text=Инженер техподдержки") && s.Contains("area=97"));
-        Assert.All(searches, s => Assert.DoesNotContain("date_from", s)); // первый проход — без ограничения по дате
+        // Первый проход — только свежие (07.12): обновлённые за 60 дней и с допущенными статусами поиска работы; статус — в выдаче.
+        var freshFrom = DateTimeOffset.UtcNow.AddDays(-60).ToOffset(TimeSpan.FromHours(5)).ToString("yyyy-MM-dd");
+        Assert.All(searches, s => Assert.Contains($"date_from={freshFrom}T", s));
+        Assert.All(searches, s => Assert.Contains("job_search_status=active_search&job_search_status=looking_for_offers&job_search_status=has_job_offer", s));
+        Assert.All(searches, s => Assert.Contains("with_job_search_status=true", s));
+        Assert.All(searches, s => Assert.DoesNotContain("not_looking_for_job", s));
         Assert.DoesNotContain(searches, s => s.Contains("Водитель") || s.Contains("бухгалтер")); // выключенная и неоткрытая — не ищутся
 
         // Один человек — одна карточка, на каждую вакансию — своё соответствие.
@@ -171,6 +176,35 @@ public class RecruitmentHhRunnerTests(DataManagerDb fixture) : IClassFixture<Dat
         var byHr = await c.Runner.StartAsync(c.Hr.UserId, c.A, default);
         await c.Runner.ExecuteAsync(byHr.Id, default);
         Assert.Contains("text=Active Directory&text.logic=all&text.field=skills", Assert.Single(Searches(c.Fake, sent)));
+    }
+
+    [PostgresFact]
+    public async Task Stale_resumes_and_people_not_looking_for_a_job_are_not_taken_from_the_search()
+    {
+        using var c = await StartAsync();
+        // HH всё же вернул: s1 — «Не ищет работу», s2 — резюме обновлялось 5 месяцев назад. Оба не заводятся.
+        c.Fake.ResumeJobStatus["s1"] = "not_looking_for_job";
+        c.Fake.ResumeUpdatedAt["s2"] = DateTimeOffset.UtcNow.AddDays(-150).ToOffset(TimeSpan.FromHours(5)).ToString("yyyy-MM-dd'T'HH:mm:sszzz").Remove(22, 1);
+        await c.Runner.TickAsync(default);
+        Assert.Equal(0, await c.Db.HhProspects.CountAsync());
+
+        // HR расширил срок до 180 дней — s2 подходит; «не ищет» — по-прежнему нет. Статус поиска работы сохранён у человека и резюме.
+        await c.Store.SaveSettingsAsync(c.Hr, new HhSearchSettingsInput(MaxResumeAgeDays: 180), default);
+        c.Db.ChangeTracker.Clear(); // настройки и запуск — разные запросы
+        var run = await c.Runner.StartAsync(c.Hr.UserId, c.A, default);
+        await c.Runner.ExecuteAsync(run.Id, default);
+        var person = await c.Db.HhProspects.AsNoTracking().SingleAsync();
+        Assert.Equal(("active_search", "active_search"), (person.JobSearchStatus, (await c.Db.HhProspectResumes.AsNoTracking().SingleAsync()).JobSearchStatus));
+        Assert.Contains($"date_from={DateTimeOffset.UtcNow.AddDays(-180).ToOffset(TimeSpan.FromHours(5)):yyyy-MM-dd}T", Uri.UnescapeDataString(c.Fake.ResumeQueries[^1]));
+
+        // Срок — от 7 до 180 дней; «не ищет работу» допустить нельзя, пустой список — тоже.
+        await Assert.ThrowsAsync<FieldValidationException>(() => c.Store.SaveSettingsAsync(c.Hr, new HhSearchSettingsInput(MaxResumeAgeDays: 365), default));
+        await Assert.ThrowsAsync<FieldValidationException>(() => c.Store.SaveSettingsAsync(c.Hr,
+            new HhSearchSettingsInput(JobSearchStatuses: ["active_search", "not_looking_for_job"]), default));
+        await Assert.ThrowsAsync<FieldValidationException>(() => c.Store.SaveSettingsAsync(c.Hr, new HhSearchSettingsInput(JobSearchStatuses: []), default));
+        var view = await c.Store.SettingsViewAsync(c.Hr, default);
+        Assert.Equal(180, view.MaxResumeAgeDays);
+        Assert.Equal(["active_search", "looking_for_offers", "has_job_offer"], view.JobSearchStatuses!);
     }
 
     [PostgresFact]

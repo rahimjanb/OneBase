@@ -713,6 +713,12 @@ public static class VacancyHhEventKinds
     public const string ClosedOnHh = "closed_on_hh";
     public const string CloseFailed = "close_failed";
     public const string Error = "error";
+
+    /// <summary>Вакансия OneBase связана с новой вакансией HH при импорте: то же название и город.</summary>
+    public const string Linked = "linked";
+
+    /// <summary>Вакансия HH не импортирована: в OneBase уже есть похожие, какая из них она — неясно.</summary>
+    public const string Skipped = "skipped";
 }
 
 /// <summary>

@@ -28,7 +28,9 @@ public sealed record HhSearchSettingsInput(
     int? RetentionDays = null,
     IReadOnlyList<string>? CompanyProducts = null,
     IReadOnlyList<string>? CompanyChannels = null,
-    string? CompanyModel = null);
+    string? CompanyModel = null,
+    int? MaxResumeAgeDays = null,
+    IReadOnlyList<string>? JobSearchStatuses = null);
 
 /// <summary>Поиск HH по вакансии (ввод HR): участвует, приоритетная, веса критериев, свой порог, свой запрос поиска (null — не менять).</summary>
 public sealed record HhVacancySearchInput(bool? Enabled = null, bool? Priority = null, IReadOnlyDictionary<string, int>? Weights = null, int? MinScore = null,
@@ -254,7 +256,7 @@ public static class HhSearchRules
             throw new FieldValidationException("Вакансия HH для «похожих резюме» — числовой ID.");
         }
 
-        return q with { Texts = texts, Areas = areas, Experience = experience, ProfessionalRoles = roles, DateFrom = null };
+        return q with { Texts = texts, Areas = areas, Experience = experience, ProfessionalRoles = roles, DateFrom = null, JobSearchStatuses = null };
     }
 
     public static string QueryJson(HhResumeQuery q) => JsonSerializer.Serialize(q, Json);
@@ -314,6 +316,7 @@ public static class HhSearchRules
         ["aiPerDay"] = new(0, 1000),
         ["notifyMinScore"] = new(0, 100),
         ["retentionDays"] = new(7, 365),
+        ["maxResumeAgeDays"] = new(7, 180),
     };
 
     public static int InRange(string name, int value, string label)

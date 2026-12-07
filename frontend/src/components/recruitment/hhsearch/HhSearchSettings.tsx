@@ -36,6 +36,7 @@ const NUMBERS: [keyof SettingsInput, string, string?][] = [
   ["aiPerDay", "AI-анализов в сутки"],
   ["notifyMinScore", "Уведомлять о кандидатах от, %"],
   ["retentionDays", "Хранить найденных (не в базе), дней"],
+  ["maxResumeAgeDays", "Резюме обновлено не позже, дней", "старше — не ищем и контакты не открываем"],
 ];
 
 const FIELDS: [string, string][] = [
@@ -75,7 +76,11 @@ export function HhSearchSettingsView() {
 
   const apply = (x: SearchSettings) => {
     setS(x);
-    setForm(Object.fromEntries(NUMBERS.map(([k]) => [k, x[k as keyof SearchSettings]]).concat([["enabled", x.enabled], ["notifyNew", x.notifyNew]])) as SettingsInput);
+    setForm(
+      Object.fromEntries(
+        NUMBERS.map(([k]) => [k, x[k as keyof SearchSettings]]).concat([["enabled", x.enabled], ["notifyNew", x.notifyNew], ["jobSearchStatuses", x.jobSearchStatuses]]),
+      ) as SettingsInput,
+    );
   };
   const reload = useCallback(async () => {
     const [settings, list, history, journal] = await Promise.all([hhSearchApi.settings(), hhSearchApi.vacancies(), hhSearchApi.runs(), hhSearchApi.openings()]);
@@ -178,6 +183,30 @@ export function HhSearchSettingsView() {
             <input type="checkbox" className="size-4 accent-[var(--color-accent)]" disabled={!manage} checked={!!form.notifyNew} onChange={(e) => setForm({ ...form, notifyNew: e.target.checked })} />
             {t("Уведомлять HR о новых кандидатах")}
           </label>
+          <fieldset className="sm:col-span-2 lg:col-span-3">
+            <legend className="mb-1.5 text-[13px] font-medium text-ink-2">{t("Ищем и открываем контакты, если на HH стоит")}</legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {(s.jobSearchStatusOptions ?? []).map((o) => (
+                <label key={o.code} className={`flex items-center gap-2 text-sm ${o.selectable ? "" : "text-ink-4"}`}>
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-[var(--color-accent)]"
+                    disabled={!manage || !o.selectable}
+                    checked={o.selectable && (form.jobSearchStatuses ?? []).includes(o.code)}
+                    onChange={(e) => {
+                      const current = form.jobSearchStatuses ?? [];
+                      setForm({ ...form, jobSearchStatuses: e.target.checked ? [...current, o.code] : current.filter((c) => c !== o.code) });
+                    }}
+                  />
+                  {t(o.label)}
+                  {!o.selectable && <span className="text-[12px]">{t("— никогда")}</span>}
+                </label>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[12px] text-ink-3">
+              {t("Платные контакты HH открываются только у тех, кто правда ищет работу: резюме обновлялось не раньше срока выше и статус — из отмеченных. Иначе OneBase не откроет контакт и ничего не спишет.")}
+            </p>
+          </fieldset>
         </div>
         {manage && (
           <div className="mt-4 flex gap-2">

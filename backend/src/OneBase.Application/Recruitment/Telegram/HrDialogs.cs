@@ -116,7 +116,7 @@ public sealed class HrDialogService(
     public async Task<int> UnreadDialogsAsync(RecruitmentContext ctx, CancellationToken ct)
     {
         Read(ctx);
-        var conversations = db.TelegramConversations.Where(c => c.Department == TelegramDepartments.Hr && c.ChatType == TelegramChatType.Private).Select(c => c.Id);
+        var conversations = db.TelegramConversations.Where(c => c.Department == TelegramDepartments.Hr && c.ChatType == TelegramChatType.Private).PeopleOnly(db).Select(c => c.Id);
         return await (from m in db.TelegramConversationMessages.AsNoTracking()
                           .Where(m => conversations.Contains(m.ConversationId) && m.Direction == TelegramMessageDirection.In)
                       join r in db.DialogReads.AsNoTracking().Where(r => r.UserId == ctx.UserId) on m.ConversationId equals r.ConversationId into reads
@@ -130,6 +130,7 @@ public sealed class HrDialogService(
     {
         Read(ctx);
         var rows = await (from c in db.TelegramConversations.AsNoTracking().Where(c => c.Department == TelegramDepartments.Hr && c.ChatType == TelegramChatType.Private)
+                              .PeopleOnly(db)
                           join candidate in db.Candidates.AsNoTracking() on c.RelatedId equals (Guid?)candidate.Id into candidates
                           from candidate in candidates.DefaultIfEmpty()
                           join chat in db.TelegramChats.AsNoTracking() on new { c.AccountId, c.PeerId } equals new { chat.AccountId, chat.PeerId } into chats

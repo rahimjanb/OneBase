@@ -57,6 +57,13 @@ public sealed class RecruitmentHhController(RecruitmentService recruitment, HhSe
     [HttpPut("import")]
     public async Task<HhStatus> Import(HhImportInput input, CancellationToken ct) => await hh.SaveImportAsync(await ConnectionContextAsync(ct), input, ct);
 
+    /// <summary>
+    /// «Обновить из HH» (список вакансий, HR): все вакансии компании на HH — опубликованные и архив доступных менеджеров — в общий список без дублей.
+    /// Уже идёт — 409.
+    /// </summary>
+    [HttpPost("vacancies/import")]
+    public Task<IActionResult> ImportAll(CancellationToken ct) => Run(async () => Ok(await hh.ImportAllAsync(await ContextAsync(ct), ct)));
+
     /// <summary>«Закрыть и на HH»: перенести вакансию в архив HH. confirmed — только если HH ответил «готово».</summary>
     [HttpPost("vacancies/{vacancyId:guid}/close")]
     public Task<IActionResult> CloseOnHh(Guid vacancyId, CancellationToken ct) => Run(async () => Ok(await hh.CloseOnHhAsync(await ContextAsync(ct), vacancyId, ct)));

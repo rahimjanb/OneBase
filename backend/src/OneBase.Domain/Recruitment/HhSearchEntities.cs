@@ -48,6 +48,12 @@ public class HhSearchSettings
     /// <summary>Сколько дней хранить найденных, но не добавленных в базу людей после последнего появления в выдаче.</summary>
     public int RetentionDays { get; set; } = 90;
 
+    /// <summary>Свежесть резюме (07.12): ищем и открываем контакты только у резюме, обновлённых не раньше стольких дней назад.</summary>
+    public int MaxResumeAgeDays { get; set; } = 60;
+
+    /// <summary>Статусы поиска работы на HH, при которых ищем и открываем контакты (коды через запятую; «не ищет» — никогда).</summary>
+    public string JobSearchStatuses { get; set; } = "active_search,looking_for_offers,has_job_offer";
+
     public DateTimeOffset? LastRunAt { get; set; }
     public DateTimeOffset? LastSuccessAt { get; set; }
 
@@ -195,6 +201,10 @@ public class HhProspect : Entity
     public int? ExperienceMonths { get; set; }
     public string? EducationLevel { get; set; }
     public DateTimeOffset? HhUpdatedAt { get; set; }
+
+    /// <summary>Статус поиска работы на HH из последнего полученного резюме (null — HH не сообщил).</summary>
+    public string? JobSearchStatus { get; set; }
+
     public DateTimeOffset FirstFoundAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
 
@@ -228,6 +238,10 @@ public class HhProspectResume : Entity
     public string? EducationLevel { get; set; }
     public DateTimeOffset? HhCreatedAt { get; set; }
     public DateTimeOffset? HhUpdatedAt { get; set; }
+
+    /// <summary>Статус поиска работы на HH (job_search_status) — последний полученный с этим резюме; null — HH не сообщил.</summary>
+    public string? JobSearchStatus { get; set; }
+
     public string? SiteUrl { get; set; }
     public string? ApiUrl { get; set; }
     public string? PdfUrl { get; set; }

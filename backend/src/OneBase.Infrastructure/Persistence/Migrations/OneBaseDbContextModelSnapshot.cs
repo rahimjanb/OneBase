@@ -13347,6 +13347,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("HhUpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("JobSearchStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -13491,6 +13495,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("HhUpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("JobSearchStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
@@ -13660,11 +13668,19 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<int>("IntervalMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<string>("JobSearchStatuses")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<DateTimeOffset?>("LastRunAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("LastSuccessAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("MaxResumeAgeDays")
+                        .HasColumnType("integer");
 
                     b.Property<int>("MinScore")
                         .HasColumnType("integer");

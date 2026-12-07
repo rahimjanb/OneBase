@@ -102,6 +102,48 @@ public class RecruitmentHhContactsTests(DataManagerDb fixture) : IClassFixture<D
         return new Ctx(scope, db, hr, hr with { CanOpenHhContacts = true }, store, Contacts(db, hh), fake, vacancy.Id, s1.ProspectId, s2.ProspectId, Fresh);
     }
 
+    /// <summary>То же резюме, но с другой датой обновления (дней назад) и статусом поиска работы — как его прислал бы HH при следующем поиске.</summary>
+    private static HhResumeData Seen(string id, int daysAgo, string? status) =>
+        (HhResumeData)Parse.Invoke(null, [JsonSerializer.SerializeToElement(FakeHh.FoundResume(id, false, false,
+            updatedAt: DateTimeOffset.UtcNow.AddDays(-daysAgo).ToOffset(TimeSpan.FromHours(5)).ToString("yyyy-MM-dd'T'HH:mm:sszzz").Remove(22, 1), jobStatus: status)), false])!;
+
+    [PostgresFact]
+    public async Task Contacts_are_not_opened_when_the_resume_is_stale_or_the_person_is_not_looking_for_a_job()
+    {
+        using var c = await StartAsync();
+
+        // s1 на HH поставил «Не ищет работу» — окно подтверждения объясняет, открыть нельзя, в HH ничего не уходит.
+        await c.Store.UpsertFoundAsync(Seen("s1", 3, "not_looking_for_job"), c.A, null, 1, default);
+        c.Db.ChangeTracker.Clear();
+        var quote = await c.Contacts.QuoteAsync(c.Manager, c.S1, c.A, default);
+        Assert.Equal((false, "not_looking", "not_looking_for_job"), (quote.CanOpen, quote.Freshness, quote.JobSearchStatus));
+        Assert.Contains("«Не ищет работу»", quote.Blocked);
+        var refused = await Assert.ThrowsAsync<FieldValidationException>(() => c.Contacts.OpenAsync(c.Manager, c.S1, c.A, default));
+        Assert.Contains("ничего не списано", refused.Message);
+
+        // s2: резюме обновлялось 150 дней назад (5 месяцев) — дольше 60 дней: не открываем, в окне — дата и срок.
+        await c.Store.UpsertFoundAsync(Seen("s2", 150, "active_search"), c.A, null, 2, default);
+        c.Db.ChangeTracker.Clear();
+        quote = await c.Contacts.QuoteAsync(c.Manager, c.S2, c.A, default);
+        Assert.Equal((false, "stale", 60), (quote.CanOpen, quote.Freshness, quote.MaxResumeAgeDays));
+        Assert.Contains("150 дн. назад", quote.Blocked);
+        await Assert.ThrowsAsync<FieldValidationException>(() => c.Contacts.OpenAsync(c.Manager, c.S2, c.A, default));
+        Assert.Equal((0, 0), (ContactRequests(c.Fake, "s1"), ContactRequests(c.Fake, "s2")));
+        Assert.False(await c.Db.HhContactOpenings.AnyAsync());
+
+        // Список и карточка показывают то же: «не ищет» и «устарело».
+        var page = await c.Scope.ServiceProvider.GetRequiredService<HhProspects>().ListAsync(c.Hr, new HhProspectQuery(), default);
+        Assert.Equal(("not_looking", "stale"), (page.Items.Single(i => i.Id == c.S1).Freshness, page.Items.Single(i => i.Id == c.S2).Freshness));
+
+        // Резюме обновили месяц назад и он снова ищет работу — можно (после подтверждения HR).
+        await c.Store.UpsertFoundAsync(Seen("s1", 30, "looking_for_offers"), c.A, null, 1, default);
+        c.Db.ChangeTracker.Clear();
+        quote = await c.Contacts.QuoteAsync(c.Manager, c.S1, c.A, default);
+        Assert.Equal((true, "fresh"), (quote.CanOpen, quote.Freshness));
+        Assert.Equal("Opened", (await c.Contacts.OpenAsync(c.Manager, c.S1, c.A, default)).Status);
+        Assert.Equal(1, ContactRequests(c.Fake, "s1"));
+    }
+
     private static int ContactRequests(FakeHh fake, string id) => fake.Requests.Count(r => r.Url.Contains($"/resumes/{id}?with_contact=", StringComparison.Ordinal));
 
     [PostgresFact]

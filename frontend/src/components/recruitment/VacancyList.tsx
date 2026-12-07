@@ -17,6 +17,7 @@ import {
   Globe,
   Layers,
   Plus,
+  RefreshCw,
   RotateCw,
   Search,
   SlidersHorizontal,
@@ -30,8 +31,10 @@ import { ArchiveBadge, CloseVacancyDialog, HhSyncCell, SourceBadge } from "@/com
 import { useT } from "@/i18n/client";
 import { hhIntegrationPath } from "@/lib/integrations";
 import { day, recruitmentApi, vacancyStatusLabel, when, type RecruitmentContext, type VacancyRow, type VacancyStatus } from "@/lib/recruitment";
+import { hhApi } from "@/lib/recruitment-flow";
 import {
   avatarTone,
+  hhImportLines,
   hiredProgress,
   initials,
   matchesQuery,
@@ -118,6 +121,26 @@ export function NewVacancyButton({ round = false }: { round?: boolean }) {
     >
       <Plus aria-hidden className="size-4 text-white" />
       <span className="text-[13px] font-semibold text-white">{t("Новая вакансия")}</span>
+    </button>
+  );
+}
+
+/** «Обновить из HH»: все вакансии компании с hh.uz — опубликованные и архив — в общий список; дубли не создаются. */
+function HhRefreshButton({ busy, onClick, mobile = false }: { busy: boolean; onClick: () => void; mobile?: boolean }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      aria-busy={busy}
+      title={t("Загрузить все вакансии компании с hh.uz — опубликованные и архив. Уже загруженные не повторяются.")}
+      className={`flex shrink-0 items-center gap-2 border border-line bg-surface font-semibold text-ink-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 ${
+        mobile ? "-mt-1.5 h-9 w-fit rounded-[10px] px-3 text-[12px]" : "h-10 rounded-[10px] px-3.5 text-[13px]"
+      }`}
+    >
+      <RefreshCw aria-hidden className={`size-4 ${busy ? "animate-spin" : ""}`} />
+      {t(busy ? "Обновляем из HH…" : "Обновить из HH")}
     </button>
   );
 }
@@ -588,7 +611,8 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
   const [departmentsOpen, setDepartmentsOpen] = useState(false);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [closing, setClosing] = useState<VacancyRow | null>(null);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; warn?: boolean; text: string } | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -673,6 +697,23 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
     }
   };
 
+  // «Обновить из HH»: импорт на сервере (без дублей), итог — строкой над списком, список перечитываем.
+  const importFromHh = async () => {
+    setImporting(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const { tone, lines } = hhImportLines(await hhApi.importAll());
+      setNotice({ ok: tone !== "bad", warn: tone === "warn", text: lines.map((l) => t(l.text, l.vars)).join("\n") });
+      await load();
+      refreshRecruitingNav();
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
   // Меню по месту: строка списка может смениться (обновление) — тогда закрываем.
   const menuRow = menu ? rows?.find((r) => r.id === menu.id) : null;
   useLayoutEffect(() => {
@@ -749,7 +790,8 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
           <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-ink-3" />
         </label>
         {ctx.canManage && (
-          <div className="order-2 ml-auto @min-[1000px]:order-4">
+          <div className="order-2 ml-auto flex items-center gap-2.5 @min-[1000px]:order-4">
+            <HhRefreshButton busy={importing} onClick={() => void importFromHh()} />
             <NewVacancyButton />
           </div>
         )}
@@ -773,6 +815,7 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
             </button>
           ))}
         </div>
+        {ctx.canManage && <HhRefreshButton busy={importing} onClick={() => void importFromHh()} mobile />}
         {department && (
           <button
             type="button"
@@ -785,8 +828,11 @@ export function VacanciesView({ ctx }: { ctx: RecruitmentContext }) {
       </div>
 
       {notice && (
-        <div role="status" className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${notice.ok ? "border-ok/25 bg-ok-soft" : "border-bad/25 bg-bad-soft"}`}>
-          <p className={`min-w-0 flex-1 text-[13px] ${notice.ok ? "text-ok" : "text-bad"}`}>{t(notice.text)}</p>
+        <div
+          role="status"
+          className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${notice.warn ? "border-warn/25 bg-warn-soft" : notice.ok ? "border-ok/25 bg-ok-soft" : "border-bad/25 bg-bad-soft"}`}
+        >
+          <p className={`min-w-0 flex-1 whitespace-pre-line text-[13px] ${notice.warn ? "text-ink-2" : notice.ok ? "text-ok" : "text-bad"}`}>{t(notice.text)}</p>
           <button type="button" onClick={() => setNotice(null)} className="text-[13px] font-semibold text-ink-3 hover:text-ink">
             {t("Закрыть")}
           </button>
