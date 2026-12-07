@@ -56,6 +56,9 @@ export type HrConversation = {
 
 export type PublicationChat = { id: string; title: string; username: string | null; type: string; canSend: boolean; reason: string | null };
 
+/** Группы и каналы номера HR: когда список загружался из Telegram (null — ни разу), сколько диалогов загружено, работает ли клиент номера. */
+export type PublicationChats = { chats: PublicationChat[]; syncedAt: string | null; dialogs: number; online: boolean };
+
 export type Publication = {
   id: string;
   vacancyId: string;
@@ -379,7 +382,9 @@ export const recruitmentTelegramApi = {
   conversation: (id: string) => bff<HrConversation>(`${tg}/conversations/${id}`),
   send: (id: string, text: string, clientKey: string) => bff<HrConversation>(`${tg}/conversations/${id}/messages`, body("POST", { text, clientKey })),
   mode: (id: string, mode: "Ai" | "Manual") => bff<HrConversation>(`${tg}/conversations/${id}/mode`, body("PUT", { mode })),
-  chats: (accountId: string) => bff<PublicationChat[]>(`${tg}/accounts/${accountId}/chats`),
+  chats: (accountId: string) => bff<PublicationChats>(`${tg}/accounts/${accountId}/chats`),
+  /** «Обновить список групп»: диалоги номера заново из Telegram (только чтение, не чаще раза в минуту). */
+  syncChats: (accountId: string) => bff<PublicationChats>(`${tg}/accounts/${accountId}/chats/sync`, body("POST")),
   template: (vacancyId: string, accountId: string) => bff<{ text: string }>(`${tg}/vacancies/${vacancyId}/template${qs({ accountId })}`),
   publications: (vacancyId?: string) => bff<Publication[]>(`${tg}/publications${qs({ vacancyId })}`),
   publish: (input: { vacancyId: string; accountId: string; chatIds: string[]; text: string; scheduledAt: string | null }) =>

@@ -80,7 +80,11 @@ public sealed class RecruitmentTelegramController(RecruitmentService recruitment
     public async Task<HrConversation> Mode(Guid id, ModeInput input, CancellationToken ct) => await telegram.SetModeAsync(await ContextAsync(ct), id, input.Mode, ct);
 
     [HttpGet("accounts/{accountId:guid}/chats")]
-    public async Task<IReadOnlyList<PublicationChat>> Chats(Guid accountId, CancellationToken ct) => await telegram.PublicationChatsAsync(await ContextAsync(ct), accountId, ct);
+    public async Task<PublicationChats> Chats(Guid accountId, CancellationToken ct) => await telegram.PublicationChatsAsync(await ContextAsync(ct), accountId, ct);
+
+    /// <summary>«Обновить список групп»: диалоги номера HR заново из Telegram (только чтение).</summary>
+    [HttpPost("accounts/{accountId:guid}/chats/sync")]
+    public async Task<PublicationChats> SyncChats(Guid accountId, CancellationToken ct) => await telegram.SyncPublicationChatsAsync(await ContextAsync(ct), accountId, ct);
 
     [HttpGet("vacancies/{vacancyId:guid}/template")]
     public async Task<IActionResult> Template(Guid vacancyId, [FromQuery] Guid accountId, CancellationToken ct) =>

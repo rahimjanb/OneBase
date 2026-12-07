@@ -29,6 +29,12 @@ public sealed record ModeInput(TelegramConversationMode Mode);
 
 public sealed record PublicationChat(Guid Id, string Title, string? Username, string Type, bool CanSend, string? Reason);
 
+/// <summary>
+/// Группы и каналы номера HR для публикации и источников лидов: список из базы (его наполняет загрузка диалогов из Telegram), когда список
+/// загружался последний раз (null — ни разу), сколько всего диалогов загружено и работает ли клиент Telegram этого номера.
+/// </summary>
+public sealed record PublicationChats(IReadOnlyList<PublicationChat> Chats, DateTimeOffset? SyncedAt, int Dialogs, bool Online);
+
 public sealed record PublicationInput(Guid VacancyId, Guid AccountId, IReadOnlyList<Guid> ChatIds, string Text, DateTimeOffset? ScheduledAt);
 
 public sealed record PublicationView(Guid Id, Guid VacancyId, string VacancyCode, string ChatTitle, string Status, DateTimeOffset ScheduledAt, string? Link,
@@ -201,12 +207,41 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
 
     // ---------- Публикации вакансий ----------
 
-    public async Task<IReadOnlyList<PublicationChat>> PublicationChatsAsync(RecruitmentContext ctx, Guid accountId, CancellationToken ct)
+    public async Task<PublicationChats> PublicationChatsAsync(RecruitmentContext ctx, Guid accountId, CancellationToken ct)
     {
         Read(ctx);
         await EnsureHrAccountAsync(accountId, ct);
-        return await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId && c.Type != TelegramChatType.Private).OrderBy(c => c.Title)
+        var all = db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId);
+        var chats = await all.Where(c => c.Type != TelegramChatType.Private).OrderByDescending(c => c.CanSend).ThenBy(c => c.Title)
             .Select(c => new PublicationChat(c.Id, c.Title, c.Username, c.Type.ToString(), c.CanSend, c.CannotSendReason)).ToListAsync(ct);
+        return new PublicationChats(chats, await all.MaxAsync(c => c.SyncedAt, ct), await all.CountAsync(ct), gateway.LiveStatus(accountId)?.Online == true);
+    }
+
+    /// <summary>Не чаще раза в минуту: загрузка всех диалогов — тяжёлый запрос к Telegram.</summary>
+    public static readonly TimeSpan ChatsSyncCooldown = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// «Обновить список групп»: диалоги номера HR заново из Telegram (новые группы и каналы добавляются, причины «писать нельзя» обновляются,
+    /// пропавшие помечаются). Только чтение диалогов — никому не пишет. Ошибка Telegram — понятным текстом, список остаётся прежним.
+    /// </summary>
+    public async Task<PublicationChats> SyncPublicationChatsAsync(RecruitmentContext ctx, Guid accountId, CancellationToken ct)
+    {
+        Manage(ctx);
+        await EnsureHrAccountAsync(accountId, ct);
+        var last = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId).MaxAsync(c => c.SyncedAt, ct);
+        if (last is null || clock.GetUtcNow() - last >= ChatsSyncCooldown)
+        {
+            try
+            {
+                await TelegramChatSync.SyncAsync(db, gateway, accountId, clock.GetUtcNow(), ct);
+            }
+            catch (TelegramException ex)
+            {
+                throw new FieldValidationException($"Список групп из Telegram не загружен: {ex.Message}");
+            }
+        }
+
+        return await PublicationChatsAsync(ctx, accountId, ct);
     }
 
     /// <summary>Текст публикации по вакансии: должность, зарплата, город, условия, требования и как откликнуться (код вакансии — для маршрутизации ответа).</summary>

@@ -131,6 +131,10 @@ AI-рекрутер отвечает на языке и графике канд�
   HR получает исключение. Продажи этим не останавливаются.
 - **Публикации** — в группы и каналы, где состоит номер HR и может писать; текст из вакансии (кнопка «Переписать AI под аудиторию» — по
   желанию), сразу или по расписанию; ссылка на сообщение — если чат её даёт. Ответ на публикацию в группе — лид.
+  Список групп и каналов берётся из диалогов номера, загруженных из Telegram (при подключении и раз в час, пока клиент работает). На экране —
+  когда список загружен, сколько из них доступно для публикации, и кнопка «Обновить список групп» (`POST accounts/{id}/chats/sync`: только
+  чтение диалогов, не чаще раза в минуту; ошибка Telegram — текстом, прежний список остаётся). Список ни разу не загружался — загружается
+  сам при открытии экрана. Раньше любая ошибка загрузки показывалась как «номер HR не состоит ни в одной группе» (исправлено 07.12.2026).
 - **Источники и лиды** — группы, отмеченные источником: посты «ищу работу / ish qidiryapman / резюме» становятся лидами. Участники групп
   не выгружаются, **незнакомым OneBase сам не пишет**: написать человеку из лида — решение и действие HR.
 
@@ -589,7 +593,7 @@ AI Search оценивает найденного в HH человека не п
 `GET|PUT vacancies/{id}/interview-settings`, `POST applications/{id}/propose`; `GET exceptions`,
 `POST exceptions/{id}/resolve`; `GET|PUT settings`, `GET|PUT ai-settings` (собеседования, автооценка, распознавание сканов), `GET recruiters`
 (ИИ-рекрутеры для выбора у вакансии), `GET analytics`.
-`/api/hr/recruitment/telegram`: `accounts`, `conversations`, `conversations/{id}` (+ `messages`, `mode`), `accounts/{id}/chats`,
+`/api/hr/recruitment/telegram`: `accounts`, `conversations`, `conversations/{id}` (+ `messages`, `mode`), `accounts/{id}/chats` (+ `sync`),
 `vacancies/{id}/template`, `publications` (+ `cancel`), `sources`, `leads` (+ `convert`, `ignore`); экран диалогов — `GET dialogs/summary`,
 `GET dialogs?search=`, `GET dialogs/{id}` (лента, карточка кандидата, шаблоны; отмечает прочитанным), `POST dialogs/{id}/files` (multipart:
 `file`, `text`, `clientKey`), `POST dialogs/{id}/retry/{outgoingId}`, `POST dialogs/{id}/draft` (→ `{text}`, не отправляет), `POST dialogs/ask-admin`.

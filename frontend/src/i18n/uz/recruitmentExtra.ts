@@ -48,7 +48,6 @@ const recruitmentExtra: Record<string, string> = {
     "HR raqami ulanmagan. Administrator uni «Sozlamalar → Telegram»da ulaydi va «Bo'limlar: HR»ni tanlaydi.",
   "работает": "ishlayapti",
   "за сутки {n} из {limit}": "bir sutkada {limit} tadan {n}",
-  "Номер HR не состоит ни в одной группе или канале.": "HR raqami birorta guruh yoki kanalda yo'q.",
   "Группы, где состоит номер HR: посты «ищу работу» становятся лидами. Участники групп не выгружаются, незнакомым OneBase сам не пишет.":
     "HR raqami a'zo bo'lgan guruhlar: «ish qidiryapman» postlari lidga aylanadi. Guruh a'zolari yuklab olinmaydi, notanishlarga OneBase o'zi yozmaydi.",
   "лидов: {n}": "lidlar: {n}",
@@ -113,6 +112,18 @@ const recruitmentExtra: Record<string, string> = {
   "Собеседования · Подбор · OneBase": "Suhbatlar · Xodim tanlash · OneBase",
   "Аналитика подбора · Подбор · OneBase": "Xodim tanlash tahlili · Xodim tanlash · OneBase",
   "Вакансия · Подбор · OneBase": "Bo'sh o'rin · Xodim tanlash · OneBase",
+  // Публикации: список групп номера HR — когда загружен, «Обновить список групп» (07.12.2026)
+  "можно писать: {n} из {total}": "yozish mumkin: {total} tadan {n}",
+  "Обновить список групп": "Guruhlar ro'yxatini yangilash",
+  "Загружаем группы и каналы номера из Telegram…": "Raqamning guruh va kanallarini Telegramdan yuklayapmiz…",
+  "Список групп номера ещё не загружался из Telegram — нажмите «Обновить список групп».":
+    "Raqamning guruhlar ro'yxati hali Telegramdan yuklanmagan — «Guruhlar ro'yxatini yangilash» tugmasini bosing.",
+  "По данным Telegram на {when} номер HR не состоит ни в одной группе или канале. Вступили недавно — нажмите «Обновить список групп».":
+    "Telegram ma'lumotlariga ko'ra {when} holatida HR raqami birorta guruh yoki kanalda yo'q. Yaqinda qo'shilgan bo'lsangiz — «Guruhlar ro'yxatini yangilash» tugmasini bosing.",
+  "Список загружен из Telegram {when}.": "Ro'yxat Telegramdan yuklangan: {when}.",
+  "Список ещё не загружался из Telegram.": "Ro'yxat hali Telegramdan yuklanmagan.",
+  "Клиент Telegram этого номера сейчас не запущен — обновить список и опубликовать можно, когда он подключится.":
+    "Bu raqamning Telegram mijozi hozir ishlamayapti — ro'yxatni yangilash va e'lon qilish u ulanganda mumkin bo'ladi.",
 };
 
 export default recruitmentExtra;

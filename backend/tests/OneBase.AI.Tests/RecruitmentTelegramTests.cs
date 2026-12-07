@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using OneBase.Application.Field;
 using OneBase.Application.Recruitment;
 using OneBase.Application.Recruitment.Telegram;
 using OneBase.Application.Telegram;
@@ -217,6 +218,50 @@ public class RecruitmentTelegramTests(DataManagerDb fixture) : IClassFixture<Dat
     }
 
     [PostgresFact]
+    public async Task Hr_refreshes_the_group_list_from_telegram_and_sees_why_it_was_not_loaded()
+    {
+        var (scope, _, account, hr) = await StartAsync();
+        using var __ = scope;
+        var service = scope.ServiceProvider.GetRequiredService<RecruitmentTelegramService>();
+        var samarkand = new TelegramPeerRef(9177, TelegramChatType.Group, true, 77);
+        try
+        {
+            // Список загружен при подключении номера: группы и каналы без личных чатов, когда загружен, клиент работает.
+            var before = await service.PublicationChatsAsync(hr, account, default);
+            Assert.Contains(before.Chats, c => c.Title == "Работа в Ташкенте" && c.CanSend);
+            Assert.DoesNotContain(before.Chats, c => c.Type == "Private");
+            Assert.NotNull(before.SyncedAt);
+            Assert.True(before.Online);
+
+            // Номер вступил в новую группу — она появляется после «Обновить список групп»; чаще раза в минуту Telegram не спрашиваем.
+            fixture.Telegram.Dialogs.Add(new TelegramDialog(samarkand, "Вакансии Самарканд", "vakansii_samarkand", true));
+            Assert.DoesNotContain((await service.SyncPublicationChatsAsync(hr, account, default)).Chats, c => c.Title == "Вакансии Самарканд");
+            fixture.Clock.Now = DateTimeOffset.UtcNow + RecruitmentTelegramService.ChatsSyncCooldown + TimeSpan.FromSeconds(5);
+            var after = await service.SyncPublicationChatsAsync(hr, account, default);
+            Assert.Contains(after.Chats, c => c.Title == "Вакансии Самарканд" && c.CanSend);
+            Assert.True(after.SyncedAt > fixture.Clock.Now - TimeSpan.FromSeconds(1));
+
+            // Telegram не отвечает (клиент не подключён) — понятная ошибка вместо «не состоит ни в одной группе», прежний список на месте.
+            fixture.Clock.Now += TimeSpan.FromMinutes(5);
+            fixture.Telegram.Sessions.Remove(account);
+            var error = await Assert.ThrowsAsync<FieldValidationException>(() => service.SyncPublicationChatsAsync(hr, account, default));
+            Assert.StartsWith("Список групп из Telegram не загружен: ", error.Message);
+            var kept = await service.PublicationChatsAsync(hr, account, default);
+            Assert.Contains(kept.Chats, c => c.Title == "Вакансии Самарканд");
+            Assert.False(kept.Online);
+
+            // Обновлять список — только с правом управления подбором.
+            await Assert.ThrowsAnyAsync<Exception>(() => service.SyncPublicationChatsAsync(hr with { CanManage = false }, account, default));
+        }
+        finally
+        {
+            fixture.Telegram.Dialogs.RemoveAll(d => d.Peer == samarkand);
+            fixture.Telegram.Sessions.Add(account);
+            fixture.Clock.Now = null;
+        }
+    }
+
+    [PostgresFact]
     public async Task Vacancy_is_published_with_a_link_and_replies_and_job_posts_become_leads()
     {
         var (scope, db, account, hr) = await StartAsync();
@@ -224,7 +269,7 @@ public class RecruitmentTelegramTests(DataManagerDb fixture) : IClassFixture<Dat
         var vacancyId = await OpenVacancyAsync(scope.ServiceProvider, hr);
         var service = scope.ServiceProvider.GetRequiredService<RecruitmentTelegramService>();
         var chats = await service.PublicationChatsAsync(hr, account, default);
-        var group = chats.Single(c => c.Title == "Работа в Ташкенте");
+        var group = chats.Chats.Single(c => c.Title == "Работа в Ташкенте");
         var text = await service.TemplateAsync(hr, vacancyId, account, default);
         Assert.Contains("Водитель-экспедитор", text);
         Assert.Contains("@onebase_hr", text);

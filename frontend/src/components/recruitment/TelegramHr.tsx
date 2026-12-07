@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { Loader2, Send, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, RefreshCw, Send, Sparkles } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { Badge, Card, ErrorText, Label, textarea, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
@@ -14,7 +14,7 @@ import {
   type HrAccount,
   type Lead,
   type Publication,
-  type PublicationChat,
+  type PublicationChats,
   type Source,
 } from "@/lib/recruitment-flow";
 
@@ -58,7 +58,10 @@ export function PublicationsView({ ctx }: { ctx: RecruitmentContext }) {
   const [vacancies, setVacancies] = useState<VacancyRow[]>([]);
   const [accountId, setAccountId] = useState("");
   const [vacancyId, setVacancyId] = useState("");
-  const [chats, setChats] = useState<PublicationChat[]>([]);
+  const [chatList, setChatList] = useState<PublicationChats | null>(null);
+  const [chatsError, setChatsError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const autoSynced = useRef<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [audience, setAudience] = useState("jobs");
@@ -80,14 +83,40 @@ export function PublicationsView({ ctx }: { ctx: RecruitmentContext }) {
       setLeads(await api.leads("New"));
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // «Обновить список групп»: диалоги номера заново из Telegram. Ошибка — текстом над списком, прежний список остаётся.
+  const syncChats = async (id: string) => {
+    setSyncing(true);
+    setChatsError(null);
+    try {
+      setChatList(await api.syncChats(id));
+    } catch (e) {
+      setChatsError((e as Error).message);
+    } finally {
+      setSyncing(false);
+    }
+  };
   useEffect(() => {
-    if (accountId) api.chats(accountId).then(setChats, () => setChats([]));
-  }, [accountId]);
+    if (!accountId) return;
+    setChatList(null);
+    setChatsError(null);
+    api.chats(accountId).then(
+      (list) => {
+        setChatList(list);
+        // Список ни разу не загружался — загрузить сразу (у кого есть право управлять подбором).
+        if (list.syncedAt === null && ctx.canManage && autoSynced.current !== accountId) {
+          autoSynced.current = accountId;
+          void syncChats(accountId);
+        }
+      },
+      (e: Error) => setChatsError(e.message),
+    );
+  }, [accountId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (vacancyId && accountId) api.template(vacancyId, accountId).then((r) => setText(r.text), () => undefined);
   }, [vacancyId, accountId]);
 
-  const groups = useMemo(() => chats.filter((c) => c.type !== "Private"), [chats]);
+  const groups = useMemo(() => (chatList?.chats ?? []).filter((c) => c.type !== "Private"), [chatList]);
+  const writable = groups.filter((c) => c.canSend).length;
 
   return (
     <div className="space-y-4">
@@ -116,9 +145,29 @@ export function PublicationsView({ ctx }: { ctx: RecruitmentContext }) {
                 </select>
               </Label>
               <div>
-                <span className="mb-1 block text-xs font-medium text-ink-2">{t("Группы и каналы")}</span>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-ink-2">
+                    {t("Группы и каналы")}
+                    {chatList && groups.length > 0 && <span className="font-normal text-ink-3"> · {t("можно писать: {n} из {total}", { n: writable, total: groups.length })}</span>}
+                  </span>
+                  <button type="button" className="inline-flex items-center gap-1 text-xs text-accent-strong hover:underline disabled:opacity-50"
+                    disabled={syncing || !accountId} onClick={() => syncChats(accountId)}>
+                    {syncing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                    {t("Обновить список групп")}
+                  </button>
+                </div>
+                {chatsError && <p className="mb-1 rounded-lg bg-bad-soft px-2 py-1.5 text-xs text-bad">{t(chatsError)}</p>}
                 <ul className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-line p-2 text-sm">
-                  {groups.length === 0 && <li className="text-ink-3">{t("Номер HR не состоит ни в одной группе или канале.")}</li>}
+                  {!chatList && !chatsError && <li className="text-ink-3">{t("Загрузка…")}</li>}
+                  {chatList && groups.length === 0 && (
+                    <li className="text-ink-3">
+                      {syncing
+                        ? t("Загружаем группы и каналы номера из Telegram…")
+                        : chatList.syncedAt === null
+                          ? t("Список групп номера ещё не загружался из Telegram — нажмите «Обновить список групп».")
+                          : t("По данным Telegram на {when} номер HR не состоит ни в одной группе или канале. Вступили недавно — нажмите «Обновить список групп».", { when: when(chatList.syncedAt) })}
+                    </li>
+                  )}
                   {groups.map((c) => (
                     <li key={c.id}>
                       <label className={`flex items-center gap-2 ${c.canSend ? "" : "text-ink-3"}`}>
@@ -135,6 +184,12 @@ export function PublicationsView({ ctx }: { ctx: RecruitmentContext }) {
                     </li>
                   ))}
                 </ul>
+                {chatList && (
+                  <p className="mt-1 text-xs text-ink-3">
+                    {chatList.syncedAt ? t("Список загружен из Telegram {when}.", { when: when(chatList.syncedAt) }) : t("Список ещё не загружался из Telegram.")}
+                    {!chatList.online && ` ${t("Клиент Telegram этого номера сейчас не запущен — обновить список и опубликовать можно, когда он подключится.")}`}
+                  </p>
+                )}
               </div>
               <Label label="Когда" hint="Пусто — сразу. Время Ташкента.">
                 <input className={field} type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
