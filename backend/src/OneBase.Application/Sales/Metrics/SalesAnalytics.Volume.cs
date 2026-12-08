@@ -32,7 +32,7 @@ public sealed partial class SalesAnalytics
             var execution = plan is > 0 ? SalesMath.Ratio(fact, plan) : null;
             var forecastExecution = plan is > 0 && forecast is { } f ? SalesMath.Ratio(f, plan) : null;
             return new VolumeRow(id, name, SalesMath.Ratio(fact, totalKg), plan, fact, execution, forecast, forecastExecution, akbPlan, akb ?? 0,
-                akb is { } a && totalAkb > 0 ? (decimal)a / totalAkb : null, SalesMath.ExecutionLevelOf(execution), SalesMath.ForecastLevelOf(forecastExecution));
+                akb is { } a && totalAkb > 0 ? (decimal)a / totalAkb : null, SalesMath.ExecutionLevelOf(execution), ForecastLevel(forecastExecution));
         }
 
         var rows = byGroup.Select(g => g.Key)

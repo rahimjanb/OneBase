@@ -114,7 +114,7 @@ public sealed partial class SalesAnalytics
             stats.Tempo,
             FlagsOf(id),
             SalesMath.ExecutionLevelOf(execution),
-            SalesMath.ExecutionLevelOf(forecastExecution),
+            ForecastColor(forecastExecution),
             AgentAkbPlan(id, stats.Akb));
     }
 }

@@ -40,13 +40,14 @@ public static class SalesMath
         elapsedDays <= 0 ? null : fact / elapsedDays * daysInMonth;
 
     /// <summary>
-    /// Темп месяца для «Выполнения плана» — на той же базе дней, что прогноз (Forecast): ожидаемая доля плана к отчётному дню = прошедшие
-    /// дни ÷ дней в месяце (у закрытого месяца — 1), текущий темп = факт ÷ прошедшие дни, нужно в день = остаток плана ÷ оставшиеся дни.
-    /// Нужно в день — null, если плана нет, он уже выполнен, месяц закрыт или дней не осталось; темп — null, пока полных дней нет.
+    /// Темп месяца для «Выполнения плана» — на той же базе, что прогноз: ожидаемая доля плана к отчётному дню — share (обычный ход месяца,
+    /// MonthCurve.Share; не задана — прошедшие дни ÷ дней в месяце), у закрытого месяца — 1; текущий темп = факт ÷ прошедшие дни, нужно
+    /// в день = остаток плана ÷ оставшиеся дни. Нужно в день — null, если плана нет, он уже выполнен, месяц закрыт или дней не осталось;
+    /// темп — null, пока полных дней нет.
     /// </summary>
-    public static PlanPace Pace(decimal fact, decimal? plan, decimal elapsedDays, int daysInMonth, bool closed)
+    public static PlanPace Pace(decimal fact, decimal? plan, decimal elapsedDays, int daysInMonth, bool closed, decimal? share = null)
     {
-        decimal? expected = closed ? 1m : daysInMonth <= 0 ? null : Math.Clamp(elapsedDays / daysInMonth, 0m, 1m);
+        decimal? expected = closed ? 1m : share is { } sh ? Math.Clamp(sh, 0m, 1m) : daysInMonth <= 0 ? null : Math.Clamp(elapsedDays / daysInMonth, 0m, 1m);
         decimal? pace = closed ? (daysInMonth > 0 ? fact / daysInMonth : null) : elapsedDays > 0 ? fact / elapsedDays : null;
         var left = daysInMonth - elapsedDays;
         decimal? required = plan is { } p && p > 0 && fact < p && !closed && left > 0 ? (p - fact) / left : null;
@@ -223,6 +224,22 @@ public static class SalesMath
     /// <summary>Цвет прогноза к плану по категориям, как в «Полевом контроле»: от 100% — зелёный, от 90% — оранжевый, ниже — красный.</summary>
     public static TargetLevel? ForecastLevelOf(decimal? forecastExecution) =>
         forecastExecution is not { } v ? null : v >= 1m ? TargetLevel.Good : v >= 0.9m ? TargetLevel.Warning : TargetLevel.Bad;
+
+    /// <summary>
+    /// Цвет прогноза к плану с учётом того, сколько месяца прошло (share — доля обычного месяца к отчётному дню, band — погрешность
+    /// прогноза, MonthCurve): в начале месяца (share меньше MonthCurve.EarlyShare) — нет цвета, судить рано; прогноз дотягивает до плана —
+    /// зелёный; даже с погрешностью в лучшую сторону не дотягивает до 90% плана — красный; между ними — оранжевый. Так в начале месяца
+    /// красный — только при явном отставании (на 5-й день — прогноз ниже ~72% плана), к концу порог подходит к 90%.
+    /// </summary>
+    public static TargetLevel? ForecastLevelOf(decimal? forecastExecution, decimal share, decimal? band)
+    {
+        if (forecastExecution is not { } v || share < MonthCurve.EarlyShare)
+        {
+            return null;
+        }
+
+        return v >= 1m ? TargetLevel.Good : v * (1 + (band ?? 0)) < 0.9m ? TargetLevel.Bad : TargetLevel.Warning;
+    }
 
     /// <summary>
     /// Цвет выполнения (план, % плана визитов), как execLevel в «Полевом контроле»: от 90% — зелёный, от 60% — оранжевый, ниже — красный;

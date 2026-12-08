@@ -174,6 +174,12 @@ public sealed class MonthData
     /// <summary>Планы агентов по выручке (sales_sum), сум, за выбранный месяц. PlanKg здесь — сумма.</summary>
     public IReadOnlyList<PlanRow> RevenuePlans { get; init; } = [];
 
+    /// <summary>
+    /// Обычный ход месяца по дневным продажам 12 закрытых месяцев до выбранного (MonthCurve.Fit); null — истории мало: прогноз и «должно
+    /// быть к дате» — линейно.
+    /// </summary>
+    public MonthCurve? Curve { get; init; }
+
     /// <summary>Весовые показатели ТП за выбранный месяц, в которые введена сумма (KpiMath.IsSumInWeight): в план в кг не вошли.</summary>
     public IReadOnlyList<SumInWeightPlan> SumInWeight { get; init; } = [];
 

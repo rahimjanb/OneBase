@@ -41,6 +41,10 @@ public sealed partial class SalesAnalytics
     /// <summary>Прошедшие дни месяца с долей неполного сегодняшнего (SalesMath.ElapsedDays) — база прогноза и темпа.</summary>
     private readonly decimal _elapsed;
 
+    /// <summary>Доля обычного месяца к отчётному дню (MonthCurve.Share; у закрытого — 1) и погрешность прогноза при ней (MonthCurve.Band).</summary>
+    private readonly decimal _share;
+    private readonly decimal? _band;
+
     /// <summary>Доля последнего дня «тех же дней» прошлого месяца: сегодня идёт — та же доля, что у сегодняшнего; иначе 1.</summary>
     private readonly decimal _previousLastDayShare = 1;
 
@@ -79,6 +83,8 @@ public sealed partial class SalesAnalytics
         _previousStart = data.MonthStart.AddMonths(-1);
         _previousCutoff = SalesMath.SameDaysCutoff(_previousStart, Math.Max(1, data.WorkedDays));
         _elapsed = SalesMath.ElapsedDays(data.Current, data.MonthStart, data.WorkedDays, data.FullDays);
+        _share = data.Closed ? 1m : (data.Curve ?? MonthCurve.Linear).Share(data.Year, data.Month, _elapsed);
+        _band = data.Closed ? null : MonthCurve.Band(_share);
         if (data.FullDays < data.WorkedDays && _previousCutoff.Day == data.WorkedDays)
         {
             _previousLastDayShare = Math.Max(0, _elapsed - data.FullDays); // 1-го числа (полных дней нет) — 0: сравнивать ещё нечего
@@ -533,9 +539,13 @@ public sealed partial class SalesAnalytics
             _d.PlanSource,
             SalesMath.ExecutionLevelOf(execution),
             AltPlanOf(scope, fact),
-            SalesMath.Pace(plan is null ? fact : coverage.Fact, plan, _elapsed, _d.DaysInMonth, _d.Closed) with
+            SalesMath.Pace(plan is null ? fact : coverage.Fact, plan, _elapsed, _d.DaysInMonth, _d.Closed, _d.Curve is null ? null : _share) with
             {
-                Level = _d.Closed ? SalesMath.ExecutionLevelOf(execution) : SalesMath.ForecastLevelOf(planForecastExecution),
+                Level = _d.Closed ? SalesMath.ExecutionLevelOf(execution) : ForecastLevel(planForecastExecution),
+                Band = _band,
+                Stage = _d.Closed ? null : MonthCurve.StageOf(Math.Max(1, _d.WorkedDays)),
+                Early = !_d.Closed && _share < MonthCurve.EarlyShare,
+                CurveMonths = _d.Curve?.Months ?? 0,
             },
             AkbPlanOf(scope),
             SumInWeightOf(scope));
@@ -587,8 +597,19 @@ public sealed partial class SalesAnalytics
         return plan is > 0 ? new AltPlanTile(source, plan.Value, SalesMath.Ratio(fact, plan.Value)) : null;
     }
 
-    /// <summary>Прогноз на конец месяца (факт по текущему темпу) — только у идущего месяца; у закрытого прогноза нет.</summary>
-    private decimal? ForecastOf(decimal fact) => _d.Closed ? null : SalesMath.Forecast(fact, _elapsed, _d.DaysInMonth);
+    /// <summary>
+    /// Прогноз на конец месяца — только у идущего месяца: факт ÷ доля обычного месяца к отчётному дню (MonthCurve.Share — начало месяца
+    /// медленнее конца, воскресенье — полдня); без истории — линейно, как раньше. У закрытого месяца и до первых продаж прогноза нет.
+    /// </summary>
+    private decimal? ForecastOf(decimal fact) =>
+        _d.Closed ? null : _d.Curve is null ? SalesMath.Forecast(fact, _elapsed, _d.DaysInMonth) : _share <= 0 ? null : fact / _share;
+
+    /// <summary>Цвет прогноза к плану с учётом дня месяца (SalesMath.ForecastLevelOf с долей месяца и погрешностью).</summary>
+    private TargetLevel? ForecastLevel(decimal? forecastExecution) => SalesMath.ForecastLevelOf(forecastExecution, _share, _band);
+
+    /// <summary>Цвет прогноза в таблицах (регионы, ТП, категории — пороги выполнения 90/60%); в начале месяца — нет цвета, судить рано.</summary>
+    private TargetLevel? ForecastColor(decimal? forecastExecution) =>
+        !_d.Closed && _share < MonthCurve.EarlyShare ? null : SalesMath.ExecutionLevelOf(forecastExecution);
 
     /// <summary>
     /// Прогноз АКБ на конец идущего месяца. АКБ растёт не по дням (новых точек к концу месяца всё меньше), поэтому не по темпу, а по
@@ -761,7 +782,7 @@ public sealed partial class SalesAnalytics
 
         return new UnitRow(id, name, subtitle, kpi.PlanKg, kpi.FactKg, kpi.Execution, kpi.ForecastKg, kpi.ForecastExecution,
             kpi.Revenue, kpi.Akb, kpi.Conversion.Value, kpi.VisitsWithoutOrder, agents.Count(a => !IsVacancy(a) && IsSalesRep(a)),
-            regionNames.Count, regionNames, FlagCountsOf(agents), kpi.PlanFactKg, kind, kpi.ExecutionLevel, SalesMath.ExecutionLevelOf(kpi.ForecastExecution),
+            regionNames.Count, regionNames, FlagCountsOf(agents), kpi.PlanFactKg, kind, kpi.ExecutionLevel, ForecastColor(kpi.ForecastExecution),
             AkbPlan: kpi.AkbPlan, InTransitKg: InTransitKg(set));
     }
 
@@ -1388,7 +1409,7 @@ public sealed partial class SalesAnalytics
         return new TeamRow(agent, AgentName(agent), plan, fact, execution, forecast, forecastExecution, lines.Sum(l => l.Revenue),
             stats.Visits.Done, stats.Orders, stats.Conversion, stats.SumPerVisit, stats.Categories,
             IsVacancy(agent), _d.Agents.TryGetValue(agent, out var info) && info.InDirectory, FlagsOf(agent), IsSalesRep(agent), info?.Job,
-            SalesMath.ExecutionLevelOf(execution), SalesMath.ExecutionLevelOf(forecastExecution), SalesMath.Akb(lines),
+            SalesMath.ExecutionLevelOf(execution), ForecastColor(forecastExecution), SalesMath.Akb(lines),
             _akbPlanByAgent.TryGetValue(agent, out var akbPlan) ? akbPlan : null,
             _akbPlanByAgent.TryGetValue(agent, out var p) ? SalesMath.Ratio(SalesMath.Akb(lines), p) : null);
     };

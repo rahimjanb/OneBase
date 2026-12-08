@@ -105,10 +105,14 @@ public sealed record AkbPlanTile(decimal Plan, int Fact, decimal? Execution, dec
 /// <summary>
 /// Темп месяца (SalesMath.Pace): Expected — где должно быть выполнение к отчётному дню (доля плана), PaceKg — текущий темп, кг в день,
 /// RequiredKg — сколько нужно в день до плана (null — плана нет, выполнен, месяц закрыт). Факт — тот же, что у выполнения (факт в плане),
-/// без плана — весь факт. Level — цвет «Выполнения плана» на «Вторичке»: в идущем месяце — по прогнозу (ForecastLevelOf), в закрытом —
-/// по выполнению (ExecutionLevelOf); без плана — null.
+/// без плана — весь факт. Level — цвет «Выполнения плана» на «Вторичке»: в идущем месяце — по прогнозу с учётом дня месяца
+/// (ForecastLevelOf с долей месяца и погрешностью; в начале месяца — null), в закрытом — по выполнению (ExecutionLevelOf); без плана — null.
+/// Expected в идущем месяце — по обычному ходу месяца (MonthCurve), а не по прошедшим дням. Band — погрешность прогноза (±доля), Stage —
+/// этап месяца (MonthStages: начало 1–10, середина 11–20, конец с 21-го), Early — начало месяца, судить рано (MonthCurve.EarlyShare),
+/// CurveMonths — по скольким закрытым месяцам построен ход месяца (0 — линейно: истории мало). У закрытого месяца — null, null, false.
 /// </summary>
-public sealed record PlanPace(decimal? Expected, decimal? PaceKg, decimal? RequiredKg, TargetLevel? Level = null);
+public sealed record PlanPace(decimal? Expected, decimal? PaceKg, decimal? RequiredKg, TargetLevel? Level = null, decimal? Band = null,
+    string? Stage = null, bool Early = false, int CurveMonths = 0);
 
 /// <summary>
 /// Второй план регионов рядом с выбранным (РОП при «Заводе» и наоборот), как в «Полевом контроле»: «план РОП: 82,4% из 400 000 кг». План —

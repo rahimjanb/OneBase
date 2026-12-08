@@ -396,6 +396,8 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
 
         // Текущий месяц в истории — по отчётный день, как плитка факта.
         var monthlyHistory = await HistoryAsync(historyFrom, dataThrough, ct);
+        // Обычный ход месяца — по дневным продажам 12 закрытых месяцев до выбранного: прогноз и «должно быть к дате» (MonthCurve).
+        var curve = MonthCurve.Fit(await DailyHistoryAsync(monthStart.AddMonths(-12), monthStart.AddDays(-1), ct));
         timer.Lap("факт по месяцам");
         var kpiRegions = await db.SalesAgentProfiles.AsNoTracking().Where(p => p.RegionId != null)
             .ToDictionaryAsync(p => p.LinkoUserId, p => p.RegionId!.Value, ct);
@@ -449,6 +451,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
             IndicatorLevels = indicatorLevels,
             IndicatorsLoadedAt = staff.Where(s => s.Year == year && s.Month == month).Select(s => (DateTimeOffset?)s.LoadedAt).Max(),
             SumInWeight = sumInWeight,
+            Curve = curve,
             RevenuePlans = staff
                 .Where(s => s.Year == year && s.Month == month && s.PlanType == StaffPlanTypes.SalesSum && !TeamPlan(s))
                 .GroupBy(s => s.LinkoUserId)
@@ -733,6 +736,24 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
     /// Факт кг по месяцам в разрезе агента и филиала — по правилам факта месяца: строки проданных заказов по дате реализации
     /// (вес строк, а не шапки заказа) минус возвраты по строкам (по дате возврата), без исключённых и пропускаемых филиалов.
     /// </summary>
+    /// <summary>
+    /// Продажи вторички по дням, кг, — для обычного хода месяца (MonthCurve): дата, проданные статусы и филиалы вне вторички — как в
+    /// помесячной истории (HistoryAsync). Возвраты не вычитаются: ход месяца — это когда продают, а возвраты малы и идут своим ходом.
+    /// </summary>
+    private async Task<List<(DateOnly Day, decimal Kg)>> DailyHistoryAsync(DateOnly start, DateOnly end, CancellationToken ct)
+    {
+        var sold = options.SoldStatuses;
+        var skipped = NotSecondaryLower;
+        var rows = await (
+                from l in db.LinkoOrderLines
+                join o in Dated() on l.OrderId equals o.Id
+                where sold.Contains(o.Status) && o.Date >= start && o.Date <= end && (o.BranchName == null || !skipped.Contains(o.BranchName.ToLower()))
+                group l by o.Date!.Value into g
+                select new { Day = g.Key, Kg = g.Sum(x => x.TotalWeight) })
+            .ToListAsync(ct);
+        return rows.Select(r => (r.Day, r.Kg)).ToList();
+    }
+
     private async Task<List<MonthlyFact>> HistoryAsync(DateOnly start, DateOnly end, CancellationToken ct)
     {
         var sold = options.SoldStatuses;

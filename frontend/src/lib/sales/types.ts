@@ -129,7 +129,21 @@ export type VolumeTable = { rows: VolumeRow[]; planGroups: VolumeRow[]; total: V
  * paceKg — текущий темп, кг в день, requiredKg — нужно в день до плана (null — плана нет, выполнен или месяц закрыт).
  * level — цвет «Выполнения плана»: в идущем месяце по прогнозу (от 100% — зелёный, от 90% — жёлтый), в закрытом — по выполнению.
  */
-export type PlanPace = { expected: number | null; paceKg: number | null; requiredKg: number | null; level?: TargetLevel | null };
+export type PlanPace = {
+  /** Где должно быть выполнение к отчётному дню, доля плана: по обычному ходу месяца (сервер, MonthCurve), у закрытого месяца — 1. */
+  expected: number | null;
+  paceKg: number | null;
+  requiredKg: number | null;
+  level?: TargetLevel | null;
+  /** Погрешность прогноза, ± доля: в начале месяца шире (на 5-й день ≈ 25%), к концу уже (к 25-му ≈ 5%); у закрытого месяца — null. */
+  band?: number | null;
+  /** Этап месяца по отчётному дню: start — 1–10 число, middle — 11–20, end — с 21-го; у закрытого месяца — null. */
+  stage?: "start" | "middle" | "end" | null;
+  /** Начало месяца: продано меньше 10% обычного месяца — прогноз слишком неточен, цвета и «отстаём» нет. */
+  early?: boolean;
+  /** По скольким закрытым месяцам построен обычный ход месяца; 0 — истории мало, «должно быть» и прогноз линейные. */
+  curveMonths?: number;
+};
 
 /** План по выручке: только агенты с планом в Linko; fact — их выручка. */
 export type RevenuePlanTile = {

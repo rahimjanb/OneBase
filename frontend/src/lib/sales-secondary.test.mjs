@@ -27,13 +27,20 @@ test("идёт месяц, отстаём: метка по уровню прог
   assert.equal(block.bar.forecast, 0.52);
   assert.deepEqual(block.rows.map((r) => r.key), ["pace", "required", "forecast"]);
   assert.deepEqual(block.rows[1], { key: "required", kg: 16_714, behind: true });
-  assert.deepEqual(block.rows[2], { key: "forecast", kg: 227_100, share: 0.52 });
+  assert.deepEqual(block.rows[2], { key: "forecast", kg: 227_100, share: 0.52, band: null });
 });
 
-test("метки — по порогам сервера: зелёный «Идём по плану», жёлтый «Близко к темпу»; прогноза ещё нет — «Прогноза пока нет»", () => {
+test("начало месяца: сервер говорит «рано судить» — без цвета и «отстаём», прогноз с погрешностью", () => {
+  const block = planBlock(kpi({ pace: { expected: 0.06, paceKg: 7_570, requiredKg: 16_714, level: null, band: 0.39, stage: "start", early: true, curveMonths: 12 } }), open);
+  assert.deepEqual([block.tone, block.label, block.short], ["none", "Начало месяца — рано судить", "Начало месяца"]);
+  assert.equal(block.bar.expected, 0.06);
+  assert.deepEqual(block.rows.at(-1), { key: "forecast", kg: 227_100, share: 0.52, band: 0.39 });
+});
+
+test("метки — по уровню сервера: зелёный «Идём по плану», жёлтый «Ниже темпа»; прогноза ещё нет — «Прогноза пока нет»", () => {
   const level = (level) => planBlock(kpi({ pace: { expected: 0.5, paceKg: 10_000, requiredKg: 9_000, level } }), open);
   assert.deepEqual([level("Good").tone, level("Good").label], ["ok", "Идём по плану"]);
-  assert.deepEqual([level("Warning").tone, level("Warning").label], ["warn", "Близко к темпу"]);
+  assert.deepEqual([level("Warning").tone, level("Warning").label], ["warn", "Ниже темпа"]);
   assert.equal(level("Good").rows[1].behind, false); // нужно в день меньше текущего темпа — не предупреждение
   const first = planBlock(kpi({ forecastExecution: null, planForecastKg: null, pace: { expected: 0, paceKg: null, requiredKg: 14_580, level: null } }), open);
   assert.deepEqual([first.tone, first.label, first.bar.forecast, first.bar.expected], ["none", "Прогноза пока нет", null, null]);
@@ -52,7 +59,7 @@ test("план выполнен: «План выполнен ✓», полоса
 test("плана нет ни в одном источнике: без процента и полосы — факт, темп и прогноз в кг", () => {
   const none = planBlock(kpi({ planKg: null, execution: null, planFactKg: null, planForecastKg: null, forecastExecution: null }), open);
   assert.deepEqual([none.kind, none.tone, none.label, none.bar], ["noPlan", "none", "Плана нет", null]);
-  assert.deepEqual(none.rows, [{ key: "pace", kg: 7_570, closed: false }, { key: "forecast", kg: 257_000, share: null }]);
+  assert.deepEqual(none.rows, [{ key: "pace", kg: 7_570, closed: false }, { key: "forecast", kg: 257_000, share: null, band: null }]);
   assert.equal(planNote(kpi({ planKg: null })), "none");
 });
 

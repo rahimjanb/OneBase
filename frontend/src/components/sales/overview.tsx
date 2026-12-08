@@ -125,6 +125,9 @@ const statusIcon: Record<Tone | "done", LucideIcon> = { ok: TrendingUp, warn: Ac
 
 const planName = (period: Period) => (period.plan === "factory" ? "План «Завод»" : "План РОП");
 
+/** Этап идущего месяца (сервер, MonthCurve.StageOf): начало — 1–10 число, середина — 11–20, конец — с 21-го. */
+const stageName: Record<"start" | "middle" | "end", string> = { start: "начало месяца", middle: "середина месяца", end: "конец месяца" };
+
 function paceRowView(row: PaceRow, block: PlanBlock, hasPlan: boolean, t: T): { icon: LucideIcon; label: string; short?: string; value: string; tone: Tone; mobile: boolean } {
   switch (row.key) {
     case "pace":
@@ -145,8 +148,12 @@ function paceRowView(row: PaceRow, block: PlanBlock, hasPlan: boolean, t: T): { 
     case "forecast":
       return {
         icon: Flag,
-        label: hasPlan ? t("Прогноз при текущем темпе") : t("Прогноз на конец месяца"),
-        value: row.kg == null ? "—" : `≈ ${money(row.kg, t)} ${t("кг")}${row.share != null ? ` · ${pct(row.share)}` : ""}`,
+        label: t("Прогноз на конец месяца"),
+        // Погрешность — с сервера по доле прошедшего месяца (на 5-й день ≈ ±25%, к 25-му ≈ ±5%); меньше 2% не пишется.
+        value:
+          row.kg == null
+            ? "—"
+            : `≈ ${money(row.kg, t)} ${t("кг")}${row.share != null ? ` · ${pct(row.share)}` : ""}${row.band != null && row.band >= 0.02 ? ` ±${pct(row.band)}` : ""}`,
         tone: "none",
         // На телефоне прогноз — в легенде под полосой; без плана легенды нет, и строка остаётся.
         mobile: !hasPlan,
@@ -184,6 +191,9 @@ export function PlanCard({ kpi, period, permissions }: { kpi: KpiTiles; period: 
                 <Icon className="size-3 max-md:size-[11px]" aria-hidden />
                 <Responsive full={t(block.label)} short={t(block.short ?? block.label)} />
               </span>
+            )}
+            {kpi.pace?.stage && !kpi.pace.early && (
+              <span className="text-xs font-medium text-ink-3 max-md:hidden">{t(stageName[kpi.pace.stage])}</span>
             )}
           </div>
 
@@ -334,6 +344,13 @@ function PlanBar({ block, kpi, period, execution }: { block: PlanBlock; kpi: Kpi
           {bar.expected != null && (
             <p>
               <b className="font-semibold text-ink">{t("Должно быть к {date}", { date })}</b>: {t("{kg} кг", { kg: kg(planKg * bar.expected) })} · {pct(bar.expected)}
+            </p>
+          )}
+          {bar.expected != null && (kpi.pace?.curveMonths ?? 0) > 0 && (
+            <p className="mt-1 text-ink-3">
+              {t("По обычному ходу месяца за {n} прошлых месяцев: в начале месяца продаж меньше, к концу — больше, в воскресенье — около половины дня", {
+                n: num(kpi.pace!.curveMonths!),
+              })}
             </p>
           )}
           {bar.forecast != null && (

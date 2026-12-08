@@ -21,7 +21,7 @@ export type PaceRow =
   | { key: "required"; kg: number; behind: boolean }
   | { key: "over"; share: number }
   | { key: "short"; kg: number }
-  | { key: "forecast"; kg: number | null; share: number | null }
+  | { key: "forecast"; kg: number | null; share: number | null; band?: number | null }
   | { key: "result"; kg: number; share: number | null };
 
 export type PlanBlock = {
@@ -39,10 +39,12 @@ export type PlanBlock = {
 };
 
 /**
- * Главный блок. Метка идущего месяца — по уровню прогноза с сервера: зелёный — «Идём по плану», жёлтый — «Близко к темпу», красный —
- * «Отстаём от темпа»; факт уже не ниже плана — «План выполнен ✓». У закрытого месяца — по выполнению: «Почти выполнен» (от 90%) или
- * «План не выполнен». Пока прогноза нет (1-е число, полных дней ещё нет) — «Прогноза пока нет». Темпа в ответе нет (API ещё не обновлён) —
- * без метки и строки темпа, остальное как есть.
+ * Главный блок. Метка идущего месяца — по уровню прогноза с сервера, который учитывает день месяца (обычный ход месяца и погрешность
+ * прогноза): зелёный — «Идём по плану» (прогноз дотягивает до плана), жёлтый — «Ниже темпа», красный — «Отстаём от темпа» (даже с
+ * погрешностью в лучшую сторону меньше 90% плана); в начале месяца (продано меньше 10% обычного месяца) — «Начало месяца — рано судить»
+ * без цвета; факт уже не ниже плана — «План выполнен ✓». У закрытого месяца — по выполнению: «Почти выполнен» (от 90%) или «План не
+ * выполнен». Пока прогноза нет (1-е число, полных дней ещё нет) — «Прогноза пока нет». Темпа в ответе нет (API ещё не обновлён) — без
+ * метки и строки темпа, остальное как есть.
  */
 export function planBlock(kpi: KpiTiles, period: Pick<Period, "closed">): PlanBlock {
   const pace = kpi.pace ?? null;
@@ -58,13 +60,13 @@ export function planBlock(kpi: KpiTiles, period: Pick<Period, "closed">): PlanBl
       short: "Плана нет",
       bar: null,
       over: null,
-      rows: closed ? [...lead, { key: "result", kg: kpi.factKg, share: null }] : [...lead, { key: "forecast", kg: kpi.forecastKg, share: null }],
+      rows: closed ? [...lead, { key: "result", kg: kpi.factKg, share: null }] : [...lead, { key: "forecast", kg: kpi.forecastKg, share: null, band: pace?.band ?? null }],
     };
   }
 
   const fact = kpi.planFactKg ?? kpi.factKg;
   const execution = kpi.execution ?? fact / kpi.planKg;
-  const forecastRow: PaceRow = { key: "forecast", kg: kpi.planForecastKg, share: kpi.forecastExecution };
+  const forecastRow: PaceRow = { key: "forecast", kg: kpi.planForecastKg, share: kpi.forecastExecution, band: closed ? null : (pace?.band ?? null) };
 
   if (fact >= kpi.planKg) {
     const over = execution - 1 >= 0.0005 ? execution - 1 : null;
@@ -94,12 +96,13 @@ export function planBlock(kpi: KpiTiles, period: Pick<Period, "closed">): PlanBl
     };
   }
 
-  const tone = toneOf(pace?.level);
+  const early = pace?.early === true;
+  const tone = early ? "none" : toneOf(pace?.level);
   const labels: Record<Tone, [string, string]> = {
     ok: ["Идём по плану", "По плану"],
-    warn: ["Близко к темпу", "Близко"],
+    warn: ["Ниже темпа", "Ниже темпа"],
     bad: ["Отстаём от темпа", "Отстаём"],
-    none: ["Прогноза пока нет", "Нет прогноза"],
+    none: early ? ["Начало месяца — рано судить", "Начало месяца"] : ["Прогноза пока нет", "Нет прогноза"],
   };
   const required = pace?.requiredKg;
   return {
