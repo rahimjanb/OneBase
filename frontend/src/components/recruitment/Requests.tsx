@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Loader2, Network, Plus } from "lucide-react";
+import { OrgVacancies } from "@/components/hr/vacancies/OrgVacancies";
 import { button, danger, field, primary } from "@/components/ai/form";
 import { Badge, Card, ErrorText, Label, textarea, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
@@ -17,9 +19,22 @@ const tone: Record<HiringRequest["status"], string> = {
 
 const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(/\s/g, "")));
 
-/** Заявки на сотрудника: руководитель подаёт за свой отдел и видит решение; HR одобряет (открывается вакансия) или отклоняет с причиной. */
+type Tab = "org" | "requests";
+
+/**
+ * Заявки на сотрудника, две вкладки: «Вакансии оргструктуры» — все вакансии штатного расписания (HR открывает вакансию, руководитель подаёт
+ * заявку по ставке); «Заявки отделов» — руководитель подаёт за свой отдел и видит решение, HR одобряет (открывается вакансия) или отклоняет.
+ * ?tab=requests — сразу заявки (ссылки из уведомлений), ?orgNode= — ветка узла из «Оргструктуры».
+ */
 export function RequestsView({ ctx }: { ctx: RecruitmentContext }) {
   const t = useT();
+  const router = useRouter();
+  const params = useSearchParams();
+  const [tab, setTab] = useState<Tab>(params.get("tab") === "requests" && !params.get("orgNode") ? "requests" : "org");
+  useEffect(() => {
+    if (params.get("orgNode")) setTab("org");
+    else if (params.get("tab") === "requests") setTab("requests");
+  }, [params]);
   const [rows, setRows] = useState<HiringRequest[] | null>(null);
   const [creating, setCreating] = useState(false);
   const [input, setInput] = useState<HiringRequestInput>({
@@ -39,8 +54,13 @@ export function RequestsView({ ctx }: { ctx: RecruitmentContext }) {
     load();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const replace = (r: HiringRequest) => setRows((list) => (list ?? []).map((x) => (x.id === r.id ? r : x)));
+  const waiting = (rows ?? []).filter((r) => r.status === "Submitted").length;
+  const choose = (next: Tab) => {
+    setTab(next);
+    router.replace(next === "requests" ? "/hr/recruitment/requests?tab=requests" : "/hr/recruitment/requests", { scroll: false });
+  };
 
-  return (
+  const list = (
     <div className="space-y-4">
       {ctx.canRequest && (
         <div className="flex justify-end">
@@ -197,6 +217,38 @@ export function RequestsView({ ctx }: { ctx: RecruitmentContext }) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div role="tablist" className="flex gap-1 border-b border-line">
+        {(
+          [
+            ["org", "Вакансии оргструктуры", null],
+            ["requests", "Заявки отделов", waiting],
+          ] as const
+        ).map(([k, label, count]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => choose(k)}
+            className={`-mb-px flex h-10 items-center gap-1.5 border-b-2 px-3 text-[14px] font-medium ${tab === k ? "border-accent text-ink" : "border-transparent text-ink-2 hover:text-ink"}`}
+          >
+            {k === "org" && <Network aria-hidden className="size-4" />}
+            {t(label)}
+            {!!count && <span className="rounded-full bg-warn-soft px-1.5 text-[12px] tabular-nums text-warn">{count}</span>}
+          </button>
+        ))}
+      </div>
+
+      {tab === "org" ? (
+        <OrgVacancies onRequest={(r) => setRows((list) => [r, ...(list ?? []).filter((x) => x.id !== r.id)])} />
+      ) : (
+        list
       )}
     </div>
   );

@@ -57,7 +57,8 @@ public static class WeeklyTexts
                 ? F(language, "Фокус до конца месяца: до 80% плана — {0} кг в день (сейчас {1} кг в день).", ReportFormat.Number(Dec(A("perDay"))), ReportFormat.Number(Dec(current)))
                 : F(language, "Фокус до конца месяца: до 80% плана — {0} кг в день.", ReportFormat.Number(Dec(A("perDay")))),
             "week-partial" => F(language, "Неделя ещё идёт: данные по {0}, {1} из {2} рабочих дней.", A("through"), A("done"), A("total")),
-            "dmp-missing" => T(language, "ДМП: данных о стеллажах в OneBase пока нет — загрузка инвентаря Linko будет добавлена."),
+            "dmp-missing" => T(language, "ДМП: стеллажей в справочнике Linko нет — страница ДМП пустая."),
+            "no-plan" => F(language, "Без плана месяца: {0} — их продажи в итогах есть, а в % плана не входят.", A("regions")),
             "kpi-missing" => T(language, "KPI Linko по области не загружены — премии и пороги КПУ не показаны."),
             "dso-dealer-missing" => F(language, "DSO: дилер «{0}» ({1}) не найден в реестре оплат — сверить название дилера.", A("dealer"), A("region")),
             "dso-no-payments" => T(language, "Долги дилеров не показаны: реестр оплат не загружен — без оплат долг был бы суммой всех отгрузок."),
@@ -116,7 +117,8 @@ public static class WeeklyTexts
         else
         {
             var who = r.Role switch { "rop" => T(language, "РОП"), TelegramReportRoles.Rm => T(language, "РМ"), _ => T(language, "СВ") };
-            lines.Add($"{F(language, "Неделя {0}", week)} · {who} {r.ScopeName}{(r.SupervisorName is { Length: > 0 } sv ? " · " + sv : "")}");
+            var scope = r.ScopeName.StartsWith(who, StringComparison.Ordinal) ? r.ScopeName : $"{who} {r.ScopeName}"; // РМ: «РМ …» уже в названии
+            lines.Add($"{F(language, "Неделя {0}", week)} · {scope}{(r.SupervisorName is { Length: > 0 } sv ? " · " + sv : "")}");
             var s = r.SalesMetrics;
             lines.Add(F(language, "Продажи недели: {0} кг ({1} к прошлой)", ReportFormat.Number(s.WeekKg), Delta(language, s.WeekVsPrev, s.WeekKg, s.PrevWeekKg)));
             lines.Add(F(language, "Месяц: {0} кг — {1} плана, прогноз {2}", ReportFormat.Number(s.MonthKg), ReportFormat.Percent(s.Execution), ReportFormat.Percent(s.ForecastExecution)));
@@ -173,7 +175,8 @@ public static class WeeklyTexts
         ["Фокус до конца месяца: до 80% плана — {0} кг в день (сейчас {1} кг в день)."] = "Diqqat — oy oxirigacha: rejaning 80% igacha — kuniga {0} kg (hozir kuniga {1} kg).",
         ["Фокус до конца месяца: до 80% плана — {0} кг в день."] = "Diqqat — oy oxirigacha: rejaning 80% igacha — kuniga {0} kg.",
         ["Неделя ещё идёт: данные по {0}, {1} из {2} рабочих дней."] = "Hafta hali tugamagan: ma'lumotlar {0} gacha, {2} ish kunidan {1}.",
-        ["ДМП: данных о стеллажах в OneBase пока нет — загрузка инвентаря Linko будет добавлена."] = "DMP: OneBase'da stellajlar bo'yicha ma'lumot hozircha yo'q — Linko inventarini yuklash qo'shiladi.",
+        ["ДМП: стеллажей в справочнике Linko нет — страница ДМП пустая."] = "DMP: Linko ma'lumotnomasida stellajlar yo'q — DMP sahifasi bo'sh.",
+        ["Без плана месяца: {0} — их продажи в итогах есть, а в % плана не входят."] = "Oy rejasi yo'q: {0} — ularning savdosi jamida bor, lekin reja %iga kirmaydi.",
         ["KPI Linko по области не загружены — премии и пороги КПУ не показаны."] = "Hudud bo'yicha Linko KPI yuklanmagan — mukofotlar va KPU chegaralari ko'rsatilmagan.",
         ["DSO: дилер «{0}» ({1}) не найден в реестре оплат — сверить название дилера."] = "DSO: diler «{0}» ({1}) to'lovlar reestrida topilmadi — diler nomini tekshiring.",
         ["Долги дилеров не показаны: реестр оплат не загружен — без оплат долг был бы суммой всех отгрузок."] = "Dilerlar qarzi ko'rsatilmadi: to'lovlar reestri yuklanmagan — to'lovlarsiz qarz barcha jo'natmalar yig'indisi bo'lib qolardi.",

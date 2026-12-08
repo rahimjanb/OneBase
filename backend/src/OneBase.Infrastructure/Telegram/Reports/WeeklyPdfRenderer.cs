@@ -14,7 +14,8 @@ namespace OneBase.Infrastructure.Telegram.Reports;
 /// <summary>
 /// Еженедельный PDF (QuestPDF, лицензия Community — решение 31.10.2026): A4 альбомная, стиль образцов «Полевого контроля» — тёмно-синие
 /// заголовки, светлые плитки KPI, таблицы с повтором шапки на новой странице, светофор, столбчатые графики (SVG), нумерация и подвал с
-/// источниками и временем данных. СВ — 10 страниц; РОП и РМ — итоги по регионам, дилеры и деньги. Шрифт Inter (из сборки) — кириллица и
+/// источниками и временем данных. СВ — 10 страниц команды; РОП и РМ — 10 страниц по регионам, как образцы (итоги, регионы и СВР, остатки и
+/// потери, отгрузка, акции, DSO, спящие, ДМП, цели, задачи; у РОП регионы идут группами по РМ с итогами). Шрифт Inter (из сборки) — кириллица и
 /// узбекская латиница. Цифр не считает: только модель WeeklySupervisorReport.
 /// </summary>
 public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
@@ -36,6 +37,9 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
 
     /// <summary>Подпись из словаря рисовальщика (латиница) на языке PDF: «uz-Cyrl» — переведённая в кириллицу.</summary>
     private static string FromUz(string lang, string latin, string? ru = null) => lang == "uz-Cyrl" ? ReportTexts.Uzbek(lang, latin, ru) : latin;
+
+    /// <summary>Узбекская подпись (латиница) из словарей рисовальщика: страницы СВ и карточки, затем страницы РОП и РМ.</summary>
+    private static bool TryUz(string ru, out string uz) => Uz.TryGetValue(ru, out uz!) || UzGroup.TryGetValue(ru, out uz!);
 
     private static void EnsureReady() => OneBase.Infrastructure.Reports.QuestPdfSetup.EnsureReady();
 
@@ -63,18 +67,23 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
         Bad,
     }
 
-    private sealed class Doc(WeeklySupervisorReport r, string lang)
+    private sealed partial class Doc(WeeklySupervisorReport r, string lang)
     {
         private readonly bool _group = r.Role is "rop" or "rm";
 
-        private string T(string ru) => lang != "ru" && Uz.TryGetValue(ru, out var uz) ? FromUz(lang, uz, ru) : WeeklyTexts.T(lang, ru);
+        private string T(string ru) => lang != "ru" && TryUz(ru, out var uz) ? FromUz(lang, uz, ru) : WeeklyTexts.T(lang, ru);
 
         private string F(string ru, params object?[] args) => string.Format(CultureInfo.InvariantCulture, T(ru), args.Select(a => a ?? "").ToArray());
 
         public Document Create() => Document.Create(doc =>
         {
+            if (_group)
+            {
+                GroupPages(doc);
+                return;
+            }
+
             doc.Page(p => Page(p, T("Главное за неделю"), T("План/факт недели и месяца, прогноз и выводы"), Summary));
-            if (!_group)
             {
                 doc.Page(p => Page(p, T("Динамика"), T("Как идёт неделя по дням и где мы относительно прошлых месяцев"), Dynamics));
                 doc.Page(p => Page(p, T("Рейтинг ТП"), T("Кто тянет команду и кто отстаёт"), Rating));
@@ -89,11 +98,8 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
 
             doc.Page(p => Page(p, T("ДМП: стеллажи TWIZOS"), T("Где стоят, берут ли Twizos и куда ставим на неделе"), Dmp));
             doc.Page(p => Page(p, T("Товар и деньги дилера"), T("Что заказать дилеру, что упустили, как платит дилер"), Dealers));
-            if (!_group)
-            {
-                doc.Page(p => Page(p, F("Цели на неделю {0}", Range(r.WeeklyGoals.WeekFrom, r.WeeklyGoals.WeekTo)),
-                    T("Командные цели и цели каждому ТП: продажи, АКБ, акции, спящие клиенты"), Goals));
-            }
+            doc.Page(p => Page(p, F("Цели на неделю {0}", Range(r.WeeklyGoals.WeekFrom, r.WeeklyGoals.WeekTo)),
+                T("Командные цели и цели каждому ТП: продажи, АКБ, акции, спящие клиенты, ДМП"), Goals));
         });
 
         // ---------- Каркас страницы ----------
@@ -134,7 +140,9 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
             var who = r.Role switch
             {
                 "rop" => T("РОП · РЕСПУБЛИКА"),
-                "rm" => $"{T("РМ")} · {r.ScopeName}",
+                // РМ: название области уже «РМ …» — без повтора; затем регионы (до четырёх), как в образце «РМ 1 · ТАШКЕНТ · СЫРДАРЬЯ».
+                "rm" => (r.ScopeName.StartsWith(T("РМ"), StringComparison.Ordinal) ? r.ScopeName : $"{T("РМ")} · {r.ScopeName}")
+                        + (r.Regions.Count is > 0 and <= 4 ? " · " + string.Join(" · ", r.Regions.Select(x => x.Name)) : r.Regions.Count > 4 ? " · " + F("{0} регионов", r.Regions.Count) : ""),
                 "tp" => $"{T("ТП")} · {r.ScopeName}",
                 _ => $"{T("СВР")} {r.ScopeName}" + (r.SupervisorName is { Length: > 0 } sv ? $" · {sv}" : ""),
             };
@@ -221,7 +229,7 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
         private sealed record Col(string Title, float Width = 1, bool Right = true);
 
         /// <summary>Ячейка: текст, цвет (светофор — точкой перед текстом или цветом текста), жирность, серый хвост («· 4 дня»).</summary>
-        private sealed record Cell(string Text, Tone Dot = Tone.None, Tone Color = Tone.None, bool Bold = false, string? Muted = null);
+        private sealed record Cell(string Text, Tone Dot = Tone.None, Tone Color = Tone.None, bool Bold = false, string? Muted = null, bool Total = false);
 
         private static Cell Plain(string text) => new(text);
 
@@ -281,7 +289,7 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
 
                 foreach (var row in rows)
                 {
-                    Line(row, false);
+                    Line(row, row.Count > 0 && row[0].Total); // строка итога группы («Итого РМ …») — как итог
                 }
 
                 if (total is not null)
@@ -323,8 +331,31 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
                         t => t.Span(F("{0} плана · по темпу рабочих дней", Percent(s.ForecastExecution)))));
                     row.RelativeItem().Element(x => Tile(x, T("АКБ месяца"), Number(s.MonthAkb), TargetTone(s.AkbExecution, 0.9m, 0.7m),
                         t => t.Span(s.AkbPlan is null ? T("плана АКБ в Linko нет") : F("план {0} · {1}", Number(s.AkbPlan), Percent(s.AkbExecution)))));
-                    row.RelativeItem().Element(x => Tile(x, T("Сумма месяца"), Millions(s.MonthRevenue) + " " + T("млн"), Tone.None,
-                        t => t.Span(F("средний чек ТТ {0}", Short(s.AvgCheck, lang)))));
+                    if (r.Primary is { } primary)
+                    {
+                        // РОП: первичка месяца (отгрузки завода дилерам) — как в образце.
+                        row.RelativeItem().Element(x => Tile(x, T("Первичка, кг"), Number(primary.Kg), primary.Execution is null ? Tone.None : PlanTone(primary.Execution), t =>
+                        {
+                            t.Span(primary.PlanKg is { } pk ? F("план {0} · {1}", Number(pk), Percent(primary.Execution)) : T("плана первички нет"));
+                            if (primary.VsPrevMonth is { } vs)
+                            {
+                                t.Span(" · " + T("к пр. мес.") + " ");
+                                t.Span(WeeklyTexts.Delta(vs)).FontColor(ToneColor(DeltaTone(vs))).SemiBold();
+                            }
+                        }));
+                    }
+                    else
+                    {
+                        row.RelativeItem().Element(x => Tile(x, T("Сумма месяца"), Millions(s.MonthRevenue) + " " + T("млн"), Tone.None, t =>
+                        {
+                            t.Span(F("средний чек ТТ {0}", Short(s.AvgCheck, lang)));
+                            if (_group && s.VsPrevMonth is { } vs)
+                            {
+                                t.Span(" · " + T("к пр. мес. по кг") + " ");
+                                t.Span(WeeklyTexts.Delta(vs)).FontColor(ToneColor(DeltaTone(vs))).SemiBold();
+                            }
+                        }));
+                    }
                 });
 
                 if (_group)
@@ -447,24 +478,24 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
 
         private void RegionsTable(IContainer c)
         {
-            var rows = r.Regions.Select(g => (IReadOnlyList<Cell>)
+            IReadOnlyList<Cell> Line(string name, string? sv, WeeklySalesMetrics m, bool total = false) =>
             [
-                new(g.Name, Bold: true), new(g.SupervisorName ?? T("не указан"), Color: Tone.None), Plain(Number(g.Sales.WeekKg)),
-                new(WeekDelta(g.Sales.WeekVsPrev, g.Sales.WeekKg, g.Sales.PrevWeekKg), Color: WeekDeltaTone(g.Sales.WeekVsPrev, g.Sales.WeekKg, g.Sales.PrevWeekKg)),
-                Plain(Number(g.Sales.MonthKg)), Plain(Number(g.Sales.PlanKg)),
-                new(Percent(g.Sales.Execution), Dot: PlanTone(g.Sales.Execution)), Plain(Percent(g.Sales.ForecastExecution)),
-                new(WeeklyTexts.Delta(g.Sales.VsPrevMonth), Color: DeltaTone(g.Sales.VsPrevMonth)), Plain($"{Number(g.Sales.MonthAkb)} / {Number(g.Sales.AkbPlan)}"),
-            ]).ToList();
+                new(name, Bold: true, Total: total), new(total ? "" : sv ?? T("вакансия"), Color: Tone.None), Plain(Number(m.WeekKg)),
+                new(WeekDelta(m.WeekVsPrev, m.WeekKg, m.PrevWeekKg), Color: WeekDeltaTone(m.WeekVsPrev, m.WeekKg, m.PrevWeekKg)),
+                Plain(Number(m.MonthKg)), Plain(Number(m.PlanKg)),
+                new(Percent(m.Execution), Dot: PlanTone(m.Execution)), Plain(Percent(m.ForecastExecution)),
+                new(WeeklyTexts.Delta(m.VsPrevMonth), Color: DeltaTone(m.VsPrevMonth)), Plain($"{Number(m.MonthAkb)} / {Number(m.AkbPlan)}"),
+            ];
+            var rows = ByRegion(id => r.Regions.FirstOrDefault(x => x.RegionId == id) is { } g ? Line(g.Name, g.SupervisorName, g.Sales) : null,
+                g => Line(F("Итого {0}", g.Name), null, g.Sales, true)).ToList();
             var s = r.SalesMetrics;
+            var dense = rows.Count > 16;
             c.Column(col =>
             {
                 col.Item().Element(x => Table(x,
                     [new(T("Регион"), 1.3f, false), new(T("СВР"), 2.4f, false), new(T("Неделя, кг")), new(T("к пр. нед.")), new(T("Месяц, кг")), new(T("План")),
                         new(T("% плана")), new(T("Прогноз")), new(T("к пр. мес.*")), new(T("АКБ / план"), 1.45f)],
-                    rows,
-                    [new(T("Итого"), Bold: true), Plain(""), Plain(Number(s.WeekKg)), new(WeekDelta(s.WeekVsPrev, s.WeekKg, s.PrevWeekKg), Color: WeekDeltaTone(s.WeekVsPrev, s.WeekKg, s.PrevWeekKg)), Plain(Number(s.MonthKg)),
-                        Plain(Number(s.PlanKg)), new(Percent(s.Execution), Dot: PlanTone(s.Execution)), Plain(Percent(s.ForecastExecution)),
-                        new(WeeklyTexts.Delta(s.VsPrevMonth), Color: DeltaTone(s.VsPrevMonth)), Plain($"{Number(s.MonthAkb)} / {Number(s.AkbPlan)}")], 7.5f, 2.6f));
+                    rows, Line(r.Groups is { Count: > 0 } ? T("ИТОГО") : T("Итого"), null, s, true), dense ? 6.6f : 7.5f, dense ? 1.7f : 2.6f));
                 col.Item().Element(x => Note(x, F("* К прошлому месяцу за то же число рабочих дней. Светофор % плана — к темпу месяца ({0} рабочих дней прошло).",
                     Percent(r.Calendar.MonthTempo))));
             });
@@ -839,12 +870,91 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
 
         // ---------- 8. ДМП ----------
 
-        private void Dmp(IContainer c) => c.Element(x => Box(x, null, b => b.Column(col =>
+        private void DmpMissing(IContainer c) => c.Element(x => Box(x, null, b => b.Column(col =>
         {
             col.Item().Text(T("Нет данных")).FontSize(14).Bold().FontColor(C.Navy);
-            col.Item().PaddingTop(4).Text(T("Стеллажи TWIZOS (получено, установлено, заказы после установки) в OneBase пока не загружаются: инвентарь Linko не синхронизируется. Загрузка будет добавлена — тогда здесь появятся установка по ТТ, дозаказы и кандидаты на новые стеллажи."))
+            col.Item().PaddingTop(4).Text(T("Стеллажей TWIZOS в справочнике Linko нет: товар-стеллаж (тип «Оборудование») не заведён или не указан в настройках ДМП. Когда стеллажи появятся, здесь будут установка по ТТ, дозаказы и кандидаты на новые стеллажи."))
                 .FontSize(9).LineHeight(1.3f).FontColor(C.Ink2);
         })));
+
+        /// <summary>ДМП СВ: плитки, магазины со стеллажом (сначала без заказа, потом дозаказ) и кандидаты на установку на следующей неделе.</summary>
+        private void Dmp(IContainer c)
+        {
+            var d = r.DmpMetrics;
+            if (!d.Available)
+            {
+                DmpMissing(c);
+                return;
+            }
+
+            var month = MonthName(r.DataThrough.Month);
+            var focus = FocusLabel(d.FocusCategory);
+            var shops = d.Shops ?? [];
+            c.Column(col =>
+            {
+                col.Spacing(10);
+                col.Item().Row(row =>
+                {
+                    row.Spacing(8);
+                    row.RelativeItem().Element(x => Tile(x, T("Получено стеллажей"), Number(d.Received), Tone.None, t => t.Span(d.Product ?? "TWIZOS")));
+                    row.RelativeItem().Element(x => Tile(x, T("Установлено"), Number(d.Installed), TargetTone(d.InstallShare, 0.9m, 0.6m),
+                        t => t.Span(F("{0} от полученных", Percent(d.InstallShare)))));
+                    row.RelativeItem().Element(x => Tile(x, T("Установить на неделе"), Number(Math.Floor(d.Left)), d.Left > 0 ? Tone.Bad : Tone.Good,
+                        t => t.Span(d.Left > 0 ? T("на складе дилера · адреса — ниже") : T("все стеллажи стоят"))));
+                    row.RelativeItem().Element(x => Tile(x, F("Закуп {0} в ТТ со стеллажом", focus), $"{Kg1(d.FocusKgMonth)} {T("кг")}", Tone.None,
+                        t => t.Span(shops.Count > 0 ? F("{0} · {1} кг на ТТ", month, Kg1(d.FocusKgMonth / shops.Count)) : month)));
+                    row.RelativeItem().Element(x => Tile(x, T("Нужен дозаказ"), Number(d.NeedReorder), d.NeedReorder > 0 ? Tone.Warn : Tone.Good,
+                        t => t.Span(T("ТТ без заказа 7+ дней"))));
+                });
+                col.Item().Row(row =>
+                {
+                    row.Spacing(10);
+                    row.RelativeItem(1.9f).Element(x => Box(x, T("Закупы по ДМП: ТТ со стеллажом"), b => b.Column(cc =>
+                    {
+                        if (shops.Count == 0)
+                        {
+                            cc.Item().Text(T("Стеллажей в магазинах области ещё нет.")).FontColor(C.Ink2);
+                            return;
+                        }
+
+                        cc.Item().Element(t => Table(t,
+                            [new(T("ТТ"), 2.2f, false), new(T("ТП"), 2f, false), new(T("Установлен"), 1.15f), new(F("{0} {1}, кг", focus, month)), new(T("Заказов после")),
+                                new(T("Дней без заказа")), new(T("Статус"), 2.1f, false)],
+                            shops.Take(12).Select(s => (IReadOnlyList<Cell>)
+                            [
+                                Plain(s.Market), Plain(s.Agent ?? "—"), Plain(s.Installed.ToString("dd.MM", CultureInfo.InvariantCulture)), Plain(Kg1(s.FocusKgMonth)),
+                                Plain(Number(s.OrdersAfter)), Plain(s.IdleDays is { } idle ? Number(idle) : "—"), DmpStatus(s.Status),
+                            ]), null, 7.5f));
+                        if (shops.Count > 12)
+                        {
+                            cc.Item().Element(n => Note(n, F("Показаны 12 из {0}: сначала без заказа после установки, затем дозаказ.", shops.Count)));
+                        }
+                    })));
+                    row.RelativeItem().Element(x => Box(x, F("Установка на неделе {0}", Range(r.WeeklyGoals.WeekFrom, r.WeeklyGoals.WeekTo)), b => b.Column(cc =>
+                    {
+                        var candidates = d.Candidates ?? [];
+                        if (candidates.Count == 0)
+                        {
+                            cc.Item().Text(d.Left > 0 ? F("Нет ТТ с закупом {0} без стеллажа — подобрать адреса с СВР.", focus) : T("На складе стеллажей нет — ставить нечего.")).FontColor(C.Ink2);
+                            return;
+                        }
+
+                        cc.Item().Element(t => Table(t, [new(T("ТТ-кандидат"), 2.2f, false), new(T("ТП"), 1.8f, false), new(F("{0} {1}, кг", focus, month)), new(F("Всё {0}, кг", month))],
+                            candidates.Take(8).Select(x => (IReadOnlyList<Cell>)[Plain(x.Market), Plain(x.Agent ?? "—"), Plain(Kg1(x.FocusKg)), Plain(Kg1(x.Kg))]), null, 7.5f));
+                        cc.Item().Element(n => Note(n, F("Кандидат — ТТ без стеллажа с наибольшим закупом {0} в этом месяце; кандидатов столько, сколько стеллажей на складе. После установки — первый заказ {0} в тот же визит.", focus)));
+                    })));
+                });
+                col.Item().Element(x => Note(x, F("ДМП на {0}: стеллажи — из раздела «ДМП» (приход с завода, установка заказом магазина). Дозаказ — 7+ дней без заказа.",
+                    d.AsOf is { } asOf ? Date(asOf) : Date(r.DataThrough))));
+            });
+        }
+
+        private Cell DmpStatus(string status) => status switch
+        {
+            WeeklyDmpStatuses.NoOrder => new(T("нет заказа после установки"), Color: Tone.Bad, Bold: true),
+            WeeklyDmpStatuses.Reorder => new(T("нужен дозаказ"), Color: Tone.Warn, Bold: true),
+            _ => new(T("берёт"), Color: Tone.Good, Bold: true),
+        };
 
         // ---------- 9. Дилеры ----------
 
@@ -880,7 +990,7 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
                     col.Item().Row(row =>
                     {
                         row.Spacing(10);
-                        row.RelativeItem(1.15f).Element(x => Box(x, F("Дефицит у дилера «{0}» на {1} — меньше 7 дней продаж", d.Dealer ?? d.Region, d.StockDate is { } sd ? sd.ToString("dd.MM", CultureInfo.InvariantCulture) : "—"), b => b.Column(cc =>
+                        row.RelativeItem(1.15f).Element(x => Box(x, F("Дефицит у дилера «{0}» на {1} — меньше 7 дней продаж", d.Dealer ?? F("склад {0}", d.Region), d.StockDate is { } sd ? sd.ToString("dd.MM", CultureInfo.InvariantCulture) : "—"), b => b.Column(cc =>
                         {
                             cc.Item().Element(t => Table(t, [new(T("SKU"), 3.4f, false), new(T("Остаток, кг")), new(T("Продажи в день, кг")), new(T("Хватит, дней"))],
                                 d.Deficit.Select(s => (IReadOnlyList<Cell>)
@@ -973,19 +1083,30 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
                         t => t.Span(F("было {0} · +{1}%, но не меньше {2} на ТП", Number(g.PromoWas), Number(Math.Round((g.PromoFactor - 1) * 100)), Number(g.PromoMin)))));
                     row.RelativeItem().Element(x => Tile(x, T("Вернуть спящих"), Number(g.Return15To30 + g.Return30Plus), Tone.None,
                         t => t.Span(F("{0} из 15–30 дн. · {1} из 30+", g.Return15To30, g.Return30Plus))));
-                    row.RelativeItem().Element(x => Tile(x, T("ДМП"), "—", Tone.None, t => t.Span(T("нет данных о стеллажах"))));
+                    row.RelativeItem().Element(x => Tile(x, T("ДМП"), g.DmpAvailable ? $"{Number(g.DmpInstall)} + {Number(g.DmpReorder)}" : "—", Tone.None,
+                        t => t.Span(g.DmpAvailable ? F("установить + дозаказ {0}", FocusLabel(r.DmpMetrics.FocusCategory)) : T("нет данных о стеллажах"))));
                 });
                 col.Item().Element(x => Box(x, F("Цели каждому ТП на {0}", Range(g.WeekFrom, g.WeekTo)), b => b.Column(cc =>
                 {
-                    cc.Item().Element(t => Table(t,
-                        [new(T("ТП"), 2.4f, false), new(T("Продажи*")), new(T("АКБ недели, ТТ")), new(T("ТТ по акциям")), new(T("Вернуть спящих 15–30")),
-                            new(T("Вернуть спящих 30+"))],
+                    var cols = new List<Col>
+                    {
+                        new(T("ТП"), 2.4f, false), new(T("Продажи*")), new(T("АКБ недели, ТТ")), new(T("ТТ по акциям")), new(T("Вернуть спящих 15–30")),
+                        new(T("Вернуть спящих 30+")),
+                    };
+                    if (g.DmpAvailable)
+                    {
+                        cols.Add(new(T("Установить ДМП")));
+                        cols.Add(new(T("Дозаказ в ТТ с ДМП")));
+                    }
+
+                    cc.Item().Element(t => Table(t, cols,
                         g.Agents.Select(a => (IReadOnlyList<Cell>)
                         [
                             new(a.Name, Bold: true),
                             Plain(WeeklyTexts.GoalSales(lang, a.SalesKg, a.SalesSum)),
                             new(Number(a.Akb), Muted: F("было {0}", a.AkbWas)), new(Number(a.Promo), Muted: F("было {0}", a.PromoWas)),
                             new(Number(a.Return15To30), Muted: F("из {0}", a.Sleeping15To30)), new(Number(a.Return30Plus), Muted: F("из {0}", a.Sleeping30Plus)),
+                            .. g.DmpAvailable ? new[] { Plain(Number(a.DmpInstall)), Plain(Number(a.DmpReorder)) } : [],
                         ])));
                     cc.Item().Element(n => Note(n, (g.FromRegionPlan ? T("* Планов ТП на следующий месяц в Linko ещё нет: план РОП региона разложен по ТП по их планам этого месяца. ") : "")
                         + F("* План месяца ÷ {0} рабочих дней × {1}. АКБ недели = уникальные ТТ прошлой полной недели × 1,1; ТТ по акциям × 1,2 (не меньше 25); вернуть 30% спящих 15–30 дней и 20% спящих 30+. Списки ТТ — в карточке каждого ТП.",
@@ -1006,6 +1127,10 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
 
                         tasks.Add(T("Собрание по этому PDF, каждому ТП — его карточка целей."));
                         tasks.Add(F("Объехать с ТП топ-{0} спящих ТТ (стр. «Клиенты»).", Math.Min(12, r.ClientMetrics.Sleeping.Count)));
+                        if (g.DmpAvailable && g.DmpInstall + g.DmpReorder > 0)
+                        {
+                            tasks.Add(F("ДМП: установить {0} стеллажа и дозаказ в {1} ТТ со стеллажом (стр. «ДМП»).", g.DmpInstall, g.DmpReorder));
+                        }
                         if (r.DealerMetrics.Any(d => d.Deficit.Count > 0))
                         {
                             tasks.Add(T("Заявка дилеру на дефицитные SKU (стр. «Товар и деньги дилера»)."));

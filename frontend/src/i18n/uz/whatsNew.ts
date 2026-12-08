@@ -254,6 +254,94 @@ const dict: Dict = {
   "PDF и «Обсудить с AI»": "PDF va «AI bilan muhokama qilish»",
   "События дня с уровнями «Критично» и «Хорошо» и инфографикой": "«Jiddiy» va «Yaxshi» darajalari hamda infografika bilan kun voqealari",
   "Без повторов": "Takrorlarsiz",
+  // Релиз 08.12.2026
+  "Штатное расписание — в OneBase": "Shtat jadvali — OneBase da",
+  "Кто кому подчиняется — от директоров до регионов и их СВР. На каждом уровне видно, сколько ставок, сколько занято и сколько вакансий, итоги сходятся сами. Каждое изменение сохраняется в истории.":
+    "Kim kimga bo'ysunadi — direktorlardan hududlar va ularning SVRlarigacha. Har bir darajada nechta shtat, nechtasi band va nechta vakansiya borligi ko'rinadi, jamilar o'zi mos keladi. Har bir o'zgarish tarixda saqlanadi.",
+  "Дерево отделов: ставки, занятые места и вакансии на каждом уровне.":
+    "Bo'limlar daraxti: har bir darajadagi shtatlar, band o'rinlar va vakansiyalar.",
+  "Дерево оргструктуры: директор, РОП, PM и регионы со ставками": "Tashkiliy tuzilma daraxti: direktor, ROP, PM va shtatli hududlar",
+  "Цвет полосы — насколько укомплектован уровень": "Chiziq rangi — daraja qanchalik to'ldirilgani",
+  "Поиск по ФИО, роли и региону, фильтр «Без СВР»": "F.I.Sh., rol va hudud bo'yicha qidiruv, «SVRsiz» filtri",
+  "У региона — его ТП и выполнение плана": "Hududda — uning TPlari va reja bajarilishi",
+  "Excel и PDF дерева": "Daraxtning Excel va PDF nusxasi",
+  "Кого заменить — подскажет OneBase": "Kimni almashtirishni OneBase taklif qiladi",
+  "OneBase предлагает ТП, которые три закрытых месяца подряд выполнили план меньше чем на 30%. HR подтверждает замену или оставляет агента с причиной, руководитель может выдвинуть своего. Заявка становится вакансией с поиском на HeadHunter.":
+    "OneBase ketma-ket uchta yopilgan oyda rejani 30% dan kam bajargan TPlarni taklif qiladi. HR almashtirishni tasdiqlaydi yoki agentni sababi bilan qoldiradi, rahbar o'z xodimini taklif qilishi mumkin. Ariza HeadHunter qidiruvi bilan vakansiyaga aylanadi.",
+  "ТП ниже 30% плана три месяца подряд — заявка на замену в один клик.":
+    "Uch oy ketma-ket rejadan 30% past TP — bir bosishda almashtirish arizasi.",
+  "Список ТП на замену с выполнением плана по трём месяцам": "Uch oylik reja bajarilishi bilan almashtiriladigan TPlar ro'yxati",
+  "План и факт по месяцам — как в «Продажах»": "Oylar bo'yicha reja va fakt — «Savdo»dagidek",
+  "«Оставить» — до следующего закрытого месяца": "«Qoldirish» — keyingi yopilgan oygacha",
+  "Задача СВР или PM прямо из карточки агента": "SVR yoki PM uchun vazifa — to'g'ridan-to'g'ri agent kartasidan",
+  "«+1 вакансия» в штатном расписании": "Shtat jadvalida «+1 vakansiya»",
+  "Заявка на сотрудника — по ставке": "Xodimga ariza — shtat bo'yicha",
+  "В «Заявках на сотрудника» — все ставки с вакансиями из оргструктуры: сколько уже в заявках и сколько свободно. Руководитель подаёт заявку по своей ветке, HR сразу открывает вакансию и запускает поиск на HeadHunter.":
+    "«Xodimga arizalar»da — tashkiliy tuzilmadagi vakansiyali barcha shtatlar: nechtasi arizada va nechtasi bo'sh. Rahbar o'z tarmog'i bo'yicha ariza beradi, HR darhol vakansiya ochadi va HeadHunter qidiruvini ishga tushiradi.",
+  "Ставки с вакансиями из оргструктуры: заявка и вакансия в один шаг.":
+    "Tashkiliy tuzilmadagi vakansiyali shtatlar: ariza va vakansiya bir qadamda.",
+  "Ставки оргструктуры с вакансиями: в заявке и свободно": "Vakansiyali tuzilma shtatlari: arizada va bo'sh",
+  "Людей в заявке — не больше свободных ставок": "Arizadagi odamlar — bo'sh shtatlardan ko'p emas",
+  "Руководитель видит только свою ветку": "Rahbar faqat o'z tarmog'ini ko'radi",
+  "Заявки отделов — на второй вкладке": "Bo'limlar arizalari — ikkinchi yorliqda",
+  "Кадры на «Обзоре»": "«Umumiy ko'rinish»da kadrlar",
+  "Сколько людей не хватает — на главной": "Qancha odam yetishmasligi — bosh sahifada",
+  "На главном экране под показателями — блок «Кадры: нехватка и замены»: сколько ставок свободно и сколько из них уже ищут, где не хватает людей больше всего, регионы без СВР и ТП на замену.":
+    "Bosh ekranda ko'rsatkichlar ostida — «Kadrlar: yetishmovchilik va almashtirish» bloki: nechta shtat bo'sh va ulardan nechtasiga allaqachon odam qidirilmoqda, odamlar eng ko'p qayerda yetishmaydi, SVRsiz hududlar va almashtiriladigan TPlar.",
+  "Нехватка людей, вакансии и замены — сразу на главном экране.":
+    "Odamlar yetishmovchiligi, vakansiyalar va almashtirishlar — bosh ekranning o'zida.",
+  "Блок «Кадры»: пять показателей, нехватка по подразделениям и ТП на замену":
+    "«Kadrlar» bloki: beshta ko'rsatkich, bo'linmalar bo'yicha yetishmovchilik va almashtiriladigan TPlar",
+  "«Без вакансии» — ставки, на которые HR ещё не открыл поиск": "«Vakansiyasiz» — HR hali qidiruv ochmagan shtatlar",
+  "Клик по строке — нужное место в оргструктуре": "Qatorni bosish — tuzilmadagi kerakli joy",
+  "«Подобрать замену» — заявка в HR в один клик": "«O'rinbosar tanlash» — bir bosishda HRga ariza",
+  "Все вакансии hh.uz — одной кнопкой": "hh.uz dagi barcha vakansiyalar — bitta tugma bilan",
+  "Кнопка «Обновить из HH» в списке вакансий загружает все вакансии компании на hh.uz: опубликованные — свои и коллег, к чьим вакансиям есть доступ, — и архив. Повторное нажатие дублей не создаёт.":
+    "Vakansiyalar ro'yxatidagi «HH dan yangilash» tugmasi kompaniyaning hh.uz dagi barcha vakansiyalarini yuklaydi: e'lon qilinganlarini — o'zingiznikini va vakansiyalariga ruxsat bor hamkasblarnikini — hamda arxivni. Qayta bosish takror yaratmaydi.",
+  "Все вакансии компании с hh.uz, включая архив, — без дублей.":
+    "Kompaniyaning hh.uz dagi barcha vakansiyalari, arxiv bilan — takrorlarsiz.",
+  "Список вакансий с кнопкой «Обновить из HH»": "«HH dan yangilash» tugmali vakansiyalar ro'yxati",
+  "Вакансию, заведённую вручную, связывает с HH": "Qo'lda yaratilgan vakansiyani HH bilan bog'laydi",
+  "Закрытые на HH — сразу в «Архивных»": "HH da yopilganlar — darhol «Arxivdagilar»da",
+  "Итог: сколько новых, связанных и уже было": "Natija: nechta yangi, bog'langan va avvaldan bor edi",
+  "Только ищущие работу": "Faqat ish qidirayotganlar",
+  "Контакты — только тех, кто ищет работу": "Kontaktlar — faqat ish qidirayotganlarniki",
+  "HeadHunter AI Search ищет резюме, обновлённые за последние 60 дней, и не открывает платные контакты, если на hh.uz стоит «Не ищет работу» или резюме давно не обновлялось. Ничего не списывается, причина видна сразу.":
+    "HeadHunter AI Search so'nggi 60 kunda yangilangan rezyumelarni qidiradi va hh.uz da «Ish qidirmayapti» turgan yoki rezyume uzoq vaqt yangilanmagan bo'lsa, pullik kontaktlarni ochmaydi. Hech narsa yechilmaydi, sababi darhol ko'rinadi.",
+  "Свежие резюме и статус «ищет работу» — до платного контакта.": "Yangi rezyumelar va «ish qidirmoqda» holati — pullik kontaktdan oldin.",
+  "Кандидаты из HH со значками «обновлено» и «Не ищет работу»": "«Yangilangan» va «Ish qidirmayapti» belgilari bilan HH nomzodlari",
+  "Срок свежести и статусы — в настройках поиска": "Yangilik muddati va holatlar — qidiruv sozlamalarida",
+  "В списке: дата обновления и статус кандидата": "Ro'yxatda: yangilangan sana va nomzod holati",
+  "«Вышел на новое место» — тоже не открываем": "«Yangi ishga chiqqan» — ularni ham ochmaymiz",
+  "Telegram-подбор": "Telegram orqali tanlov",
+  "Рекрутер в Telegram пишет только людям": "Telegramdagi rekruter faqat odamlarga yozadi",
+  "AI-рекрутер отвечает только кандидатам в личных сообщениях: служебные чаты Telegram и боты в «Диалоги Telegram» больше не попадают. В «Публикациях» видно, когда загружался список групп номера HR, и его можно обновить кнопкой.":
+    "AI-rekruter faqat nomzodlarga shaxsiy xabarlarda javob beradi: Telegram xizmat chatlari va botlar endi «Telegram dialoglari»ga tushmaydi. «E'lonlar»da HR raqami guruhlar ro'yxati qachon yuklangani ko'rinadi va uni tugma bilan yangilash mumkin.",
+  "Без ботов и служебных чатов; список групп обновляется кнопкой.":
+    "Botlar va xizmat chatlarisiz; guruhlar ro'yxati tugma bilan yangilanadi.",
+  "Диалоги Telegram только с кандидатами, без ботов": "Faqat nomzodlar bilan Telegram dialoglari, botlarsiz",
+  "Служебные сообщения Telegram не открывают диалог": "Telegram xizmat xabarlari dialog ochmaydi",
+  "«Обновить список групп» — без ожидания": "«Guruhlar ro'yxatini yangilash» — kutmasdan",
+  "Ошибка загрузки групп видна сразу": "Guruhlarni yuklash xatosi darhol ko'rinadi",
+  "Недельные PDF-отчёты": "Haftalik PDF hisobotlar",
+  "Недельный отчёт РОП и РМ — 10 страниц": "ROP va RM haftalik hisoboti — 10 sahifa",
+  "Недельные PDF для РОП и РМ — 10 страниц: итоги, регионы и СВР по РМ, остатки и отгрузка дилеров, акции, DSO, спящие клиенты, ДМП, цели и решения. В отчётах СВ и ТП — ДМП: где поставить стеллаж и куда нужен дозаказ.":
+    "ROP va RM uchun haftalik PDF — 10 sahifa: jamilar, RM bo'yicha hududlar va SVR, dilerlar qoldig'i va jo'natmasi, aksiyalar, DSO, uxlayotgan mijozlar, DMP, maqsadlar va qarorlar. SV va TP hisobotlarida — DMP: stellajni qayerga qo'yish va qayerga qo'shimcha buyurtma kerak.",
+  "РОП и РМ — 10 страниц; ДМП и цели в отчётах СВ и ТП.": "ROP va RM — 10 sahifa; SV va TP hisobotlarida DMP va maqsadlar.",
+  "Страницы недельного PDF-отчёта РОП": "ROP haftalik PDF hisobotining sahifalari",
+  "СВР региона — по плану KPI, нет — «вакансия»": "Hudud SVRi — KPI rejasi bo'yicha, yo'q bo'lsa — «vakansiya»",
+  "% плана — только по регионам с планом": "Reja % — faqat rejasi bor hududlar bo'yicha",
+  "Имена без служебных пометок Linko": "Ismlar Linko xizmat belgilarisiz",
+  "Ставки": "Shtatlar",
+  "3 месяца < 30%": "3 oy < 30%",
+  "в заявке": "arizada",
+  "свободно": "bo'sh",
+  "Поиск на HeadHunter": "HeadHunter da qidiruv",
+  "обновлено недавно": "yaqinda yangilangan",
+  "резюме устарело": "rezyume eskirgan",
+  "Недельный отчёт РОП": "ROP haftalik hisoboti",
+  "10 страниц": "10 sahifa",
+  "Регионы и СВР": "Hududlar va SVR",
 };
 
 export default dict;

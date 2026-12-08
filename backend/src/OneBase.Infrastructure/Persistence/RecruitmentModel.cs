@@ -27,6 +27,12 @@ internal static class RecruitmentModel
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.DecisionComment).HasMaxLength(1000);
             e.HasOne(x => x.Department).WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16).HasDefaultValue(HiringRequestKind.New).HasSentinel(HiringRequestKind.New);
+            e.Property(x => x.ReplacedName).HasMaxLength(300);
+            e.Property(x => x.Source).HasMaxLength(16);
+            e.HasIndex(x => new { x.Kind, x.Status });
+            e.HasIndex(x => x.ReplacedLinkoUserId).HasFilter("\"ReplacedLinkoUserId\" IS NOT NULL");
+            e.HasOne<OneBase.Domain.Hr.HrOrgNode>().WithMany().HasForeignKey(x => x.OrgNodeId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.Status, x.CreatedAt });
             e.HasIndex(x => x.CreatedById);
         });

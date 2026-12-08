@@ -48,6 +48,44 @@ public sealed class DmpService(IAppDbContext db, SalesOptions options, SalesData
         return DmpCompute.ForRegions(view, names);
     }
 
+    /// <summary>
+    /// ДМП на день (еженедельный PDF «данные на …»): приход, установки, заказы магазинов и визиты — по этот день включительно, дни без заказа —
+    /// от него. Остатка складов на прошлый день в копии нет — у прошедшего дня остаток = получено − установлено − выдано (как у закрытого
+    /// периода); день данных и позже — весь расчёт раздела (остаток Linko). Null — стеллажей в справочнике нет.
+    /// </summary>
+    public async Task<DmpView?> AsOfAsync(DateOnly day, CancellationToken ct = default)
+    {
+        var inputs = await SalesViewCache.GetAsync(cache, signal, "sales:dmp:inputs", () => LoadAsync(ct));
+        if (inputs is null)
+        {
+            return null;
+        }
+
+        if (day >= inputs.AsOf)
+        {
+            return await GetAsync(null, ct);
+        }
+
+        return await SalesViewCache.GetAsync(cache, signal, $"sales:dmp:asof:{day:yyyy-MM-dd}", () =>
+        {
+            var receipts = inputs.Receipts.Where(r => r.Date <= day).ToList();
+            var shelves = inputs.Shelves.Where(s => s.Date <= day).ToList();
+            var balances = receipts.Select(r => r.Region).Concat(shelves.Select(s => s.Region)).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(region =>
+                {
+                    var received = receipts.Where(r => string.Equals(r.Region, region, StringComparison.OrdinalIgnoreCase)).Sum(r => r.Qty);
+                    var moved = shelves.Where(s => string.Equals(s.Region, region, StringComparison.OrdinalIgnoreCase))
+                        .Sum(s => s.Move == DmpMove.Returned ? -s.Qty : s.Qty);
+                    return new DmpBalance(region, false, Math.Max(0, received - moved));
+                })
+                .Where(b => b.Qty != 0)
+                .ToList();
+            return Task.FromResult<DmpView?>(DmpCompute.Build(day, inputs.Products, inputs.FocusCategory, receipts, balances, shelves,
+                inputs.Sales.Where(s => s.Date <= day).ToList(), inputs.Markets, inputs.Agents, null, inputs.Visits.Where(v => v.Day <= day).ToList(),
+                inputs.DayOrders.Where(o => o.Day <= day).ToList()));
+        });
+    }
+
     /// <summary>Строки Linko для ДМП: First — первый приход или установка (начало периодов).</summary>
     private sealed record DmpInputs(
         DateOnly AsOf,

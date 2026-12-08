@@ -41,7 +41,7 @@ public sealed class RecruitmentController(RecruitmentService recruitment, Contac
 
     [HttpGet("requests")]
     public async Task<IReadOnlyList<HiringRequestView>> Requests([FromQuery] HiringRequestStatus? status, CancellationToken ct) =>
-        await recruitment.RequestsAsync(await ContextAsync(ct), status, ct);
+        await recruitment.RequestsAsync(await ContextAsync(ct), status, ct, HiringRequestKind.New); // замены — в HR → «Заявки на замену»
 
     [HttpPost("requests")]
     public async Task<HiringRequestView> CreateRequest(HiringRequestInput input, CancellationToken ct) =>

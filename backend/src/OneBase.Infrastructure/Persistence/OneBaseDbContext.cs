@@ -233,6 +233,8 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<HrTimesheetDay> HrTimesheetDays => Set<HrTimesheetDay>();
     public DbSet<HrSyncRun> HrSyncRuns => Set<HrSyncRun>();
     public DbSet<HrSyncState> HrSyncStates => Set<HrSyncState>();
+    public DbSet<HrOrgNode> HrOrgNodes => Set<HrOrgNode>();
+    public DbSet<HrReplacementDecision> HrReplacementDecisions => Set<HrReplacementDecision>();
     public DbSet<OneBase.Domain.Battle.BattleGoal> BattleGoals => Set<OneBase.Domain.Battle.BattleGoal>();
     public DbSet<OneBase.Domain.Incentive.IncentiveProgram> IncentivePrograms => Set<OneBase.Domain.Incentive.IncentiveProgram>();
     public DbSet<OneBase.Domain.Incentive.IncentiveRouteTarget> IncentiveRouteTargets => Set<OneBase.Domain.Incentive.IncentiveRouteTarget>();

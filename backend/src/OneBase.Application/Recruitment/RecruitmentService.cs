@@ -194,7 +194,8 @@ public sealed partial class RecruitmentService(
 
     // ---------- Заявки на сотрудника ----------
 
-    public async Task<IReadOnlyList<HiringRequestView>> RequestsAsync(RecruitmentContext ctx, HiringRequestStatus? status, CancellationToken ct)
+    public async Task<IReadOnlyList<HiringRequestView>> RequestsAsync(RecruitmentContext ctx, HiringRequestStatus? status, CancellationToken ct,
+        HiringRequestKind? kind = null)
     {
         if (!ctx.SeesRequests)
         {
@@ -212,6 +213,11 @@ public sealed partial class RecruitmentService(
             query = query.Where(r => r.Status == s);
         }
 
+        if (kind is { } k)
+        {
+            query = query.Where(r => r.Kind == k);
+        }
+
         var rows = await query.OrderByDescending(r => r.CreatedAt).Take(500).ToListAsync(ct);
         return await RequestViewsAsync(ctx, rows, ct);
     }
@@ -221,14 +227,19 @@ public sealed partial class RecruitmentService(
         var names = await NamesAsync(rows.SelectMany(r => new[] { (Guid?)r.CreatedById, r.DecidedById }), ct);
         var vacancyIds = rows.Where(r => r.VacancyId != null).Select(r => r.VacancyId!.Value).ToList();
         var codes = vacancyIds.Count == 0 ? [] : await db.Vacancies.AsNoTracking().Where(v => vacancyIds.Contains(v.Id))
-            .ToDictionaryAsync(v => v.Id, v => (Code: $"V{v.Number}", v.Title), ct);
+            .ToDictionaryAsync(v => v.Id, v => (Code: $"V{v.Number}", v.Title, Status: v.Status.ToString()), ct);
+        var nodeIds = rows.Where(r => r.OrgNodeId != null).Select(r => r.OrgNodeId!.Value).Distinct().ToList();
+        var nodes = nodeIds.Count == 0 ? [] : await db.HrOrgNodes.AsNoTracking().Where(n => nodeIds.Contains(n.Id)).ToDictionaryAsync(n => n.Id, n => n.Title, ct);
         return rows.Select(r => new HiringRequestView(r.Id, r.Number, r.DepartmentId, r.Department?.Name ?? "—", r.Position, r.Headcount, r.Reason,
             r.Requirements, r.SalaryFrom, r.SalaryTo, r.DesiredStart, r.Status.ToString(), names.GetValueOrDefault(r.CreatedById), r.CreatedAt,
             r.DecidedById is { } d ? names.GetValueOrDefault(d) : null, r.DecidedAt, r.DecisionComment, r.VacancyId,
             r.VacancyId is { } v && codes.TryGetValue(v, out var cv) ? cv.Code : null,
             r.VacancyId is { } v2 && codes.TryGetValue(v2, out var tv) ? tv.Title : null,
             r.Status == HiringRequestStatus.Submitted && (r.CreatedById == ctx.UserId || ctx.CanManage),
-            r.Status == HiringRequestStatus.Submitted && ctx.CanManage)).ToList();
+            r.Status == HiringRequestStatus.Submitted && ctx.CanManage,
+            r.Kind.ToString(), r.ReplacedName, r.ReplacedLinkoUserId, r.OrgNodeId, r.Source,
+            r.VacancyId is { } v3 && codes.TryGetValue(v3, out var sv) ? sv.Status : null,
+            r.OrgNodeId is { } n && nodes.TryGetValue(n, out var title) ? title : null, r.OrgVacancyAdded)).ToList();
     }
 
     private async Task<HiringRequest> RequestAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)
@@ -244,7 +255,58 @@ public sealed partial class RecruitmentService(
     }
 
     /// <summary>Подать заявку: руководитель — за свой отдел, HR — за любой. HR получает уведомление.</summary>
-    public async Task<HiringRequestView> CreateRequestAsync(RecruitmentContext ctx, HiringRequestInput input, CancellationToken ct)
+    public Task<HiringRequestView> CreateRequestAsync(RecruitmentContext ctx, HiringRequestInput input, CancellationToken ct) =>
+        CreateRequestCoreAsync(ctx, input, null, ct);
+
+    /// <summary>
+    /// Заявка на замену: руководитель — за свой отдел (выдвинул своего сотрудника), HR — за любой; «system» (предложение OneBase по плану ТП)
+    /// подтверждает только HR. По одному человеку — одна действующая заявка: поданная или одобренная с незакрытой вакансией.
+    /// </summary>
+    public async Task<HiringRequestView> CreateReplacementRequestAsync(RecruitmentContext ctx, HiringRequestInput input, HiringReplacement who, CancellationToken ct)
+    {
+        if (who.Source == "system" && !ctx.CanManage)
+        {
+            throw new FieldForbiddenException("Подтвердить предложение OneBase о замене может HR с правом «Подбор: управление».");
+        }
+
+        var name = Required(who.Name, 300, "кого заменить");
+        var existing = await db.HiringRequests.AsNoTracking()
+            .Where(r => r.Kind == HiringRequestKind.Replacement && (r.Status == HiringRequestStatus.Submitted || r.Status == HiringRequestStatus.Approved))
+            .Where(r => who.LinkoUserId != null ? r.ReplacedLinkoUserId == who.LinkoUserId : r.OrgNodeId == who.OrgNodeId && r.ReplacedName == name)
+            .Select(r => new { r.Number, r.Status, Vacancy = db.Vacancies.Where(v => v.Id == r.VacancyId).Select(v => (VacancyStatus?)v.Status).FirstOrDefault() })
+            .ToListAsync(ct);
+        if (existing.FirstOrDefault(r => r.Status == HiringRequestStatus.Submitted || r.Vacancy is not VacancyStatus.Closed) is { } open)
+        {
+            throw new FieldConflictException($"Заявка на замену уже есть: № {open.Number}.");
+        }
+
+        return await CreateRequestCoreAsync(ctx, input, r =>
+        {
+            r.Kind = HiringRequestKind.Replacement;
+            r.ReplacedName = name;
+            r.ReplacedLinkoUserId = who.LinkoUserId;
+            r.OrgNodeId = who.OrgNodeId;
+            r.Source = who.Source is "system" ? "system" : "manager";
+        }, ct);
+    }
+
+    /// <summary>
+    /// Заявка на свободную ставку оргструктуры (вид «новый», источник «org»): руководитель — за свой отдел, HR — за любой. Сколько ставок
+    /// свободно, проверяет HrOrgVacancyService; заявка закрывает ставку узла, пока она подана или вакансия не закрыта.
+    /// </summary>
+    public Task<HiringRequestView> CreateOrgRequestAsync(RecruitmentContext ctx, HiringRequestInput input, Guid orgNodeId, CancellationToken ct) =>
+        CreateRequestCoreAsync(ctx, input, r =>
+        {
+            r.OrgNodeId = orgNodeId;
+            r.OrgVacancyAdded = true;
+            r.Source = "org";
+        }, ct);
+
+    /// <summary>Замена: HR добавил +1 вакансию в узел заявки — теперь заявка закрывает эту ставку в «Вакансиях оргструктуры».</summary>
+    public async Task MarkOrgVacancyAddedAsync(Guid requestId, CancellationToken ct) =>
+        await db.HiringRequests.Where(r => r.Id == requestId).ExecuteUpdateAsync(u => u.SetProperty(r => r.OrgVacancyAdded, true), ct);
+
+    private async Task<HiringRequestView> CreateRequestCoreAsync(RecruitmentContext ctx, HiringRequestInput input, Action<HiringRequest>? extra, CancellationToken ct)
     {
         if (!ctx.CanRequest)
         {
@@ -271,18 +333,22 @@ public sealed partial class RecruitmentService(
             DesiredStart = input.DesiredStart,
             CreatedById = ctx.UserId,
         };
+        extra?.Invoke(request);
         db.HiringRequests.Add(request);
         await db.SaveChangesAsync(ct);
 
         foreach (var recipient in (await db.ActiveUsersWithAsync(Permissions.HrRecruitmentManage, ct)).Where(u => u != ctx.UserId))
         {
-            notifier.Notify(recipient, UserNotificationKind.HiringRequest, $"Заявка на сотрудника № {request.Number}: {request.Position}",
-                $"{department.Name}, {request.Headcount} чел.", "/hr/recruitment/requests");
+            var replacement = request.Kind == HiringRequestKind.Replacement;
+            notifier.Notify(recipient, UserNotificationKind.HiringRequest,
+                replacement ? $"Заявка на замену № {request.Number}: {request.ReplacedName}" : $"Заявка на сотрудника № {request.Number}: {request.Position}",
+                $"{department.Name}, {request.Position}", replacement ? "/hr/replacements" : "/hr/recruitment/requests?tab=requests");
         }
 
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.request.created", nameof(HiringRequest), request.Id,
-            new { request.Number, department = department.Code, request.Position, request.Headcount }, ct);
+            new { request.Number, department = department.Code, request.Position, request.Headcount, kind = request.Kind.ToString(), request.ReplacedName,
+                request.ReplacedLinkoUserId, request.Source, orgNode = request.OrgNodeId }, ct);
         return (await RequestViewsAsync(ctx, [request], ct))[0];
     }
 
@@ -328,9 +394,41 @@ public sealed partial class RecruitmentService(
         request.VacancyId = vacancy.Id;
         await db.SaveChangesAsync(ct);
         notifier.Notify(request.CreatedById, UserNotificationKind.HiringRequestStatus, $"Заявка № {request.Number} одобрена: {request.Position}",
-            $"Открыта вакансия V{vacancy.Number}." + (request.DecisionComment is { } c ? $" {c}" : string.Empty), "/hr/recruitment/requests");
+            $"Открыта вакансия V{vacancy.Number}." + (request.DecisionComment is { } c ? $" {c}" : string.Empty), "/hr/recruitment/requests?tab=requests");
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.request.approved", nameof(HiringRequest), request.Id, new { request.Number, vacancy = vacancy.Code }, ct);
+        return (await RequestViewsAsync(ctx, [request], ct))[0];
+    }
+
+    /// <summary>
+    /// Одобрить с готовой вакансией (заявки на замену): HR заполняет поля вакансии (те же проверки, что у «Новой вакансии»), вакансия связана
+    /// с заявкой и сразу открыта (Open) или остаётся черновиком; автор заявки получает уведомление.
+    /// </summary>
+    public async Task<HiringRequestView> ApproveWithVacancyAsync(RecruitmentContext ctx, Guid id, ApproveWithVacancyInput input, CancellationToken ct)
+    {
+        RequireManage(ctx);
+        var request = await RequestAsync(ctx, id, ct);
+        EnsureSubmitted(request);
+        var vacancy = new Vacancy { Title = "—", DepartmentId = input.Vacancy.DepartmentId, CreatedById = ctx.UserId, HiringRequestId = request.Id };
+        await ApplyAsync(vacancy, input.Vacancy, ct);
+        vacancy.RecruiterId ??= ctx.UserId;
+        db.Vacancies.Add(vacancy);
+        request.Status = HiringRequestStatus.Approved;
+        request.DecidedById = ctx.UserId;
+        request.DecidedAt = clock.GetUtcNow();
+        request.DecisionComment = Clean(input.Comment, 1000);
+        request.VacancyId = vacancy.Id;
+        await db.SaveChangesAsync(ct);
+        if (input.Open)
+        {
+            await SetVacancyStatusAsync(ctx, vacancy.Id, VacancyStatus.Open, ct);
+        }
+
+        notifier.Notify(request.CreatedById, UserNotificationKind.HiringRequestStatus, $"Заявка № {request.Number} одобрена: {request.Position}",
+            $"{(input.Open ? "Открыта" : "Создана")} вакансия V{vacancy.Number}." + (request.DecisionComment is { } c ? $" {c}" : string.Empty),
+            request.Kind == HiringRequestKind.Replacement ? "/hr/replacements" : "/hr/recruitment/requests?tab=requests");
+        await db.SaveChangesAsync(ct);
+        await AuditAsync(ctx, "recruitment.request.approved", nameof(HiringRequest), request.Id, new { request.Number, vacancy = vacancy.Code, open = input.Open }, ct);
         return (await RequestViewsAsync(ctx, [request], ct))[0];
     }
 
@@ -346,7 +444,7 @@ public sealed partial class RecruitmentService(
         request.DecisionComment = comment;
         await db.SaveChangesAsync(ct);
         notifier.Notify(request.CreatedById, UserNotificationKind.HiringRequestStatus, $"Заявка № {request.Number} отклонена: {request.Position}",
-            request.DecisionComment, "/hr/recruitment/requests");
+            request.DecisionComment, request.Kind == HiringRequestKind.Replacement ? "/hr/replacements" : "/hr/recruitment/requests?tab=requests");
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.request.rejected", nameof(HiringRequest), request.Id, new { request.Number }, ct);
         return (await RequestViewsAsync(ctx, [request], ct))[0];
@@ -457,6 +555,10 @@ public sealed partial class RecruitmentService(
         await AiQuestionsService.RequestAutoAsync(db, clock, vacancy.Id, ct); // набора ещё нет — теперь есть описание; есть — только «устарел»
         return await VacancyAsync(ctx, vacancy.Id, ct);
     }
+
+    /// <summary>Проверить поля вакансии заранее (те же правила, что у «Новой вакансии»), ничего не сохраняя.</summary>
+    public Task CheckVacancyAsync(VacancyInput input, CancellationToken ct) =>
+        ApplyAsync(new Vacancy { Title = "—", DepartmentId = input.DepartmentId }, input, ct);
 
     private async Task ApplyAsync(Vacancy vacancy, VacancyInput input, CancellationToken ct)
     {

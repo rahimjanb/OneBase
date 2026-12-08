@@ -5,9 +5,9 @@ import { test } from "node:test";
 import { CURRENT_RELEASE, compareVersions, pluralRu, seenRelease, shouldShow, visibleSteps } from "./whats-new.ts";
 
 const ids = (access) => visibleSteps(CURRENT_RELEASE, access).map((s) => s.id);
-const all = ["pulse", "shipments", "sku-dmp", "outstock", "agents-kpi", "hh-vacancies", "hh-resume"];
+const all = ["org-structure", "replacements", "org-vacancies", "staffing", "hh-refresh", "resume-freshness", "telegram-hr", "weekly-pdf"];
 
-test("релиз: 7 карточек, у каждой заголовок, 2–4 пункта, путь и раздел", () => {
+test("релиз: 8 карточек, у каждой заголовок, 2–4 пункта, путь и раздел", () => {
   assert.deepEqual(CURRENT_RELEASE.steps.map((s) => s.id), all);
   for (const s of CURRENT_RELEASE.steps) {
     assert.ok(s.heading && s.description && s.descriptionShort && s.alt, s.id);
@@ -18,23 +18,21 @@ test("релиз: 7 карточек, у каждой заголовок, 2–4 
 });
 
 test("карточки — только разделов, открытых пользователю", () => {
-  // Релиз 06.12.2: «Пульс компании» (раздел «Аналитик»), продажи (график отгрузок, SKU и ДМП, аутсток, страйк и проблемные агенты) и подбор
-  // (вакансии hh.uz, резюме из HH).
-  const admin = ["sales.read", "analytik.use", "hr.recruitment.manage", "hr.recruitment.hh_contacts", "telegram.manage"];
-  // Без охвата продаж (администратор, директор) — вся организация: все карточки.
+  // Релиз 08.12: HR (оргструктура, заявки на замену, вакансии оргструктуры), «Обзор» (кадры), подбор (обновить из HH, свежесть резюме,
+  // Telegram-подбор) и недельные PDF-автоотчёты. hr.org / hr.requests — признаки из /api/auth/me (screenPermissions).
+  const admin = ["sales.read", "hr.read", "hr.org", "hr.requests", "hr.recruitment.manage", "hr.recruitment.hh_contacts", "telegram.manage"];
   assert.deepEqual(ids({ permissions: admin }), all);
-  const sales = ["sales.read"];
-  assert.deepEqual(ids({ permissions: sales, salesLevel: "Organization" }), ["shipments", "sku-dmp", "outstock", "agents-kpi"]);
-  // РМ: «Первичка» и «Продажи по SKU» ему закрыты — их карточек нет.
-  assert.deepEqual(ids({ permissions: sales, salesLevel: "Rm" }), ["outstock", "agents-kpi"]);
-  assert.deepEqual(ids({ permissions: sales, salesLevel: "Supervisor" }), ["agents-kpi"]);
-  assert.deepEqual(ids({ permissions: sales, salesLevel: "Agent" }), ["agents-kpi"]);
-  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.read"] }), ["hh-vacancies", "hh-resume"]);
-  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.manage"] }), ["hh-vacancies", "hh-resume"]);
-  // «Аналитик» — только «Пульс компании»; Telegram, кадры без подбора, склад, задачи — их разделы не менялись: окна нет.
-  assert.deepEqual(ids({ permissions: ["analytik.use", "telegram.manage"] }), ["pulse"]);
+  // Руководитель отдела: оргструктура своей ветки, заявки, кадры на «Обзоре».
+  assert.deepEqual(ids({ permissions: ["sales.read", "hr.org", "hr.requests"] }), ["org-structure", "replacements", "org-vacancies", "staffing"]);
+  // HR-подбор: просмотр — без «Обновить из HH» (кнопка — у «Подбор: управление»).
+  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.read"] }), ["replacements", "resume-freshness", "telegram-hr"]);
+  assert.deepEqual(ids({ permissions: ["hr.read", "hr.recruitment.manage"] }), ["replacements", "hh-refresh", "resume-freshness", "telegram-hr"]);
+  // Недельные PDF — у кого Telegram-автоотчёты и «Продажи»; одних «Продаж» или одного Telegram мало.
+  assert.deepEqual(ids({ permissions: ["sales.read", "telegram.manage"] }), ["weekly-pdf"]);
+  assert.deepEqual(ids({ permissions: ["sales.read"], salesLevel: "Organization" }), []);
   assert.deepEqual(ids({ permissions: ["telegram.manage"] }), []);
-  assert.deepEqual(ids({ permissions: ["hr.read"] }), []);
+  // Остальные разделы не менялись: окна нет.
+  assert.deepEqual(ids({ permissions: ["analytik.use"] }), []);
   assert.deepEqual(ids({ permissions: ["procurement.warehouse"] }), []);
   assert.deepEqual(ids({ permissions: ["work.tasks"] }), []);
   assert.deepEqual(ids({ permissions: [] }), []);
@@ -52,17 +50,16 @@ test("версии: по дню, затем по номеру за день", ()
 
 test("показ один раз: закрыто на сервере или в браузере — нет; новым пользователям — нет", () => {
   const r = CURRENT_RELEASE;
-  assert.equal(r.version, "2026-12-06.2");
+  assert.equal(r.version, "2026-12-08");
   const old = "2026-10-01T09:00:00Z";
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 3), true);
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-06.2", createdAt: old }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-06.2", 3), false); // запрос не дошёл — окно не повторяется
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-06", createdAt: old }, "2026-12-06", 3), true); // первый выпуск 06.12 закрыт, второй — нет
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-03", createdAt: old }, "2026-12-03", 3), true); // окно 03.12 закрыто, это — нет
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-08", createdAt: old }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-08", 3), false); // запрос не дошёл — окно не повторяется
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-06.2", createdAt: old }, "2026-12-06.2", 3), true); // окно 06.12 закрыто, это — нет
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 0), false); // ни одной открытой карточки
-  // Пришёл в день релиза по Ташкенту (05.12 20:30 UTC = 06.12 01:30) — новый пользователь; накануне вечером — старый.
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-05T20:30:00Z" }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-05T18:30:00Z" }, null, 3), true);
+  // Пришёл в день релиза по Ташкенту (07.12 19:30 UTC = 08.12 00:30) — новый пользователь; накануне вечером — старый.
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-07T19:30:00Z" }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-07T18:30:00Z" }, null, 3), true);
 });
 
 test("у каждой надписи окна и превью есть перевод на узбекский", () => {

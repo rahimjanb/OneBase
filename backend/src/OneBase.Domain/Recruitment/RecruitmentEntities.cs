@@ -17,9 +17,38 @@ public enum HiringRequestStatus
     Cancelled,
 }
 
+/// <summary>Вид заявки: новый сотрудник или замена конкретного человека.</summary>
+public enum HiringRequestKind
+{
+    New,
+
+    /// <summary>Замена: ТП, три месяца не выполнявший 30% плана (предложил OneBase, подтвердил HR), или сотрудник, которого выдвинул руководитель.</summary>
+    Replacement,
+}
+
 /// <summary>Заявка на сотрудника: отдел просит человека на должность; HR одобряет (открывается вакансия) или отклоняет с причиной.</summary>
 public class HiringRequest : Entity
 {
+    public HiringRequestKind Kind { get; set; } = HiringRequestKind.New;
+
+    /// <summary>Замена: кого заменить (ФИО на момент заявки).</summary>
+    public string? ReplacedName { get; set; }
+
+    /// <summary>Замена ТП: сотрудник Linko.</summary>
+    public long? ReplacedLinkoUserId { get; set; }
+
+    /// <summary>
+    /// Узел оргструктуры заявки (роль или регион): у замены — на место кого ищут человека (сюда ставится +1 вакансия), у новой заявки —
+    /// свободная ставка штатного расписания, которую закрывает заявка.
+    /// </summary>
+    public Guid? OrgNodeId { get; set; }
+
+    /// <summary>Замена: при одобрении HR добавил +1 вакансию в узел — заявка закрывает эту ставку (у новой заявки по узлу — всегда).</summary>
+    public bool OrgVacancyAdded { get; set; }
+
+    /// <summary>Откуда заявка на замену: manager — выдвинул руководитель; system — OneBase (план ниже 30% три месяца), подтвердил HR.</summary>
+    public string? Source { get; set; }
+
     /// <summary>Номер для людей (№ 12) — по порядку, выдаёт база.</summary>
     public int Number { get; set; }
 

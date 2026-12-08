@@ -40,6 +40,18 @@ export type HiringRequest = {
   vacancyTitle: string | null;
   canCancel: boolean;
   canDecide: boolean;
+  /** New — новый сотрудник, Replacement — замена человека (HR → «Заявки на замену»). */
+  kind?: "New" | "Replacement";
+  replacedName?: string | null;
+  replacedLinkoUserId?: number | null;
+  /** Узел оргструктуры: у замены — чья ставка, у заявки по ставке — свободная вакансия расписания, которую она закрывает. */
+  orgNodeId?: string | null;
+  orgNodeTitle?: string | null;
+  /** Заявка закрывает вакансию узла в «Вакансиях оргструктуры» (по ставке — всегда, замена — если HR поставил +1 вакансию). */
+  orgVacancyAdded?: boolean;
+  /** manager — выдвинул руководитель, system — предложение OneBase (план ТП ниже 30% три месяца), подтвердил HR; org — по вакансии оргструктуры. */
+  source?: "manager" | "system" | "org" | null;
+  vacancyStatus?: string | null;
 };
 
 export type HiringRequestInput = {

@@ -191,6 +191,10 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Hr.HrTimesheetDay> HrTimesheetDays { get; }
     DbSet<OneBase.Domain.Hr.HrSyncRun> HrSyncRuns { get; }
     DbSet<OneBase.Domain.Hr.HrSyncState> HrSyncStates { get; }
+
+    // HR: оргструктура — штатное расписание OneBase.
+    DbSet<OneBase.Domain.Hr.HrOrgNode> HrOrgNodes { get; }
+    DbSet<OneBase.Domain.Hr.HrReplacementDecision> HrReplacementDecisions { get; }
     DbSet<OneBase.Domain.Battle.BattleGoal> BattleGoals { get; }
 
     // Накопительные акции для ТП (Twizos): настройки акции и цели магазинов маршрута дня в кг.

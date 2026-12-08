@@ -8,6 +8,7 @@ import { FilterBar } from "@/components/dashboard/FilterBar";
 import { KpiCard } from "@/components/dashboard/KpiCard";
 import { KpiTrendChart } from "@/components/dashboard/KpiTrendChart";
 import { LeadersCard } from "@/components/dashboard/LeadersCard";
+import { StaffingBlock } from "@/components/dashboard/StaffingBlock";
 import { MobileOverview } from "@/components/dashboard/mobile/MobileOverview";
 import { HomeAttention } from "@/components/home/HomeAttention";
 import { WorkHome } from "@/components/home/WorkHome";
@@ -119,16 +120,22 @@ type HomeAccess = {
   tasks: boolean;
   /** Доступ к HR: лидеры месяца и фильтр по сотрудникам. */
   leaders: boolean;
+  /** «Кадры: нехватка и замены» — кому открыта «Оргструктура» (право «HR» или руководитель отдела). */
+  staffing: boolean;
+  /** Может открыть вакансию (право «Подбор: управление»). */
+  recruit: boolean;
 };
 
 function accessOf(me: Me | null): HomeAccess {
-  if (!me) return { departments: DEPARTMENTS, consultant: true, tasks: true, leaders: true };
+  if (!me) return { departments: DEPARTMENTS, consultant: true, tasks: true, leaders: true, staffing: false, recruit: false };
   const permissions = screenPermissions(me);
   return {
     departments: DEPARTMENTS.filter((d) => departmentOpen(d.code, permissions, me.departments)),
     consultant: canOpen("/consultant", permissions),
     tasks: canOpen("/tasks", permissions),
     leaders: Boolean(me.hrAccess),
+    staffing: Boolean(me.hrOrg),
+    recruit: permissions.includes("hr.recruitment.manage"),
   };
 }
 
@@ -198,6 +205,9 @@ async function DesktopOverview({
           ))}
         </div>
       )}
+
+      {/* Кадры: нехватка по штатному расписанию и ТП на замену — данные грузит сам блок (замены — три месяца продаж, страницу не держат). */}
+      {access.staffing && <StaffingBlock canManage={access.recruit} now={now.toLocaleDateString("sv-SE", { timeZone: "Asia/Tashkent" })} />}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
         <KpiTrendChart series={homeSeries(trends, t)} />

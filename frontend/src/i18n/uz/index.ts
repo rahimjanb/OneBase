@@ -16,6 +16,9 @@ import fieldControl from "./fieldControl";
 import files from "./files";
 import home from "./home";
 import hr from "./hr";
+import hrOrg from "./hrOrg";
+import hrOrgPanel from "./hrOrgPanel";
+import hrVacancies from "./hrVacancies";
 import lib from "./lib";
 import myDay from "./myDay";
 import production from "./production";
@@ -91,6 +94,9 @@ export const uz: Dict = {
   ...serverAi,
   ...serverSettings,
   ...hr,
+  ...hrOrg,
+  ...hrOrgPanel,
+  ...hrVacancies,
   ...recruitment,
   ...screening,
   ...hhSearch,

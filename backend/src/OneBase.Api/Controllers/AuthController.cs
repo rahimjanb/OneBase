@@ -99,6 +99,7 @@ public sealed class AuthController(
     [HttpGet("me")]
     [Authorize]
     public async Task<IActionResult> Me([FromServices] OneBase.Application.Hr.HrService hr, [FromServices] OneBase.Application.Recruitment.RecruitmentService recruitment,
+        [FromServices] OneBase.Application.Hr.HrOrgService org,
         [FromServices] OneBase.Application.Agents.DialogAgentService agents,
         [FromServices] OneBase.Application.Sales.Access.SalesAccess salesAccess,
         [FromServices] OneBase.Application.Sales.Access.SalesScopeAdmin salesScopes,
@@ -140,6 +141,8 @@ public sealed class AuthController(
             HrAccess = await hr.HasAccessAsync(id, permissions.ToHashSet(), ct),
             // Заявки на сотрудника (HR → «Подбор»): руководитель отдела или тот, кто ведёт подбор.
             HiringRequests = (await recruitment.ContextAsync(id, permissions.ToHashSet(), ct)).SeesRequests,
+            // HR → «Оргструктура»: право «HR» или руководитель отдела.
+            HrOrg = await org.CanSeeAsync(id, permissions.ToHashSet(), ct),
             // Охват «Продаж»: уровень (Organization | Rm | Supervisor | Agent) и своя страница — вкладки раздела и вход в него. Проверяет каждый
             // запрос всё равно сервер; без раздела «Продажи» — null.
             SalesScope = permissions.Contains(Permissions.SalesRead) ? await SalesScopeOf(salesAccess, salesScopes, id, ct) : null,

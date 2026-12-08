@@ -100,5 +100,39 @@ internal static class HrModel
             e.Property(x => x.Entity).HasMaxLength(32);
             e.Property(x => x.LastError).HasMaxLength(1000);
         });
+
+        // Оргструктура HR (штатное расписание OneBase): дерево узлов. Удалить узел с подчинёнными нельзя (Restrict) — сначала подчинённых;
+        // удалили отдел или сотрудника — связь снимается, узел остаётся.
+        b.Entity<HrOrgNode>(e =>
+        {
+            e.ToTable("OrgNodes", Schema, t =>
+                t.HasCheckConstraint("CK_HrOrgNodes_Counts", "\"Positions\" >= 0 AND \"Filled\" >= 0 AND \"Vacancies\" >= 0"));
+            e.HasKey(x => x.Id).HasName("PK_HrOrgNodes");
+            e.HasIndex(x => new { x.ParentId, x.SortOrder }).HasDatabaseName("IX_HrOrgNodes_ParentId_SortOrder");
+            e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.Title).HasMaxLength(200);
+            e.Property(x => x.Tag).HasMaxLength(16);
+            e.Property(x => x.PersonName).HasMaxLength(300);
+            e.Property(x => x.Meta).HasMaxLength(300);
+            e.Property(x => x.Tone).HasMaxLength(16);
+            e.HasOne<HrOrgNode>().WithMany().HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_HrOrgNodes_Parent");
+            e.HasOne<OneBase.Domain.Identity.Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_HrOrgNodes_Departments_DepartmentId");
+            e.HasOne<HrEmployee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_HrOrgNodes_HrEmployees_EmployeeId");
+        });
+
+        // Решения по агентам на замену («оставить», задача СВР / PM): история по ТП. Задача — ссылка; удалили её — ссылка снимается.
+        b.Entity<HrReplacementDecision>(e =>
+        {
+            e.ToTable("ReplacementDecisions", Schema);
+            e.HasKey(x => x.Id).HasName("PK_HrReplacementDecisions");
+            e.HasIndex(x => new { x.LinkoUserId, x.CreatedAt }).HasDatabaseName("IX_HrReplacementDecisions_LinkoUserId_CreatedAt");
+            e.Property(x => x.AgentName).HasMaxLength(300);
+            e.Property(x => x.Action).HasMaxLength(16);
+            e.Property(x => x.Reason).HasMaxLength(1000);
+            e.HasOne<OneBase.Domain.Work.WorkTask>().WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_HrReplacementDecisions_WorkTasks_TaskId");
+        });
     }
 }

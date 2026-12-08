@@ -74,7 +74,10 @@ public sealed record WeeklySupervisorReport(
     WeeklyGoals WeeklyGoals,
     IReadOnlyList<WeeklyNote> Recommendations,
     IReadOnlyList<WeeklyNote> DataWarnings,
-    string? RegionName = null)
+    string? RegionName = null,
+    IReadOnlyList<WeeklyRegionSummary>? RegionSummaries = null,
+    IReadOnlyList<WeeklyRegionGroup>? Groups = null,
+    WeeklyPrimary? Primary = null)
 {
     /// <summary>Каких обязательных данных не хватает (ключи WeeklySources); пусто — данные полные.</summary>
     public IReadOnlyList<string> Incomplete => WeeklyReportMath.Incomplete(this);
@@ -162,7 +165,8 @@ public sealed record WeeklyEmployeeMetrics(
     int WeekVisitsWithOrder = 0);
 
 /// <summary>Спящая ТТ: последняя покупка, дней без покупки, сколько брала (кг за месяц последней покупки), ТП — кто продавал больше всех.</summary>
-public sealed record WeeklySleepingMarket(long MarketId, string Name, long? AgentId, string? AgentName, DateOnly LastPurchase, int Days, decimal Kg, string Bucket);
+public sealed record WeeklySleepingMarket(long MarketId, string Name, long? AgentId, string? AgentName, DateOnly LastPurchase, int Days, decimal Kg, string Bucket,
+    string? Region = null);
 
 public static class WeeklySleepBuckets
 {
@@ -220,8 +224,94 @@ public sealed record WeeklyPromotionMetrics(
     IReadOnlyList<WeeklyPromoAgent> Agents,
     IReadOnlyList<WeeklyPromoKind> Kinds);
 
-/// <summary>ДМП (стеллажи): данных в OneBase пока нет — Available = false, отчёт пишет «нет данных».</summary>
-public sealed record WeeklyDmpMetrics(bool Available);
+/// <summary>
+/// ДМП (стеллажи Twizos) области на день отчёта — из раздела «ДМП» (DmpService.AsOfAsync): получено с завода, установлено в магазины, осталось на
+/// складе дилера, магазинов без заказа после установки, с дозаказом (7+ дней без заказа), закуп категории стеллажа в магазинах со стеллажом за месяц
+/// отчёта; по регионам, магазины со стеллажом и кандидаты на установку. Available = false — стеллажей в Linko нет (отчёт пишет «нет данных»).
+/// </summary>
+public sealed record WeeklyDmpMetrics(
+    bool Available,
+    DateOnly? AsOf = null,
+    string? Product = null,
+    string? FocusCategory = null,
+    decimal Received = 0,
+    decimal Installed = 0,
+    decimal Left = 0,
+    int NoOrderAfter = 0,
+    int NeedReorder = 0,
+    decimal FocusKgMonth = 0,
+    IReadOnlyList<WeeklyDmpRegion>? Regions = null,
+    IReadOnlyList<WeeklyDmpShop>? Shops = null,
+    IReadOnlyList<WeeklyDmpCandidate>? Candidates = null)
+{
+    /// <summary>Доля установленных от полученных (null — ничего не получено).</summary>
+    public decimal? InstallShare => Received > 0 ? Installed / Received : null;
+}
+
+/// <summary>Регион ДМП: Received = 0 и Installed = 0 — стеллажи не поступали.</summary>
+public sealed record WeeklyDmpRegion(Guid RegionId, string Region, decimal Received, decimal Installed, decimal Left, int NoOrderAfter, int NeedReorder, decimal FocusKgMonth)
+{
+    public decimal? InstallShare => Received > 0 ? Installed / Received : null;
+}
+
+/// <summary>Статусы магазина со стеллажом (как в образцах): нет заказа после установки, нужен дозаказ (7+ дней без заказа), берёт.</summary>
+public static class WeeklyDmpStatuses
+{
+    public const string NoOrder = "no-order";
+    public const string Reorder = "reorder";
+    public const string Buys = "buys";
+}
+
+/// <summary>Магазин со стеллажом: кто ставил, когда, закуп категории стеллажа за месяц отчёта, заказов после установки, дней без заказа, статус.</summary>
+public sealed record WeeklyDmpShop(long MarketId, string Market, Guid RegionId, long? AgentId, string? Agent, DateOnly Installed, decimal FocusKgMonth, int OrdersAfter,
+    int? IdleDays, string Status);
+
+/// <summary>Кандидат на стеллаж: магазин без стеллажа с наибольшим закупом категории стеллажа за месяц; ТП — кто продавал ему больше всех.</summary>
+public sealed record WeeklyDmpCandidate(long MarketId, string Market, Guid RegionId, long? AgentId, string? Agent, decimal FocusKg, decimal Kg);
+
+/// <summary>
+/// Группа регионов отчёта РОП — РМ (направление «Настроек продаж» или пользователь с ролью РМ и регионами в профиле): подпись, регионы и итоги
+/// продаж группы (строка «Итого РМ …»), ТП в красной зоне и премии ТП.
+/// </summary>
+public sealed record WeeklyRegionGroup(string Name, IReadOnlyList<Guid> RegionIds, WeeklySalesMetrics Sales, int Agents, int RedZone, decimal? TpPremiums);
+
+/// <summary>Категория региона: план (null — плана по категории нет) и факт месяца, выполнение.</summary>
+public sealed record WeeklyRegionCategory(string Name, decimal? PlanKg, decimal FactKg, decimal? Execution);
+
+/// <summary>Акции региона: уникальные ТТ прошлой полной недели, этой недели, месяца; продажи и затраты месяца; лучший и отстающий ТП по ТТ месяца.</summary>
+public sealed record WeeklyRegionPromo(int OutletsPrevWeek, int OutletsWeek, int OutletsMonth, decimal Sale, decimal Cost, decimal? CostShare, string? Best, int? BestOutlets,
+    string? Worst, int? WorstOutlets);
+
+/// <summary>Клиенты региона: база прошлого месяца, спят 15–30 и 30+, доля спящих от базы и новых, новые.</summary>
+public sealed record WeeklyRegionClients(int Base, int Sleeping15To30, int Sleeping30Plus, decimal? Share, int New);
+
+/// <summary>Цели региона на следующую неделю: продажи (сумма целей ТП) и по категориям (план категории ÷ рабочие дни месяца × рабочие дни недели), АКБ, акции, спящие, ДМП.</summary>
+public sealed record WeeklyRegionGoals(decimal? SalesKg, IReadOnlyDictionary<string, decimal> Categories, int Akb, int Promo, int ReturnSleeping, int DmpInstall, int DmpReorder);
+
+/// <summary>
+/// Сводка региона для страниц РОП и РМ: СВР (null — вакансия) и его КПУ «Тотал» и премия, ТП и ТП в красной зоне (выполнение ниже 80% темпа месяца),
+/// премии ТП, категории, акции, клиенты, цели — из тех же расчётов, что страницы СВ.
+/// </summary>
+public sealed record WeeklyRegionSummary(
+    Guid RegionId,
+    string Region,
+    string? Group,
+    string? Supervisor,
+    decimal? SvKpu,
+    decimal? SvPremium,
+    int Agents,
+    int RedZone,
+    decimal? TpPremiums,
+    IReadOnlyList<WeeklyRegionCategory> Categories,
+    WeeklyRegionPromo Promo,
+    WeeklyRegionClients Clients,
+    WeeklyRegionGoals Goals);
+
+/// <summary>Первичка месяца (РОП): отгрузки дилерам и прямым клиентам по день отчёта, план вида «Первичка» (null — не загружен), к прошлому месяцу.</summary>
+public sealed record WeeklyPrimary(decimal Kg, decimal? PlanKg, decimal? Execution, decimal? VsPrevMonth);
+
+/// <summary>Категория дилера: запас в днях (остаток ÷ продажи в день, null — продаж нет) и отгрузка до запаса, кг.</summary>
+public sealed record WeeklyDealerCategory(string Name, decimal? DaysOfCover, decimal ShipKg);
 
 /// <summary>SKU дилера: остаток, продажи в день, хватит дней, рекомендованная отгрузка до запаса (кг).</summary>
 public sealed record WeeklyDealerSku(long ProductId, string Name, string? Code, string Category, decimal? StockKg, decimal? KgPerDay, decimal? DaysOfCover, decimal OrderKg, bool Top);
@@ -249,7 +339,8 @@ public sealed record WeeklyDealerMetrics(
     decimal? LostKg,
     decimal? LostSum,
     IReadOnlyList<WeeklyLostSku> Lost,
-    WeeklyDealerMoney? Money);
+    WeeklyDealerMoney? Money,
+    IReadOnlyList<WeeklyDealerCategory>? Categories = null);
 
 /// <summary>Деньги дилера; Parts — по каждому имени дилера региона (после смены дилера — прежний и новый отдельно), если их больше одного.</summary>
 public sealed record WeeklyDealerMoney(string Name, decimal Debt, decimal Overdue, decimal? Dso, int? Norm, string Status, decimal PaidMonth, decimal ShippedMonth, DateOnly? LastPay,
@@ -278,7 +369,8 @@ public sealed record WeeklyKpiMetrics(bool Available, bool Money, DateTimeOffset
 /// Цели ТП на следующую неделю (формулы — WeeklyReportOptions): продажи = план месяца ÷ рабочие дни месяца × рабочие дни недели (весового плана
 /// нет — «Тотал» KPI Linko: в кг — SalesKg, в сумах — SalesSum); АКБ = ТТ
 /// прошлой полной недели × коэффициент; ТТ по акциям = ТТ прошлой полной недели × коэффициент (не меньше минимума); вернуть спящих —
-/// доля от 15–30 и от 30+; списки ТТ — крупные первыми.
+/// доля от 15–30 и от 30+; списки ТТ — крупные первыми. ДМП — установить стеллажи кандидатам ТП (по остатку стеллажей на складе региона) и дозаказ в его
+/// магазинах со стеллажом без заказа 7+ дней.
 /// </summary>
 public sealed record WeeklyAgentGoal(
     long AgentId,
@@ -294,7 +386,11 @@ public sealed record WeeklyAgentGoal(
     int Sleeping30Plus,
     IReadOnlyList<WeeklySleepingMarket> ReturnList15To30,
     IReadOnlyList<WeeklySleepingMarket> ReturnList30Plus,
-    decimal? SalesSum = null);
+    decimal? SalesSum = null,
+    int DmpInstall = 0,
+    int DmpReorder = 0,
+    IReadOnlyList<WeeklyDmpCandidate>? DmpInstallList = null,
+    IReadOnlyList<WeeklyDmpShop>? DmpReorderList = null);
 
 public sealed record WeeklyGoals(
     DateOnly WeekFrom,
@@ -314,4 +410,6 @@ public sealed record WeeklyGoals(
     int PromoWas = 0,
     decimal AkbFactor = 1.1m,
     decimal PromoFactor = 1.2m,
-    int PromoMin = 0);
+    int PromoMin = 0,
+    int DmpInstall = 0,
+    int DmpReorder = 0);

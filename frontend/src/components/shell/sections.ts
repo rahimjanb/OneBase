@@ -7,6 +7,7 @@ import {
   ChartLine,
   History,
   Network,
+  UserRoundX,
   TrendingUp,
   TriangleAlert,
   Wallet,
@@ -91,11 +92,13 @@ const hrData = ["hr.department"];
 const hrTabs: SectionTab[] = [
   { key: "overview", label: "Обзор", href: "/hr", icon: LayoutGrid, permission: hrData, description: "сводка дня и посещаемость" },
   { key: "employees", label: "Сотрудники", href: "/hr/employees", icon: Users, permission: hrData, description: "список и карточки сотрудников" },
+  { key: "org", label: "Оргструктура", href: "/hr/org", icon: Network, permission: ["hr.org"], description: "кто кому подчиняется, ставки и вакансии" },
   { key: "attendance", label: "Посещаемость", href: "/hr/attendance", icon: DoorOpen, permission: hrData, description: "приходы и уходы по дням" },
   { key: "deviations", label: "Опоздания и отсутствия", short: "Опоздания", href: "/hr/deviations", icon: CalendarClock, permission: hrData, description: "кто опоздал или не пришёл" },
   { key: "timesheets", label: "Табели", href: "/hr/timesheets", icon: Table2, permission: hrData, description: "рабочее время за период" },
   { key: "reports", label: "Отчёты", href: "/hr/reports", icon: ChartColumn, permission: hrData, description: "отчёты по дисциплине" },
-  { key: "requests", label: "Заявки на сотрудника", short: "Заявки", href: "/hr/recruitment/requests", icon: ClipboardList, permission: ["hr.requests"], description: "отделы просят новых сотрудников" },
+  { key: "requests", label: "Заявки на сотрудника", short: "Заявки", href: "/hr/recruitment/requests", icon: ClipboardList, permission: ["hr.requests"], description: "вакансии оргструктуры и заявки отделов" },
+  { key: "replacements", label: "Заявки на замену", short: "Замены", href: "/hr/replacements", icon: UserRoundX, permission: ["hr.requests", "hr.read"], description: "кого заменить: план ниже 30% или выбор руководителя" },
   { key: "recruitment", label: "Подбор", href: "/hr/recruitment", icon: UserPlus, permission: ["hr.recruitment.read", "hr.recruitment.manage"], description: "вакансии, кандидаты, Telegram, HH, собеседования" },
 ];
 

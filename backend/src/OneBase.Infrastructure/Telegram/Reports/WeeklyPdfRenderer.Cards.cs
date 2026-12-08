@@ -34,7 +34,7 @@ public sealed partial class WeeklyPdfRenderer
     {
         private static readonly NumberFormatInfo Ru = new() { NumberGroupSeparator = " ", NumberDecimalSeparator = ",", NumberGroupSizes = [3] };
 
-        private string T(string ru) => lang != "ru" && Uz.TryGetValue(ru, out var uz) ? FromUz(lang, uz, ru) : WeeklyTexts.T(lang, ru);
+        private string T(string ru) => lang != "ru" && (Uz.TryGetValue(ru, out var uz) || TryUz(ru, out uz)) ? FromUz(lang, uz, ru) : WeeklyTexts.T(lang, ru);
 
         private string F(string ru, params object?[] args) => string.Format(CultureInfo.InvariantCulture, T(ru), args.Select(a => a ?? "").ToArray());
 
@@ -232,11 +232,25 @@ public sealed partial class WeeklyPdfRenderer
                 Goal(T("АКБ недели"), F("{0} ТТ", Number(g.Akb)), F("было {0}", Number(g.AkbWas)));
                 Goal(T("ТТ с заказом по акции"), Number(g.Promo), F("было {0}", Number(g.PromoWas)));
                 Goal(T("Вернуть спящих ТТ"), Number(g.Return15To30 + g.Return30Plus), $"{Number(g.Return15To30)} + {Number(g.Return30Plus)}");
-                Goal(T("ДМП: установить / дозаказ"), r.DmpMetrics.Available ? "—" : T("нет данных"));
+                Goal(T("ДМП: установить / дозаказ"), r.DmpMetrics.Available ? $"{Number(g.DmpInstall)} / {Number(g.DmpReorder)}" : T("нет данных"));
 
                 List(col, T("Верни: спят 15–30 дней"), g.ReturnList15To30.Select(m => (m.Name, F("{0} дн. · {1} кг", m.Days, Kg1(m.Kg)))).ToList());
                 List(col, T("Верни: спят 30+ дней"), g.ReturnList30Plus.Select(m => (m.Name, F("30+ дн. · {0} кг", Kg1(m.Kg)))).ToList());
-                List(col, T("ДМП"), [(T("данных о стеллажах в OneBase пока нет — загрузка инвентаря Linko будет добавлена"), "")]);
+                if (r.DmpMetrics.Available)
+                {
+                    // ДМП: кому поставить стеллаж (кандидаты ТП) и куда дозаказ Twizos (его магазины со стеллажом без заказа 7+ дней).
+                    var focus = WeeklyReportBuilder.FocusCategories.FirstOrDefault(f => string.Equals(f.Category, r.DmpMetrics.FocusCategory, StringComparison.OrdinalIgnoreCase)).Label
+                                ?? r.DmpMetrics.FocusCategory ?? "Twizos";
+                    var items = (g.DmpInstallList ?? []).Select(x => (F("Поставить стеллаж: {0}", x.Market), F("{0} за месяц · {1} кг", focus, Kg1(x.FocusKg))))
+                        .Concat((g.DmpReorderList ?? []).Take(6).Select(x => (F("Дозаказ: {0}", x.Market),
+                            x.IdleDays is { } idle ? F("{0} дн. без заказа", idle) : T("заказов не было"))))
+                        .ToList();
+                    List(col, T("ДМП"), items.Count > 0 ? items : [(T("стеллажи стоят, все берут — дозаказ не нужен"), "")]);
+                }
+                else
+                {
+                    List(col, T("ДМП"), [(T("стеллажей Twizos в Linko нет"), "")]);
+                }
 
                 var kinds = r.PromotionMetrics.Kinds.Where(k => k.PromoId > 0).OrderByDescending(k => k.Outlets).Take(4).Select(k => k.Name).ToList();
                 var dealer = r.DealerMetrics.FirstOrDefault();

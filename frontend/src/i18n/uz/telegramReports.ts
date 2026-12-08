@@ -456,6 +456,10 @@ const telegramReports: Dict = {
   "Формулы образцов": "Namunalar formulalari",
   "РОП": "ROP",
   "Вся страна: регионы, СВР, план и прогноз, дилеры — 3 страницы": "Butun mamlakat: hududlar, SVR, reja va prognoz, dilerlar — 3 sahifa",
+  "Вся страна по РМ: итоги, регионы и СВР, остатки и отгрузка, акции, DSO, спящие, ДМП, цели, решения — 10 страниц":
+    "RM bo'yicha butun mamlakat: yakunlar, hududlar va SVR, qoldiqlar va jo'natma, aksiyalar, DSO, uxlayotganlar, DMP, maqsadlar, qarorlar — 10 sahifa",
+  "Регионы из профиля РМ или направления: итоги, СВР, дилеры, акции, DSO, спящие, ДМП, цели, задачи РМ — 10 страниц":
+    "RM profili yoki yo'nalish hududlari: yakunlar, SVR, dilerlar, aksiyalar, DSO, uxlayotganlar, DMP, maqsadlar, RM vazifalari — 10 sahifa",
   "Регионы направления — 3 страницы": "Yo'nalish hududlari — 3 sahifa",
   "Регион и команда ТП: динамика, рейтинг, КПУ, линейки, клиенты, акции, ДМП, дилер, цели — 10 страниц": "Hudud va TP jamoasi: dinamika, reyting, KPU, liniyalar, mijozlar, aksiyalar, DMP, diler, maqsadlar — 10 sahifa",
   "Личная карточка ТП (A4 книжная) — появится следующим шагом": "TP shaxsiy kartochkasi (A4 vertikal) — keyingi bosqichda paydo bo'ladi",

@@ -73,6 +73,7 @@ import { DetailsPanel, Grounding } from "./consultant/AnswerDetails";
 import { ChatSidebar, MenuItem, RenameInput } from "./consultant/ChatSidebar";
 import { Composer } from "./consultant/Composer";
 import { StartScreen } from "./consultant/StartScreen";
+import { printElement } from "@/lib/print";
 
 export { AgentCard } from "./consultant/AnswerDetails";
 
@@ -142,25 +143,6 @@ function writeJson(key: string, value: unknown) {
   } catch {
     // хранилище недоступно — состояние не сохранится до перезагрузки
   }
-}
-
-/** Печать (PDF) только выбранного: ответа или всей переписки; на время печати — светлая тема. */
-function printElement(el: HTMLElement | null) {
-  if (!el) return;
-  const root = document.documentElement;
-  const theme = root.getAttribute("data-theme");
-  el.setAttribute("data-ai-print-target", "");
-  root.setAttribute("data-ai-print", "");
-  root.setAttribute("data-theme", "light");
-  const done = () => {
-    el.removeAttribute("data-ai-print-target");
-    root.removeAttribute("data-ai-print");
-    if (theme === null) root.removeAttribute("data-theme");
-    else root.setAttribute("data-theme", theme);
-    window.removeEventListener("afterprint", done);
-  };
-  window.addEventListener("afterprint", done);
-  window.print();
 }
 
 /**

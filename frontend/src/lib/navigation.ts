@@ -25,7 +25,8 @@ export const navPermissions: Record<string, string[]> = {
   // HR: право «HR», администратор интеграций или руководитель отдела с привязанными подразделениями Verifix (hr.department — не право,
   // а признак из /api/auth/me; доступ к данным всё равно проверяет backend).
   // Подбор: право «Подбор» или заявки на сотрудника (hr.requests — признак из /api/auth/me для руководителей отделов).
-  "/hr": ["hr.read", "integrations.manage", "hr.department", "hr.requests", "hr.recruitment.read", "hr.recruitment.manage"],
+  // «Оргструктура»: право «HR» или руководитель отдела (hr.org — признак из /api/auth/me).
+  "/hr": ["hr.read", "integrations.manage", "hr.department", "hr.requests", "hr.org", "hr.recruitment.read", "hr.recruitment.manage"],
   "/reports": workspacePermissions,
   "/base": ["files.read"],
   "/consultant": ["ai.agents.run"],
@@ -72,14 +73,14 @@ export function departmentOpen(code: string, permissions: readonly string[], dep
 }
 
 /** Что из /api/auth/me меню и страницы проверяют как права. */
-export type MeAccess = { permissions: readonly string[]; hrAccess?: boolean; hiringRequests?: boolean; departments?: readonly string[] | null };
+export type MeAccess = { permissions: readonly string[]; hrAccess?: boolean; hiringRequests?: boolean; hrOrg?: boolean; departments?: readonly string[] | null };
 
 /**
  * Права экрана: права пользователя и признаки из /api/auth/me — hr.department (руководитель отдела с подразделениями Verifix видит HR),
- * hr.requests (заявки на сотрудника), departments.open (открывается хотя бы один отдел — пункт «Отделы»).
+ * hr.requests (заявки на сотрудника), hr.org («Оргструктура»: HR и руководители отделов), departments.open (открывается хотя бы один отдел — пункт «Отделы»).
  */
 export function screenPermissions(me: MeAccess): string[] {
-  const base = [...me.permissions, ...(me.hrAccess ? ["hr.department"] : []), ...(me.hiringRequests ? ["hr.requests"] : [])];
+  const base = [...me.permissions, ...(me.hrAccess ? ["hr.department"] : []), ...(me.hiringRequests ? ["hr.requests"] : []), ...(me.hrOrg ? ["hr.org"] : [])];
   return departmentCodes.some((code) => departmentOpen(code, base, me.departments)) ? [...base, "departments.open"] : base;
 }
 

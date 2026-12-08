@@ -159,4 +159,14 @@ public static class WeeklyReportMath
 
         return boughtPrevMonth ? WeeklySleepBuckets.Days30Plus : null;
     }
+
+    /// <summary>
+    /// Магазин со стеллажом: заказов после установки нет — «нет заказа после установки»; есть, но 7+ дней без заказа (или заказов не было) — «нужен
+    /// дозаказ»; иначе — «берёт».
+    /// </summary>
+    public static string DmpStatus(int ordersAfter, int? idleDays) =>
+        ordersAfter == 0 ? WeeklyDmpStatuses.NoOrder : DmpNeedsReorder(idleDays) ? WeeklyDmpStatuses.Reorder : WeeklyDmpStatuses.Buys;
+
+    /// <summary>Дозаказ — 7 и больше дней без заказа (или заказов не было).</summary>
+    public static bool DmpNeedsReorder(int? idleDays) => idleDays is null or >= 7;
 }

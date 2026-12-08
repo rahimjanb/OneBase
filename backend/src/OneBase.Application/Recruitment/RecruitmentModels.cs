@@ -66,7 +66,21 @@ public sealed record HiringRequestView(
     string? VacancyCode,
     string? VacancyTitle,
     bool CanCancel,
-    bool CanDecide);
+    bool CanDecide,
+    string Kind = "New",
+    string? ReplacedName = null,
+    long? ReplacedLinkoUserId = null,
+    Guid? OrgNodeId = null,
+    string? Source = null,
+    string? VacancyStatus = null,
+    string? OrgNodeTitle = null,
+    bool OrgVacancyAdded = false);
+
+/// <summary>Кого заменить: ФИО, ТП Linko или узел оргструктуры; Source — manager (выдвинул руководитель) или system (OneBase, подтвердил HR).</summary>
+public sealed record HiringReplacement(string Name, long? LinkoUserId, Guid? OrgNodeId, string Source);
+
+/// <summary>Одобрить заявку с готовой вакансией: поля вакансии, открыть сразу (иначе черновик), комментарий автору заявки.</summary>
+public sealed record ApproveWithVacancyInput(VacancyInput Vacancy, bool Open, string? Comment);
 
 public sealed record DecisionInput(string? Comment);
 

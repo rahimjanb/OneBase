@@ -2,7 +2,9 @@ using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Field;
 using OneBase.Application.Sales;
+using OneBase.Application.Sales.Dmp;
 using OneBase.Application.Sales.Metrics;
+using OneBase.Application.Sales.Primary;
 using OneBase.Application.Sales.Promo;
 using OneBase.Application.Sales.Settlements;
 using OneBase.Application.Sales.Stock;
@@ -15,9 +17,10 @@ namespace OneBase.Application.Telegram.Weekly;
 /// Собирает еженедельный отчёт области (РОП — вся страна, РМ — направление, СВ — регион, ТП — один ТП) из расчётов OneBase: «Продажи»
 /// (неделя по строкам факта — те же правила, что у месяца: доставленные заказы − возвраты по дате приёмки, без «Завода»; месяц, план,
 /// категории, клиенты), KPI Linko, «Акции», «Остатки», «Аутсток», DSO. Ничего не выдумывает: нет данных — null и замечание.
-/// Команда СВ — все ТП региона (решение 31.10.2026).
+/// Команда СВ — все ТП региона (решение 31.10.2026). ДМП — из раздела «ДМП» на день отчёта; РОП и РМ — ещё сводки регионов (СВР и КПУ, ТП в красной
+/// зоне, категории, акции, клиенты, цели), группы по РМ (у РОП) и первичка. Имена людей — без служебных пометок Linko (WeeklyNames).
 /// </summary>
-public sealed class WeeklyReportBuilder(
+public sealed partial class WeeklyReportBuilder(
     IAppDbContext db,
     SalesDataLoader loader,
     ILinkoSalesProvider linko,
@@ -25,6 +28,9 @@ public sealed class WeeklyReportBuilder(
     StockService stock,
     OutstockService outstock,
     SettlementsService settlements,
+    DmpService dmpService,
+    PrimaryService primaryService,
+    SalesOptions salesOptions,
     WeeklyReportOptions defaults,
     TimeProvider time)
 {
@@ -64,10 +70,12 @@ public sealed class WeeklyReportBuilder(
         var teams = current.CachedReportTeams();
         var resolved = ReportScopes.Resolve(scope, teams, current.ReportDirections(), s => s, scope.UserId is null ? null : await ReportScopes.RmUsersAsync(db, ct));
         var role = scope.Role == TelegramReportRoles.Rm && scope.DirectionId is null && scope.UserId is null ? "rop" : scope.Role;
+        resolved = await WithSalesOnlyRegionsAsync(resolved, role, scope, current, ct);
         var regionIds = resolved.Regions.Select(r => r.Id).ToList();
         var regionAgents = resolved.Regions.SelectMany(r => r.Agents).Select(a => a.Id).ToHashSet();
         bool WorksAsRep(long id) => current.HasAgent(id) && current.CachedAgent(id).Visits >= MinRepVisits;
-        IReadOnlyList<ReportPerson> agents = resolved.Agent is { } single ? [single] : resolved.Agents;
+        // Имена — без пометок Linko («GOOD FOOD», «Супер»): во всех таблицах, целях и карточках PDF.
+        IReadOnlyList<ReportPerson> agents = (resolved.Agent is { } single ? [single] : resolved.Agents).Select(a => a with { Name = WeeklyNames.Clean(a.Name) }).ToList();
         var agentIds = agents.Select(a => a.Id).ToHashSet();
 
         var warnings = new List<WeeklyNote>();
@@ -93,32 +101,67 @@ public sealed class WeeklyReportBuilder(
 
         // Продажи области: месяц — плитки «Продаж» (РОП — республика, РМ — направление, СВ — регион, ТП — карточка ТП).
         var unit = MonthUnit(current, role, scope, resolved).Through(monthLines, monthStart.Month);
-        var sales = Sales(weekLines, prevWeekLines, prevSameLines, unit, plans.Values.Where(p => agentIds.Contains(p.LinkoUserId)).Select(p => p.PlanAkb),
-            weekFrom, weekEnd, calendar, holidays);
 
         var kpiView = current.CachedKpi(money);
 
         // Строки регионов (РОП и РМ; у СВ — его регион): у каждого свои строки факта, месяц — карточка региона «Продаж».
         var regionRows = new List<WeeklyRegionMetrics>();
+        var regionLines = new Dictionary<Guid, RegionLines>();
+        var supervisors = new Dictionary<Guid, KpiPerson?>();
+        var usedSupervisors = new HashSet<long>();
         foreach (var r in resolved.Agent is null ? resolved.Regions.Where(r => regionViews.ContainsKey(r.Id)) : [])
         {
             var view = regionViews[r.Id];
             var ids = r.Agents.Select(a => a.Id).ToHashSet();
+            var ownMonth = await LinesAsync(monthStart, dataThrough, [r.Id], null, ct);
             var regionUnit = new MonthUnitData(view.Kpi.FactKg, view.Kpi.Revenue, view.Kpi.PlanKg, view.Kpi.PlanSource, view.Kpi.Akb, view.Months)
-                .Through(await LinesAsync(monthStart, dataThrough, [r.Id], null, ct), monthStart.Month);
+                .Through(ownMonth, monthStart.Month);
             var own = await LinesAsync(weekFrom, weekEnd, [r.Id], null, ct);
             var ownPrev = await LinesAsync(weekFrom.AddDays(-7), weekEnd.AddDays(-7), [r.Id], null, ct);
             var ownPrevSame = prevSameDay is { } sd ? await LinesAsync(prevStart, sd, [r.Id], null, ct) : null;
             var rs = Sales(own, ownPrev, ownPrevSame, regionUnit, plans.Values.Where(p => ids.Contains(p.LinkoUserId)).Select(p => p.PlanAkb), weekFrom, weekEnd, calendar,
                 holidays);
             // СВР — из «Настроек продаж»; без него — человек с показателями СВР в KPI Linko, если сам не работает как ТП (MinRepVisits визитов
-            // за месяц): планы «… Супер» бывают и у ТП, и ТП попадал в отчёт как СВР.
-            var kpiSv = kpiView.Regions.FirstOrDefault(k => k.Id == r.Id.ToString())?.People.FirstOrDefault(p => p.Role == "СВР" && !ids.Contains(p.Id) && !WorksAsRep(p.Id))?.Name;
-            regionRows.Add(new WeeklyRegionMetrics(r.Id, r.Name, view.DirectionName, r.Supervisor ?? view.Supervisor ?? kpiSv, view.Dealer, r.Agents.Count, rs));
+            // за месяц): планы «… Супер» бывают и у ТП, и ТП попадал в отчёт как СВР; без него — СВР «без региона» с планом этого региона.
+            var (supervisor, person) = Supervisor(r, view, kpiView, ids, rs.AkbPlan, usedSupervisors, WorksAsRep);
+            supervisors[r.Id] = person;
+            regionRows.Add(new WeeklyRegionMetrics(r.Id, r.Name, view.DirectionName, supervisor, view.Dealer, r.Agents.Count, rs));
+            regionLines[r.Id] = new RegionLines(own, ownPrev, ownPrevSame, ownMonth,
+                role is "rop" or TelegramReportRoles.Rm ? await LinesAsync(prevStart, monthStart.AddDays(-1), [r.Id], null, ct) : []);
+        }
+
+        // % плана области — по регионам с планом: факт региона без плана в выполнение не входит (иначе РОП «95%», а группа РМ «141%»).
+        var planned = regionViews.Where(v => v.Value.Kpi.PlanKg is > 0).Select(v => v.Key).ToHashSet();
+        if (role is "rop" or TelegramReportRoles.Rm && regionLines.Count > 0)
+        {
+            unit = unit with { PlanFactKg = regionLines.Where(x => planned.Contains(x.Key)).Sum(x => x.Value.Month.Sum(l => l.Kg)) };
+            var unplanned = regionRows.Where(x => !planned.Contains(x.RegionId) && x.Sales.MonthKg > 0).Select(x => x.Name).ToList();
+            if (unplanned.Count > 0 && planned.Count > 0)
+            {
+                warnings.Add(WeeklyNote.Of("no-plan", ("regions", string.Join(", ", unplanned))));
+            }
+        }
+
+        var sales = Sales(weekLines, prevWeekLines, prevSameLines, unit, plans.Values.Where(p => agentIds.Contains(p.LinkoUserId)).Select(p => p.PlanAkb),
+            weekFrom, weekEnd, calendar, holidays);
+        if (role is "rop" or TelegramReportRoles.Rm && regionRows.Count > 0)
+        {
+            sales = sales with { AkbExecution = AkbForPlan(regionRows, sales.AkbPlan) };
+        }
+
+        // СВР области СВ и ТП (шапка PDF и карточек): та же цепочка, что у строки региона.
+        string? scopeSupervisor = null;
+        if (role is TelegramReportRoles.Sv or TelegramReportRoles.Tp && resolved.Regions.FirstOrDefault() is { } scopeRegion
+            && regionViews.TryGetValue(scopeRegion.Id, out var scopeView))
+        {
+            scopeSupervisor = regionRows.FirstOrDefault(x => x.RegionId == scopeRegion.Id)?.SupervisorName
+                              ?? Supervisor(scopeRegion, scopeView, kpiView, scopeRegion.Agents.Select(a => a.Id).ToHashSet(), null, usedSupervisors, WorksAsRep).Name;
         }
 
         // KPI Linko: люди области (ТП и СВР регионов).
         var kpiPeople = kpiView.Regions.Where(r => regionIds.Any(id => id.ToString() == r.Id)).SelectMany(r => r.People)
+            .Concat(supervisors.Values.OfType<KpiPerson>()) // СВР «без региона», найденные по плану региона
+            .DistinctBy(p => p.Id)
             .Where(p => resolved.Agent is null || p.Id == resolved.Agent.Id)
             .ToList();
         var kpi = new WeeklyKpiMetrics(kpiPeople.Count > 0, money, kpiView.LoadedAt, kpiPeople.Select(p => ToKpiPerson(p, calendar.MonthWorkDaysLeft)).ToList());
@@ -135,14 +178,53 @@ public sealed class WeeklyReportBuilder(
             .ToList();
 
         var clients = await ClientsAsync(monthLines, prevLines, agents, dataThrough, ct);
+        if (resolved.Agent is null && resolved.Regions.Count > 1)
+        {
+            // РОП и РМ: у спящей ТТ — регион её ТП (топ спящих по области).
+            var regionOfAgent = resolved.Regions.SelectMany(r => r.Agents.Select(a => (a.Id, r.Name))).DistinctBy(x => x.Id).ToDictionary(x => x.Id, x => x.Name);
+            clients = clients with
+            {
+                Sleeping = clients.Sleeping.Select(s => s.AgentId is { } a && regionOfAgent.TryGetValue(a, out var region) ? s with { Region = region } : s).ToList(),
+            };
+        }
         var products = Products(regionViews.Values, monthLines, agents, kpi, current);
         var promoMetrics = await PromoAsync(resolved, regionViews, fullFrom, fullTo, weekFrom, weekEnd, monthStart, dataThrough, ct);
         var (dealers, dealerSources) = await DealersAsync(regionViews, money, dataThrough, warnings, ct);
-        warnings.Add(WeeklyNote.Of("dmp-missing"));
-        var goals = await GoalsAsync(agents, team, plans, kpi, resolved.Regions, regionViews, monthLines, fullWeekLines, promoMetrics, clients, weekTo, dataThrough,
-            holidays, ct);
+        var dmp = await DmpAsync(resolved, agents, dataThrough, current, regionViews, ct);
+        if (!dmp.Available)
+        {
+            warnings.Add(WeeklyNote.Of("dmp-missing"));
+        }
 
-        var sources = await SourcesAsync(kpiView.LoadedAt, promoMetrics.AsOf, dealerSources, ct);
+        var goals = WithDmp(await GoalsAsync(agents, team, plans, kpi, resolved.Regions, regionViews, monthLines, fullWeekLines, promoMetrics, clients, weekTo, dataThrough,
+            holidays, ct), dmp);
+
+        // РОП и РМ: сводки регионов (страницы «Регионы и СВР», акции, спящие, цели), у РОП — группы по РМ и первичка.
+        IReadOnlyList<WeeklyRegionSummary> summaries = [];
+        IReadOnlyList<WeeklyRegionGroup> groups = [];
+        WeeklyPrimary? primary = null;
+        if (role is "rop" or TelegramReportRoles.Rm && resolved.Agent is null)
+        {
+            var groupMap = role == "rop" ? await GroupMapAsync(current, ct) : new Dictionary<Guid, string>();
+            summaries = await SummariesAsync(resolved, regionRows, regionViews, regionLines, supervisors, employees, kpi, promoMetrics, goals, dmp, groupMap, calendar,
+                dataThrough, current, ct);
+            if (role == "rop")
+            {
+                groups = Groups(regionRows, groupMap, regionLines, summaries, current, plans, resolved.Regions, planned, weekFrom, weekEnd, calendar, holidays,
+                    monthStart.Month);
+                if (groups.Count > 0)
+                {
+                    // Строки регионов — по группам РМ, внутри группы — как были.
+                    var order = groups.SelectMany(g => g.RegionIds).Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
+                    regionRows = regionRows.OrderBy(x => order.GetValueOrDefault(x.RegionId, int.MaxValue)).ToList();
+                    summaries = summaries.OrderBy(x => order.GetValueOrDefault(x.RegionId, int.MaxValue)).ToList();
+                }
+
+                primary = await PrimaryAsync(dataThrough, calendar.MonthWorkDaysDone, holidays, ct);
+            }
+        }
+
+        var sources = await SourcesAsync(kpiView.LoadedAt, promoMetrics.AsOf, dealerSources, dmp, ct);
         var stale = sources.FirstOrDefault(s => s.Key == WeeklySources.Orders);
         if (stale is { State: WeeklySourceStates.Stale })
         {
@@ -153,11 +235,10 @@ public sealed class WeeklyReportBuilder(
             $"weekly:{scope.Key}:{weekFrom:yyyy-MM-dd}",
             role,
             scope.Key,
-            resolved.Agent?.Name ?? (role == "rop" ? "Республика" : resolved.Title),
+            resolved.Agent is { } scopeAgent ? WeeklyNames.Clean(scopeAgent.Name) : role == "rop" ? "Республика" : resolved.Title,
             role is TelegramReportRoles.Sv or TelegramReportRoles.Tp
-                ? resolved.Regions.FirstOrDefault()?.Supervisor ?? regionViews.Values.FirstOrDefault()?.Supervisor
+                ? scopeSupervisor
                   ?? kpi.People.FirstOrDefault(p => p.Role == TelegramReportRoles.Sv && !regionAgents.Contains(p.Id) && !WorksAsRep(p.Id))?.Name
-                  ?? kpiView.Regions.FirstOrDefault(k => regionIds.Any(id => id.ToString() == k.Id))?.People.FirstOrDefault(p => p.Role == "СВР" && !regionAgents.Contains(p.Id) && !WorksAsRep(p.Id))?.Name
                 : null,
             weekFrom,
             weekTo,
@@ -172,13 +253,16 @@ public sealed class WeeklyReportBuilder(
             clients,
             products,
             promoMetrics.Metrics,
-            new WeeklyDmpMetrics(false),
+            dmp,
             dealers,
             kpi,
             goals,
             Recommend(role, sales, regionRows, employees),
             warnings,
-            resolved.Regions.Count == 1 ? resolved.Regions[0].Name : null);
+            resolved.Regions.Count == 1 ? resolved.Regions[0].Name : null,
+            summaries,
+            groups,
+            primary);
         return report;
     }
 
@@ -186,6 +270,9 @@ public sealed class WeeklyReportBuilder(
 
     private sealed record MonthUnitData(decimal FactKg, decimal Revenue, decimal? PlanKg, string PlanSource, int Akb, IReadOnlyList<MonthPlanFact> Months)
     {
+        /// <summary>Факт, который идёт в % плана: у РОП и РМ — регионов с планом (null — весь факт).</summary>
+        public decimal? PlanFactKg { get; init; }
+
         /// <summary>
         /// Факт месяца по день отчёта (строки факта с 1-го по отчётный день): карточки «Продаж» считают по сегодняшний день. График «по месяцам» —
         /// тоже: иначе отчёт по 30.10, собранный 01.11, показывал в шапке 30 дней, а на графике — весь октябрь.
@@ -239,6 +326,8 @@ public sealed class WeeklyReportBuilder(
         var akbPlanValues = akbPlans.Where(p => p is > 0).Select(p => p!.Value).ToList();
         decimal? akbPlan = akbPlanValues.Count == 0 ? null : akbPlanValues.Sum();
         var forecast = WeeklyReportMath.Forecast(month.FactKg, calendar.MonthWorkDaysDone, calendar.MonthWorkDays);
+        var planFact = month.PlanFactKg ?? month.FactKg;
+        var planForecast = WeeklyReportMath.Forecast(planFact, calendar.MonthWorkDaysDone, calendar.MonthWorkDays);
         var prevSameKg = prevSame?.Sum(l => l.Kg);
         return new WeeklySalesMetrics(
             weekKg,
@@ -252,9 +341,9 @@ public sealed class WeeklyReportBuilder(
             month.FactKg,
             month.Revenue,
             month.PlanKg,
-            WeeklyReportMath.Ratio(month.FactKg, month.PlanKg),
+            WeeklyReportMath.Ratio(planFact, month.PlanKg),
             forecast,
-            WeeklyReportMath.Ratio(forecast, month.PlanKg),
+            WeeklyReportMath.Ratio(planForecast, month.PlanKg),
             month.PlanSource,
             month.Akb,
             akbPlan,
@@ -262,9 +351,9 @@ public sealed class WeeklyReportBuilder(
             month.Akb > 0 ? month.Revenue / month.Akb : null,
             prevSameKg,
             prevSameKg is { } p ? WeeklyReportMath.Change(month.FactKg, p) : null,
-            calendar.MonthWorkDaysDone > 0 ? month.FactKg / calendar.MonthWorkDaysDone : null,
-            WeeklyReportMath.Pace(month.PlanKg, 0.8m, month.FactKg, calendar.MonthWorkDaysLeft),
-            WeeklyReportMath.Pace(month.PlanKg, 1m, month.FactKg, calendar.MonthWorkDaysLeft),
+            calendar.MonthWorkDaysDone > 0 ? planFact / calendar.MonthWorkDaysDone : null, // «сейчас в день» — тот же факт, что идёт в % плана и темп
+            WeeklyReportMath.Pace(month.PlanKg, 0.8m, planFact, calendar.MonthWorkDaysLeft),
+            WeeklyReportMath.Pace(month.PlanKg, 1m, planFact, calendar.MonthWorkDaysLeft),
             month.Months);
     }
 
@@ -331,7 +420,7 @@ public sealed class WeeklyReportBuilder(
             .OrderBy(c => KpiOrder(c.Label)).ThenBy(c => c.Label, StringComparer.Ordinal)
             .ToList();
         var max = p.Cells.Any(c => c.Bonus100 is not null) ? p.Cells.Sum(c => c.Bonus100 ?? 0) : (decimal?)null;
-        return new WeeklyKpiPerson(p.Id, p.Name, p.Role == "СВР" ? TelegramReportRoles.Sv : TelegramReportRoles.Tp, p.PremiumNow, max, cells);
+        return new WeeklyKpiPerson(p.Id, WeeklyNames.Clean(p.Name), p.Role == "СВР" ? TelegramReportRoles.Sv : TelegramReportRoles.Tp, p.PremiumNow, max, cells);
     }
 
     /// <summary>Метка показателя: «Тотал» в сумах — «Тотал (сумма)», остальные — как в разделе «KPI» (KpiMath.Label).</summary>
@@ -445,7 +534,8 @@ public sealed class WeeklyReportBuilder(
 
     // ---------- Акции ----------
 
-    private sealed record PromoResult(WeeklyPromotionMetrics Metrics, DateTimeOffset? AsOf, IReadOnlyDictionary<long, int> PrevWeekByAgent);
+    private sealed record PromoResult(WeeklyPromotionMetrics Metrics, DateTimeOffset? AsOf, IReadOnlyDictionary<long, int> PrevWeekByAgent,
+        IReadOnlyDictionary<Guid, WeeklyRegionPromo> Regions);
 
     private async Task<PromoResult> PromoAsync(ResolvedScope scope, IReadOnlyDictionary<Guid, RegionView> regions, DateOnly prevFrom, DateOnly prevTo, DateOnly weekFrom,
         DateOnly weekEnd, DateOnly monthStart, DateOnly through, CancellationToken ct)
@@ -465,7 +555,7 @@ public sealed class WeeklyReportBuilder(
         var month = rows.Where(x => x.Date >= monthStart && x.Date <= through).Select(x => x.Row).ToList();
         var sale = month.Sum(r => r.Sale);
         var cost = month.Sum(r => r.Discount);
-        var agentNames = scope.Agents.ToDictionary(a => a.Id, a => a.Name);
+        var agentNames = scope.Agents.ToDictionary(a => a.Id, a => WeeklyNames.Clean(a.Name));
         var agentRows = month.Select(r => r.Agent).Concat(prevWeek.Select(r => r.Agent)).Distinct()
             .Where(a => a is { } id && agentIds.Contains(id))
             .Select(a =>
@@ -473,7 +563,7 @@ public sealed class WeeklyReportBuilder(
                 var own = month.Where(r => r.Agent == a).ToList();
                 var s = own.Sum(r => r.Sale);
                 var c = own.Sum(r => r.Discount);
-                return new WeeklyPromoAgent(a, agentNames.GetValueOrDefault(a!.Value) ?? data.Agents.GetValueOrDefault(a.Value) ?? $"#{a}",
+                return new WeeklyPromoAgent(a, agentNames.GetValueOrDefault(a!.Value) ?? (data.Agents.GetValueOrDefault(a.Value) is { } linkoName ? WeeklyNames.Clean(linkoName) : $"#{a}"),
                     Outlets(prevWeek.Where(r => r.Agent == a)), Outlets(week.Where(r => r.Agent == a)), Outlets(own), s, c, s > 0 ? c / s : null);
             })
             .OrderByDescending(a => a.OutletsMonth)
@@ -485,7 +575,23 @@ public sealed class WeeklyReportBuilder(
             .ToList();
         var metrics = new WeeklyPromotionMetrics(prevFrom, prevTo, Outlets(prevWeek), Outlets(week), Outlets(month), sale, cost, sale > 0 ? cost / sale : null, agentRows, kinds);
         var byAgent = agentIds.ToDictionary(id => id, id => Outlets(prevWeek.Where(r => r.Agent == id)));
-        return new PromoResult(metrics, data.AsOf, byAgent);
+
+        // Регионы (РОП и РМ): ТТ прошлой полной недели, этой недели и месяца по строкам акций региона; лучший и отстающий ТП — по ТТ месяца.
+        var byRegion = new Dictionary<Guid, WeeklyRegionPromo>();
+        foreach (var r in scope.Agent is null && scope.Regions.Count > 1 ? scope.Regions : [])
+        {
+            var names = new[] { r.Name, regions.TryGetValue(r.Id, out var v) ? v.Name : null }.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool Mine(PromoRow x) => names.Contains(x.Region);
+            var own = month.Where(Mine).ToList();
+            var s = own.Sum(x => x.Sale);
+            var c = own.Sum(x => x.Discount);
+            var team = r.Agents.Select(a => a.Id).ToHashSet();
+            var ranked = agentRows.Where(a => a.AgentId is { } id && team.Contains(id) && a.OutletsMonth > 0).OrderByDescending(a => a.OutletsMonth).ToList();
+            byRegion[r.Id] = new WeeklyRegionPromo(Outlets(prevWeek.Where(Mine)), Outlets(week.Where(Mine)), Outlets(own), s, c, s > 0 ? c / s : null,
+                ranked.FirstOrDefault()?.Name, ranked.FirstOrDefault()?.OutletsMonth, ranked.Count > 1 ? ranked[^1].Name : null, ranked.Count > 1 ? ranked[^1].OutletsMonth : null);
+        }
+
+        return new PromoResult(metrics, data.AsOf, byAgent, byRegion);
     }
 
     // ---------- Дилеры ----------
@@ -554,10 +660,23 @@ public sealed class WeeklyReportBuilder(
                 warnings.Add(WeeklyNote.Of("dso-dealer-missing", ("region", view.Name), ("dealer", view.Dealer)));
             }
 
+            // Категории страниц РОП и РМ: запас в днях (остаток ÷ продажи в день по SKU с продажами) и отгрузка до запаса; остальное — «Прочее».
+            // Запас категории — по всем её SKU с продажами (Twizos — новинка, у его SKU меньше 1 кг в день); отгрузка — по SKU от 1 кг в день.
+            var categories = FocusCategories.Select(f =>
+                {
+                    bool Of((StockItem Item, StockCell Cell) x) => string.Equals(x.Item.Category, f.Category, StringComparison.OrdinalIgnoreCase);
+                    var sold = items.Where(x => Of(x) && x.Cell.KgPerDay is > 0).ToList();
+                    var perDay = sold.Sum(x => x.Cell.KgPerDay ?? 0);
+                    return new WeeklyDealerCategory(f.Label, perDay > 0 ? Math.Round(sold.Sum(x => Math.Max(0, x.Cell.Kg ?? 0)) / perDay, 1) : null,
+                        withSales.Where(Of).Sum(x => x.Cell.OrderKg));
+                })
+                .Append(new WeeklyDealerCategory("Прочее", null,
+                    withSales.Where(x => !FocusCategories.Any(f => string.Equals(x.Item.Category, f.Category, StringComparison.OrdinalIgnoreCase))).Sum(x => x.Cell.OrderKg)))
+                .ToList();
             result.Add(new WeeklyDealerMetrics(id, view.Name, dealerName, stockView.SnapshotDate, withSales.Count(x => x.Cell.Kg is not > 0), withSales.Sum(x => x.Cell.OrderKg),
                 deficit, ship, lost is null ? null : lost.Month, pairs?.Sum(p => p.LostKg), pairs?.Sum(p => p.LostSum),
                 pairs?.Where(p => p.LostKg > 0).OrderByDescending(p => p.LostSum).Take(5).Select(p => new WeeklyLostSku(p.Product, p.ZeroDays, p.LostKg, p.LostSum)).ToList() ?? [],
-                dealerMoney));
+                dealerMoney, categories));
         }
 
         return (result, (stockView.SyncedAt, dso?.AsOf));
@@ -717,7 +836,8 @@ public sealed class WeeklyReportBuilder(
             notes.Add(WeeklyNote.Of("good", ("grew", grew.Name), ("growth", grew.WeekVsPrev), ("best", best.Name), ("bestForecast", best.ForecastExecution)));
         }
 
-        var worst = units.Where(u => u.ForecastExecution is not null).OrderBy(u => u.ForecastExecution).Take(3).ToList();
+        // «Ниже всех» — только те, кто идёт ниже плана (у команды из трёх ТП третьим не попадает ТП со 103%).
+        var worst = units.Where(u => u.ForecastExecution is < 1).OrderBy(u => u.ForecastExecution).Take(3).ToList();
         if (total.ForecastExecution is not null)
         {
             notes.Add(WeeklyNote.Of("bad", ("forecast", total.ForecastExecution),
@@ -735,7 +855,7 @@ public sealed class WeeklyReportBuilder(
     // ---------- Источники ----------
 
     private async Task<IReadOnlyList<WeeklySourceStatus>> SourcesAsync(DateTimeOffset? kpiAt, DateTimeOffset? promoAt, (DateTimeOffset? Stock, DateOnly? Dso) dealers,
-        CancellationToken ct)
+        WeeklyDmpMetrics dmp, CancellationToken ct)
     {
         var states = await db.LinkoSyncStates.AsNoTracking().Where(s => s.Entity == "orders" || s.Entity == "visits")
             .Select(s => new { s.Entity, s.LastSuccessAt }).ToListAsync(ct);
@@ -755,7 +875,9 @@ public sealed class WeeklyReportBuilder(
             new(WeeklySources.Stock, dealers.Stock is null ? WeeklySourceStates.Missing : WeeklySourceStates.Ok, dealers.Stock),
             new(WeeklySources.Dso, dealers.Dso is null ? WeeklySourceStates.Missing : WeeklySourceStates.Ok,
                 dealers.Dso is { } d ? new DateTimeOffset(d.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(5)) : null),
-            new(WeeklySources.Dmp, WeeklySourceStates.Missing, null, "inventory-not-synced"),
+            dmp is { Available: true, AsOf: { } dmpAsOf }
+                ? new(WeeklySources.Dmp, WeeklySourceStates.Ok, new DateTimeOffset(dmpAsOf.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(5)))
+                : new(WeeklySources.Dmp, WeeklySourceStates.Missing, null, "no-shelves"),
         ];
     }
 

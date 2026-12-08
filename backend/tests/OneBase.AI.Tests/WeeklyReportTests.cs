@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OneBase.Application.Sales;
@@ -142,6 +144,62 @@ public class WeeklyReportMathTests
         Assert.StartsWith("Фокус до конца месяца", WeeklyTexts.Note(note, "ru"));
         Assert.StartsWith("Diqqat — oy oxirigacha", WeeklyTexts.Note(note, "uz"));
     }
+
+    [Theory]
+    [InlineData("Озода Иброхимова  GOOD FOOD", "Озода Иброхимова")]
+    [InlineData("Абдуллох Рахимжонов GOOD FOOD", "Абдуллох Рахимжонов")]
+    [InlineData("Супер Аброр Бекбергенов", "Аброр Бекбергенов")]
+    [InlineData("super Мухторов Фарохиддин", "Мухторов Фарохиддин")]
+    [InlineData("Supervayzer Iftixor .", "Iftixor")]
+    [InlineData("Улугбек (Азам) Супер", "Улугбек (Азам)")]
+    [InlineData("Тимур (Алам) CandyGold", "Тимур (Алам)")]
+    [InlineData("Бомуратов Улугбек ЗАР", "Бомуратов Улугбек")]
+    [InlineData("Осимхон Мавлонов ТП 3", "Осимхон Мавлонов")]
+    [InlineData("Lochinbek ( agent ) Xusanov", "Lochinbek Xusanov")]
+    [InlineData("XUMORA ERGASHEVA", "XUMORA ERGASHEVA")] // имя латиницей целиком — не метка
+    [InlineData("Сардор Karimov", "Сардор Karimov")] // фамилия латиницей — не метка
+    [InlineData("ТП16 Мирзо Улугбек2", "ТП16 Мирзо Улугбек2")]
+    [InlineData("6. Аг Шахобиддин Шерметов", "6. Аг Шахобиддин Шерметов")]
+    [InlineData("Супер", "Супер")] // от имени ничего не осталось — исходное
+    public void Names_drop_linko_tags_like_the_samples(string linko, string pdf) => Assert.Equal(pdf, WeeklyNames.Clean(linko));
+
+    [Fact]
+    public void Dmp_shop_status_follows_the_samples()
+    {
+        Assert.Equal(WeeklyDmpStatuses.NoOrder, WeeklyReportMath.DmpStatus(0, 21)); // Ekpires market: заказов после установки нет
+        Assert.Equal(WeeklyDmpStatuses.Reorder, WeeklyReportMath.DmpStatus(1, 14)); // holdor market: заказ был, 14 дней тишины
+        Assert.Equal(WeeklyDmpStatuses.Reorder, WeeklyReportMath.DmpStatus(1, 7));
+        Assert.Equal(WeeklyDmpStatuses.Buys, WeeklyReportMath.DmpStatus(2, 6)); // Mamanazarov Alisher — берёт
+        Assert.True(WeeklyReportMath.DmpNeedsReorder(null)); // заказов не было вовсе
+    }
+
+    /// <summary>Каждая подпись страниц СВ, РОП и РМ и карточек ТП переведена на узбекский (словари рисовальщика, WeeklyTexts, автоотчётов).</summary>
+    [Fact]
+    public void Every_weekly_pdf_label_has_an_uzbek_translation()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!Directory.Exists(Path.Combine(root, "src", "OneBase.Infrastructure")))
+        {
+            root = Path.GetDirectoryName(root)!;
+        }
+
+        var folder = Path.Combine(root, "src", "OneBase.Infrastructure", "Telegram", "Reports");
+        var source = string.Concat(Directory.GetFiles(folder, "WeeklyPdfRenderer*.cs").Order().Select(File.ReadAllText));
+        var keys = Regex.Matches(source, @"\b[TF]\(""((?:[^""\\]|\\.)*)""").Select(m => Regex.Unescape(m.Groups[1].Value)).Distinct().ToList();
+        Assert.True(keys.Count > 300);
+
+        static IEnumerable<string> Dictionary(Type type, string field) =>
+            ((IReadOnlyDictionary<string, string>)type.GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Keys;
+
+        var renderer = typeof(OneBase.Infrastructure.Telegram.Reports.WeeklyPdfRenderer);
+        var known = Dictionary(renderer, "Uz").Concat(Dictionary(renderer, "UzGroup"))
+            .Concat(Dictionary(renderer.GetNestedType("Cards", BindingFlags.NonPublic)!, "Uz"))
+            .Concat(Dictionary(typeof(WeeklyTexts), "Uz"))
+            .Concat(ReportTexts.Keys)
+            .ToHashSet();
+        var missing = keys.Where(k => !known.Contains(k)).ToList();
+        Assert.True(missing.Count == 0, "Нет перевода:" + Environment.NewLine + string.Join(Environment.NewLine, missing));
+    }
 }
 
 /// <summary>
@@ -150,15 +208,17 @@ public class WeeklyReportMathTests
 /// </summary>
 public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
 {
-    private const long First = 940_001, Second = 940_002;
+    private const long First = 940_001, Second = 940_002, Supervisor = 940_009;
 
     private async Task SeedAsync()
     {
         using var scope = fixture.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
         db.LinkoUsers.AddRange(
-            new Domain.Sales.LinkoUser { Id = First, FirstName = "ТП Первый", SecondName = "Тестов", IsActive = true, JobName = "Агент" },
-            new Domain.Sales.LinkoUser { Id = Second, FirstName = "ТП Второй", SecondName = "Тестов", IsActive = true, JobName = "Агент" });
+            // Метка компании в имени (как «… GOOD FOOD» в Linko) — в PDF без неё; СВР без филиала и без визитов — регион не определить.
+            new Domain.Sales.LinkoUser { Id = First, FirstName = "ТП Первый", SecondName = "Тестов GOOD FOOD", IsActive = true, JobName = "Агент" },
+            new Domain.Sales.LinkoUser { Id = Second, FirstName = "ТП Второй", SecondName = "Тестов", IsActive = true, JobName = "Агент" },
+            new Domain.Sales.LinkoUser { Id = Supervisor, FirstName = "Супер Бахтиёр", SecondName = "Тестов", IsActive = true, JobName = "Супервайзер" });
         foreach (var (id, name) in new[] { (950_001L, "Точка А"), (950_002L, "Точка Б"), (950_003L, "Точка В"), (950_004L, "Точка Г"), (950_005L, "Точка Д") })
         {
             db.LinkoMarkets.Add(new LinkoMarket { Id = id, Name = name, BranchId = 5, BranchName = "Хоразм", ResponsibleAgentId = id == 950_004 ? Second : First });
@@ -197,7 +257,10 @@ public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
         // План октября первого — 200 кг и АКБ 10 (staff_balance Linko).
         db.SalesStaffPlans.AddRange(
             new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = First, IndicatorId = 1, IndicatorName = "Октябрь Тотал Вес", PlanType = StaffPlanTypes.SalesWeight, PlanAmount = 200, FactAmount = 42, LoadedAt = DateTimeOffset.UtcNow },
-            new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = First, IndicatorId = 2, IndicatorName = "Октябрь АКБ", PlanType = StaffPlanTypes.ActiveClients, PlanAmount = 10, LoadedAt = DateTimeOffset.UtcNow });
+            new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = First, IndicatorId = 2, IndicatorName = "Октябрь АКБ", PlanType = StaffPlanTypes.ActiveClients, PlanAmount = 10, LoadedAt = DateTimeOffset.UtcNow },
+            // План СВР — сумма планов его ТП: «Тотал» 200 кг = план региона (единственный ТП с планом) — по нему СВР и находится.
+            new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = Supervisor, IndicatorId = 3, IndicatorName = "Октябрь Тотал Вес Супер", PlanType = StaffPlanTypes.SalesWeight, PlanAmount = 200, FactAmount = 42, LoadedAt = DateTimeOffset.UtcNow },
+            new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = Supervisor, IndicatorId = 4, IndicatorName = "Октябрь АКБ Супер", PlanType = StaffPlanTypes.ActiveClients, PlanAmount = 10, LoadedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync();
         scope.ServiceProvider.GetRequiredService<SalesCacheSignal>().Invalidate();
     }
@@ -224,8 +287,13 @@ public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
         Assert.False(report.DmpMetrics.Available);
         Assert.Contains(report.SourceStatuses, s => s.Key == WeeklySources.Dmp && s.State == WeeklySourceStates.Missing);
 
-        // Неделя первого: 30 кг (Д 27.10), прошлой недели нет — «к прошлой» нет (не 0), маршрут 1 из 2.
+        // СВР региона в настройках нет, в KPI он «без региона» — найден по плану: «Тотал» 200 кг = план Хорезма; имя — без «Супер».
+        Assert.Equal("Бахтиёр Тестов", report.SupervisorName);
+        Assert.Contains(report.KpiMetrics.People, p => p.Id == Supervisor && p.Role == TelegramReportRoles.Sv && p.Name == "Бахтиёр Тестов");
+
+        // Неделя первого: 30 кг (Д 27.10), прошлой недели нет — «к прошлой» нет (не 0), маршрут 1 из 2; имя — без «GOOD FOOD».
         var first = report.EmployeeMetrics.Single(e => e.AgentId == First);
+        Assert.Equal("ТП Первый Тестов", first.Name);
         Assert.Equal((30m, (decimal?)null, (decimal?)null, 1), (first.WeekKg, first.PrevWeekKg, first.WeekVsPrev, first.WeekAkb));
         Assert.Equal((2, 1, 0.5m), (first.WeekRoutePlan, first.WeekRouteDone, first.WeekRouteShare));
         // «% плана» — из KPI Linko (факт Linko 42 из 200 кг), месяц в кг — по правилам «Продаж».
@@ -279,17 +347,57 @@ public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
         Assert.Equal(10, renderer.RenderImages(report, "uz", 40).Count);
         Assert.Equal(10, renderer.RenderImages(report, "uz-Cyrl", 40).Count); // узбекская кириллица
 
-        // РОП (rm без направления): строки регионов + сводка; PDF — 3 страницы (главное, ДМП, дилеры).
-        WeeklySupervisorReport rop;
+        // ДМП и деньги дилера с данными (в тестовой базе стеллажей и реестра оплат нет): страницы СВ рисуются и с ними — 10 страниц.
+        var dmp = new WeeklyDmpMetrics(true, new DateOnly(2026, 10, 29), "Стеллаж TWIZOS одинарный", "Придзел", 20, 17, 3, 7, 10, 193.6m,
+            [new WeeklyDmpRegion(fixture.KhorazmId, "Хоразм", 20, 17, 3, 7, 10, 193.6m)],
+            [new WeeklyDmpShop(950_001, "Точка А", fixture.KhorazmId, First, "ТП Первый Тестов", new DateOnly(2026, 10, 23), 19.2m, 0, 21, WeeklyDmpStatuses.NoOrder)],
+            [new WeeklyDmpCandidate(950_002, "Точка Б", fixture.KhorazmId, First, "ТП Первый Тестов", 29.9m, 56.1m)]);
+        var money = new WeeklyDealerMoney("Азизбек Хоразм", 908_200_000, 42_600_000, 21.2m, 20, "active", 840_300_000, 1_287_700_000, new DateOnly(2026, 10, 23),
+            [new WeeklyDealerOpen(new DateOnly(2026, 10, 14), 14_800_000, new DateOnly(2026, 11, 3))]);
+        var svFull = report with
+        {
+            DmpMetrics = dmp,
+            DealerMetrics = report.DealerMetrics.Select(d => d with { Money = money, Categories = [new WeeklyDealerCategory("Twizos", 302, 0), new WeeklyDealerCategory("Прочее", null, 12)] }).ToList(),
+            WeeklyGoals = report.WeeklyGoals with { DmpAvailable = true, DmpInstall = 3, DmpReorder = 10 },
+        };
+        Assert.Equal(10, renderer.RenderImages(svFull, "ru", 40).Count);
+        Assert.Equal(10, renderer.RenderImages(svFull, "uz-Cyrl", 40).Count);
+        Assert.Equal(2 * svFull.EmployeeMetrics.Count, renderer.RenderCardImages(svFull, "uz", 40).Count);
+
+        // РОП (rm без направления): регионы группами по РМ (РМ — пользователь с ролью «РМ» и регионами в профиле), сводки регионов; PDF — 10 страниц,
+        // как образцы: итоги, регионы и СВР, остатки, отгрузка, акции, DSO, спящие, ДМП, цели, команда и решения.
+        WeeklySupervisorReport rop, rm;
+        string adminName;
         using (var scope = fixture.Services.CreateScope())
         {
-            rop = await scope.ServiceProvider.GetRequiredService<WeeklyReportBuilder>()
-                .BuildAsync(new ReportScope(TelegramReportRoles.Rm), new DateOnly(2026, 10, 29), money: true, CancellationToken.None);
+            var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
+            adminName = await db.Users.Where(u => u.Id == fixture.AdminId).Select(u => u.FullName).SingleAsync();
+            db.SalesUserScopes.Add(new SalesUserScope { UserId = fixture.AdminId, Level = SalesScopeLevel.Rm, RegionIds = [fixture.KhorazmId], UpdatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+            var builder = scope.ServiceProvider.GetRequiredService<WeeklyReportBuilder>();
+            rop = await builder.BuildAsync(new ReportScope(TelegramReportRoles.Rm), new DateOnly(2026, 10, 29), money: true, CancellationToken.None);
+            rm = await fixture.Services.CreateScope().ServiceProvider.GetRequiredService<WeeklyReportBuilder>()
+                .BuildAsync(new ReportScope(TelegramReportRoles.Rm, UserId: fixture.AdminId), new DateOnly(2026, 10, 29), money: true, CancellationToken.None);
+            await db.SalesUserScopes.Where(x => x.UserId == fixture.AdminId).ExecuteDeleteAsync();
         }
 
         Assert.Equal("rop", rop.Role);
         Assert.Contains(rop.Regions, g => g.RegionId == fixture.KhorazmId && g.Sales.WeekKg >= 38);
-        Assert.Equal(3, renderer.RenderImages(rop, "ru", 40).Count);
+        var group = Assert.Single(rop.Groups!);
+        Assert.Equal((WeeklyNames.Clean(adminName), fixture.KhorazmId), (group.Name, Assert.Single(group.RegionIds)));
+        Assert.Equal(rop.Regions.Single().Sales.MonthKg, group.Sales.MonthKg);
+        var summary = Assert.Single(rop.RegionSummaries!);
+        Assert.Equal(("Бахтиёр Тестов", 2, group.Name), (summary.Supervisor, summary.Agents, summary.Group));
+        Assert.Equal(10, renderer.RenderImages(rop, "ru", 40).Count);
+        Assert.Equal(10, renderer.RenderImages(rop, "uz", 40).Count);
+        Assert.Equal(10, renderer.RenderImages(rop with { DmpMetrics = dmp, DealerMetrics = svFull.DealerMetrics }, "uz-Cyrl", 40).Count);
+
+        // РМ-пользователь: те же 10 страниц (последняя — «Задачи РМ»), без групп; «РМ» в названии области не повторяется.
+        Assert.Equal(("rm", 0), (rm.Role, rm.Groups!.Count));
+        Assert.StartsWith("РМ ", rm.ScopeName);
+        Assert.Single(rm.RegionSummaries!);
+        Assert.Equal(10, renderer.RenderImages(rm with { DmpMetrics = dmp, DealerMetrics = svFull.DealerMetrics }, "ru", 40).Count);
+        Assert.DoesNotContain("РМ РМ", WeeklyTexts.Caption(rm, "ru", false, false));
 
         // Карточка ТП: отчёт ТП — только его цифры (ни строк, ни имён второго ТП), 2 страницы на ТП; у СВ — карточки всей команды.
         using (var scope = fixture.Services.CreateScope())

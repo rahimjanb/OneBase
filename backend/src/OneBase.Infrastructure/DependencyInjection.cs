@@ -439,6 +439,9 @@ public static class DependencyInjection
         services.AddScoped<Hr.HrSyncService>();
         services.AddSingleton<Hr.HrSyncCoordinator>();
         services.AddScoped<OneBase.Application.Hr.HrService>();
+        services.AddScoped<OneBase.Application.Hr.HrOrgService>();
+        services.AddScoped<OneBase.Application.Hr.HrReplacementService>();
+        services.AddScoped<OneBase.Application.Hr.HrOrgVacancyService>();
         if (isolation.AllowOutbound<Hr.HrSyncWorker>("Verifix: синхронизация HR"))
         {
             services.AddHostedService<Hr.HrSyncWorker>();

@@ -216,10 +216,12 @@ body {
  * этой странице: содержимое помечено data-palette="sales-secondary", токены приложения внутри него заменены значениями ТЗ, компоненты
  * пользуются теми же классами. Соответствие: bg → page, surface-2 → muted, border / border-strong → line / line-strong, text / text-2 →
  * ink / ink-2, muted → ink-3, subtle → ink-4, link → accent-strong, success → ok, warning → warn, danger → bad.
- * Карточки непрозрачные, как в макете, а не стекло остальных страниц; фон всего экрана на этой странице — тоже из ТЗ. Верхняя панель
+ * Карточки непрозрачные, как в макете, а не стекло остальных страниц; фон всего экрана на этой странице — тоже из ТЗ. Те же токены у панели
+ * узла «Оргструктуры» (data-org-panel, орг-панель по ТЗ OrgDetailsDrawer — непрозрачная), но без смены фона экрана и шапки. Верхняя панель
  * (data-topbar) и полоса раздела (data-sales-bar) на этой странице — в той же палитре, как в макете.
  */
 [data-palette="sales-secondary"],
+[data-org-panel],
 body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar]) {
   --color-page: #f5f6f8;
   --color-surface: #ffffff;
@@ -251,8 +253,8 @@ body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar]) 
   --sec-float-shadow: 0 2px 8px rgb(14 19 34 / 0.06);
 }
 
-:root[data-theme="dark"] :is([data-palette="sales-secondary"], body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar])),
-:root[data-brand="onebase"]:not([data-theme="light"]) :is([data-palette="sales-secondary"], body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar])) {
+:root[data-theme="dark"] :is([data-palette="sales-secondary"], [data-org-panel], body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar])),
+:root[data-brand="onebase"]:not([data-theme="light"]) :is([data-palette="sales-secondary"], [data-org-panel], body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar])) {
   --color-page: #060a14;
   --color-surface: #0c1221;
   --color-surface-solid: #121a2d;
@@ -282,7 +284,7 @@ body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar]) 
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) :is([data-palette="sales-secondary"], body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar])) {
+  :root:not([data-theme="light"]) :is([data-palette="sales-secondary"], [data-org-panel], body:has([data-palette="sales-secondary"]) :is([data-topbar], [data-sales-bar])) {
     --color-page: #060a14;
     --color-surface: #0c1221;
     --color-surface-solid: #121a2d;

@@ -4747,6 +4747,84 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("Employees", "hr");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Hr.HrOrgNode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Filled")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Meta")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PersonName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<int>("Positions")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Tag")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Tone")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Vacancies")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id")
+                        .HasName("PK_HrOrgNodes");
+
+                    b.HasIndex("DepartmentId");
+
+                    b.HasIndex("EmployeeId");
+
+                    b.HasIndex("ParentId", "SortOrder")
+                        .HasDatabaseName("IX_HrOrgNodes_ParentId_SortOrder");
+
+                    b.ToTable("OrgNodes", "hr", t =>
+                        {
+                            t.HasCheckConstraint("CK_HrOrgNodes_Counts", "\"Positions\" >= 0 AND \"Filled\" >= 0 AND \"Vacancies\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("OneBase.Domain.Hr.HrReference", b =>
                 {
                     b.Property<string>("Kind")
@@ -4793,6 +4871,55 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasName("PK_HrReferences");
 
                     b.ToTable("References", "hr");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrReplacementDecision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("AgentName")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("LinkoUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id")
+                        .HasName("PK_HrReplacementDecisions");
+
+                    b.HasIndex("TaskId");
+
+                    b.HasIndex("LinkoUserId", "CreatedAt")
+                        .HasDatabaseName("IX_HrReplacementDecisions_LinkoUserId_CreatedAt");
+
+                    b.ToTable("ReplacementDecisions", "hr");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Hr.HrSyncRun", b =>
@@ -13833,11 +13960,24 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<int>("Headcount")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("New");
+
                     b.Property<int>("Number")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Number"));
+
+                    b.Property<Guid?>("OrgNodeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("OrgVacancyAdded")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Position")
                         .IsRequired()
@@ -13847,6 +13987,13 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<string>("Reason")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
+
+                    b.Property<long?>("ReplacedLinkoUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ReplacedName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
 
                     b.Property<string>("Requirements")
                         .HasMaxLength(4000)
@@ -13859,6 +14006,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<decimal?>("SalaryTo")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -13879,6 +14030,13 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Number")
                         .IsUnique();
+
+                    b.HasIndex("OrgNodeId");
+
+                    b.HasIndex("ReplacedLinkoUserId")
+                        .HasFilter("\"ReplacedLinkoUserId\" IS NOT NULL");
+
+                    b.HasIndex("Kind", "Status");
 
                     b.HasIndex("Status", "CreatedAt");
 
@@ -19363,6 +19521,36 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasConstraintName("FK_HrEmployees_Users_UserId");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Hr.HrOrgNode", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.Department", null)
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_HrOrgNodes_Departments_DepartmentId");
+
+                    b.HasOne("OneBase.Domain.Hr.HrEmployee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_HrOrgNodes_HrEmployees_EmployeeId");
+
+                    b.HasOne("OneBase.Domain.Hr.HrOrgNode", null)
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_HrOrgNodes_Parent");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrReplacementDecision", b =>
+                {
+                    b.HasOne("OneBase.Domain.Work.WorkTask", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_HrReplacementDecisions_WorkTasks_TaskId");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Hr.HrTimesheetDay", b =>
                 {
                     b.HasOne("OneBase.Domain.Hr.HrEmployee", null)
@@ -20938,6 +21126,11 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasForeignKey("DepartmentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("OneBase.Domain.Hr.HrOrgNode", null)
+                        .WithMany()
+                        .HasForeignKey("OrgNodeId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Department");
                 });
