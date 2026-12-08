@@ -20,6 +20,7 @@ import {
   Repeat,
   Store,
   Target,
+  TriangleAlert,
   TrendingDown,
   TrendingUp,
   UserRoundCheck,
@@ -47,7 +48,7 @@ import {
   type PlanBlock,
   type Tone,
 } from "@/lib/sales-secondary";
-import type { ExcludedSummary, FlagCounts, KpiTiles, Period, TargetLevel, UnitRow } from "@/lib/sales/types";
+import type { ExcludedSummary, FlagCounts, KpiTiles, Period, RevenuePlanTile, TargetLevel, UnitRow } from "@/lib/sales/types";
 import { akbPlanTitle, planSourceText, planTileLabel } from "./blocks";
 
 /**
@@ -198,6 +199,8 @@ export function PlanCard({ kpi, period, permissions }: { kpi: KpiTiles; period: 
             </span>
           </div>
 
+          {kpi.revenuePlan && <RevenueLine plan={kpi.revenuePlan} activeAgents={kpi.activeAgents} />}
+
           {block.bar && hasPlan && <PlanBar block={block} kpi={kpi} period={period} execution={execution ?? 0} />}
         </div>
 
@@ -216,7 +219,7 @@ export function PlanCard({ kpi, period, permissions }: { kpi: KpiTiles; period: 
           </dl>
         )}
 
-        {(note || kpi.altPlan) && (
+        {(note || kpi.altPlan || kpi.sumInWeight) && (
           <div className="space-y-1 text-xs font-medium leading-[15px] text-ink-4 max-md:text-[11px] lg:col-start-1">
             {note && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -246,6 +249,7 @@ export function PlanCard({ kpi, period, permissions }: { kpi: KpiTiles; period: 
                 {t("{source}: {pct} из {plan} кг", { source: capitalize(t(planSourceText[kpi.altPlan.source])), pct: pct(kpi.altPlan.execution, 1), plan: kg(kpi.altPlan.planKg) })}
               </p>
             )}
+            {kpi.sumInWeight && <SumInWeightNote note={kpi.sumInWeight} />}
           </div>
         )}
       </div>
@@ -254,6 +258,38 @@ export function PlanCard({ kpi, period, permissions }: { kpi: KpiTiles; period: 
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** План в сумах под планом в кг: выполнение и факт к плану по выручке из Linko; план не у всех ТП охвата — у скольких. */
+function RevenueLine({ plan, activeAgents }: { plan: RevenuePlanTile; activeAgents: number }) {
+  const t = useT();
+  return (
+    <p
+      className="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12px] font-medium text-ink-2 tabular-nums md:text-[15px]"
+      title={t("План по выручке из Linko: факт ТП с планом в сумах к их плану")}
+    >
+      <span className="text-[18px] font-bold leading-none text-ink md:text-[22px]">{pct(plan.execution, 1)}</span>
+      <span>{t("{fact} из {plan} сум", { fact: money(plan.fact, t), plan: money(plan.plan, t) })}</span>
+      {plan.agents < activeAgents && <span className="text-ink-3">{t("план у {n} ТП", { n: num(plan.agents) })}</span>}
+    </p>
+  );
+}
+
+/** В весовые показатели Linko введена сумма — в план в кг она не вошла; пометка, чтобы план исправили в Linko. */
+function SumInWeightNote({ note }: { note: NonNullable<KpiTiles["sumInWeight"]> }) {
+  const t = useT();
+  const [first, ...rest] = note.indicators;
+  const values = { n: num(note.agents), name: first, more: num(rest.length), max: num(note.maxPlan) };
+  return (
+    <p className="flex items-start gap-x-2 text-warn">
+      <TriangleAlert className="mt-px size-[13px] shrink-0 max-md:hidden" aria-hidden />
+      <span>
+        {rest.length === 0
+          ? t("У {n} ТП в весовой показатель Linko «{name}» введена сумма (до {max}) — в план в кг она не вошла. Исправьте план в Linko", values)
+          : t("У {n} ТП в весовые показатели Linko «{name}» и ещё {more} введены суммы (до {max}) — в план в кг они не вошли. Исправьте план в Linko", values)}
+      </span>
+    </p>
+  );
+}
 
 /** Полоса главного блока: прогноз бледно, факт ярко, отметка «должно быть к дате»; при наведении и фокусе — подсказка с кг. */
 function PlanBar({ block, kpi, period, execution }: { block: PlanBlock; kpi: KpiTiles; period: Period; execution: number }) {

@@ -51,6 +51,9 @@ public sealed record MonthlyAkb(int Year, int Month, bool ByBranch, long? Branch
 
 public sealed record PlanRow(Guid? RegionId, long? AgentId, int Month, long? CategoryId, decimal PlanKg);
 
+/// <summary>Весовой показатель ТП из Linko, в который введена сумма (KpiMath.IsSumInWeight): в план в кг не входит.</summary>
+public sealed record SumInWeightPlan(long AgentId, string Indicator, decimal Plan);
+
 /// <summary>План АКБ ТП из Linko на месяц: Group = null — АКБ ТП («Октябрь АКБ Ташкент»), иначе — АКБ категории («АКБ Twizos»).</summary>
 public sealed record AkbPlanRow(long AgentId, long? Group, decimal Plan);
 
@@ -170,6 +173,9 @@ public sealed class MonthData
 
     /// <summary>Планы агентов по выручке (sales_sum), сум, за выбранный месяц. PlanKg здесь — сумма.</summary>
     public IReadOnlyList<PlanRow> RevenuePlans { get; init; } = [];
+
+    /// <summary>Весовые показатели ТП за выбранный месяц, в которые введена сумма (KpiMath.IsSumInWeight): в план в кг не вошли.</summary>
+    public IReadOnlyList<SumInWeightPlan> SumInWeight { get; init; } = [];
 
     /// <summary>Сотрудники, чей план — план команды (супервайзеры): не суммируется с планами агентов.</summary>
     public IReadOnlySet<long> TeamPlanStaff { get; init; } = new HashSet<long>();

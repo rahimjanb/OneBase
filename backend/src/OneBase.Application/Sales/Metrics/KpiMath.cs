@@ -21,6 +21,16 @@ public static partial class KpiMath
     /// <summary>Порядок колонок региона: сначала эти метки, затем остальные по алфавиту (ординально, как в «Полевом контроле»).</summary>
     public static readonly IReadOnlyList<string> Canonical = ["Тотал", "Могуль", "Twizos", "АКБ"];
 
+    /// <summary>
+    /// Весовой план Linko от 100 т на одного человека в месяц — сумма, введённая в показатель «по весу»: так один ТП не продаёт (настоящие
+    /// планы с ноября 2025 — до 61 т, и то план команды СВР), а сумма плана меньше 100 000 сум не бывает. Декабрь 2026: «Декабрь Тотал
+    /// Вес 0 2026» и его Twizos и Могуль у 14 ТП Ташкента — 3,9–148,8 млн «кг» (ровно 42 строки, при плане в сумах — меньше 1 000 сум за кг).
+    /// </summary>
+    public const decimal WeightPlanLimitKg = 100_000m;
+
+    /// <summary>Сумма в весовом показателе (WeightPlanLimitKg): в план в кг не входит — ни ТП, ни региона, ни подразделения.</summary>
+    public static bool IsSumInWeight(string planType, decimal plan) => planType == StaffPlanTypes.SalesWeight && plan >= WeightPlanLimitKg;
+
     public static string UnitOf(string planType) => planType switch
     {
         StaffPlanTypes.SalesWeight => Kg,

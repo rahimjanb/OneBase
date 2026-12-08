@@ -154,4 +154,15 @@ public class KpiTests
         Assert.Equal(1m, KpiMath.MonthShare(31, 31));
         Assert.Equal(1m, KpiMath.MonthShare(0, 31));
     }
+
+    [Fact]
+    public void Sum_typed_into_a_weight_indicator_is_not_a_kg_plan()
+    {
+        // Декабрь 2026: «Декабрь Тотал Вес 0 2026» у ТП Ташкента — 148 769 238 «кг» (сумма); настоящие планы за всю историю — до 61 т.
+        Assert.True(KpiMath.IsSumInWeight("product_sales_weight", 148_769_238m));
+        Assert.True(KpiMath.IsSumInWeight("product_sales_weight", 100_000m));
+        Assert.False(KpiMath.IsSumInWeight("product_sales_weight", 60_838m));
+        Assert.False(KpiMath.IsSumInWeight("sales_sum", 148_769_238m));
+        Assert.False(KpiMath.IsSumInWeight("active_client_count", 1_000_000m));
+    }
 }

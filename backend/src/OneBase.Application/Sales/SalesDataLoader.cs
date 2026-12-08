@@ -317,7 +317,13 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
         var supervisorMonths = staff.Where(s => KpiMath.IsSupervisorIndicator(s.IndicatorName)).Select(s => (s.LinkoUserId, s.Year, s.Month)).ToHashSet();
         bool TeamPlan(SalesStaffPlan s) => excludedStaff.Contains(s.LinkoUserId) || supervisorMonths.Contains((s.LinkoUserId, s.Year, s.Month));
         var teamStaff = excludedStaff.Concat(supervisorMonths.Where(x => x.Year == year && x.Month == month).Select(x => x.LinkoUserId)).ToHashSet();
-        var weight = staff.Where(s => s.PlanType == StaffPlanTypes.SalesWeight && !TeamPlan(s)).ToList();
+        // Сумма, введённая в весовой показатель (KpiMath.IsSumInWeight), в план в кг не входит — она отдельно, для пометки под планом.
+        var weightRows = staff.Where(s => s.PlanType == StaffPlanTypes.SalesWeight && !TeamPlan(s)).ToList();
+        var weight = weightRows.Where(s => !KpiMath.IsSumInWeight(s.PlanType, s.PlanAmount)).ToList();
+        var sumInWeight = weightRows
+            .Where(s => s.Year == year && s.Month == month && KpiMath.IsSumInWeight(s.PlanType, s.PlanAmount))
+            .Select(s => new SumInWeightPlan(s.LinkoUserId, s.IndicatorName, s.PlanAmount))
+            .ToList();
         // План ТП за месяц — «Тотал», если он есть (Twizos и Могуль — его части), иначе сумма показателей (KpiMath.PlanParts).
         var yearAgentPlans = weight
             .Where(s => s.Year == year)
@@ -442,6 +448,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                 .ToList(),
             IndicatorLevels = indicatorLevels,
             IndicatorsLoadedAt = staff.Where(s => s.Year == year && s.Month == month).Select(s => (DateTimeOffset?)s.LoadedAt).Max(),
+            SumInWeight = sumInWeight,
             RevenuePlans = staff
                 .Where(s => s.Year == year && s.Month == month && s.PlanType == StaffPlanTypes.SalesSum && !TeamPlan(s))
                 .GroupBy(s => s.LinkoUserId)

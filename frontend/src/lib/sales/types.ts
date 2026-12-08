@@ -79,6 +79,11 @@ export type KpiTiles = {
   pace?: PlanPace | null;
   /** План АКБ из Linko (показатель АКБ ТП); null — ни у одного ТП охвата его нет: тогда «АКБ на агента» сравнивается с целью. */
   akbPlan?: AkbPlanTile | null;
+  /**
+   * В весовые показатели Linko у ТП охвата введена сумма (от 100 т на человека — KpiMath.IsSumInWeight на сервере): в план в кг они не
+   * вошли. agents — сколько ТП, indicators — показатели («Тотал» первым), maxPlan — наибольшее значение; null — таких нет.
+   */
+  sumInWeight?: { agents: number; indicators: string[]; maxPlan: number } | null;
 };
 
 /**

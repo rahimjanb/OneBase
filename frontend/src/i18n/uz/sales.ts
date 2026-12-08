@@ -903,6 +903,13 @@ const dict: Dict = {
   "Прогноз при текущем темпе": "Joriy sur'atda prognoz",
   "Итог месяца": "Oy yakuni",
   "факт за {month}": "{month} uchun fakt",
+  "{fact} из {plan} сум": "{fact} / {plan} so'm",
+  "план у {n} ТП": "{n} TP rejasi",
+  "План по выручке из Linko: факт ТП с планом в сумах к их плану": "Linko'dagi tushum rejasi: so'mdagi rejasi bor TP fakti ularning rejasiga nisbatan",
+  "У {n} ТП в весовой показатель Linko «{name}» введена сумма (до {max}) — в план в кг она не вошла. Исправьте план в Linko":
+    "{n} ta TP'da Linko'dagi vazn ko'rsatkichi «{name}»ga summa kiritilgan ({max} gacha) — kg rejaga kirmadi. Rejani Linko'da tuzating",
+  "У {n} ТП в весовые показатели Linko «{name}» и ещё {more} введены суммы (до {max}) — в план в кг они не вошли. Исправьте план в Linko":
+    "{n} ta TP'da Linko'dagi vazn ko'rsatkichlari «{name}» va yana {more} tasiga summa kiritilgan ({max} gacha) — kg rejaga kirmadi. Rejani Linko'da tuzating",
   "План на {month} не задан": "{month} uchun reja kiritilmagan",
   "{plan} на {month} не задан — используется план ТП из Linko": "{month} uchun {plan} kiritilmagan — Linko'dagi TP rejasi ishlatiladi",
   "{plan} не задан — используется план ТП из Linko": "{plan} kiritilmagan — Linko'dagi TP rejasi ishlatiladi",

@@ -58,6 +58,8 @@ public sealed class SemanticPlans(IAppDbContext db, SalesOptions options, SalesD
         var staff = source == "regions" ? new List<SalesStaffPlan>() : await db.SalesStaffPlans.AsNoTracking()
             .Where(p => keys.Contains(p.Year * 100 + p.Month) && (p.PlanType == StaffPlanTypes.SalesWeight || p.PlanType == StaffPlanTypes.SalesSum))
             .ToListAsync(ct);
+        // Сумма, введённая в весовой показатель (KpiMath.IsSumInWeight), — не план в кг: как во «Вторичке».
+        staff = staff.Where(s => !KpiMath.IsSumInWeight(s.PlanType, s.PlanAmount)).ToList();
         var staffIds = staff.Select(s => s.LinkoUserId).Distinct().ToList();
         var excludedStaff = (await db.LinkoUsers.AsNoTracking().Where(u => staffIds.Contains(u.Id)).Select(u => new { u.Id, u.JobName }).ToListAsync(ct))
             .Where(u => u.JobName is { } job && options.StaffPlanExcludeJobs.Any(x => job.Contains(x, StringComparison.OrdinalIgnoreCase)))

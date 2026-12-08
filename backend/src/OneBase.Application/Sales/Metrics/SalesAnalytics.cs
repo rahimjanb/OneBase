@@ -537,7 +537,8 @@ public sealed partial class SalesAnalytics
             {
                 Level = _d.Closed ? SalesMath.ExecutionLevelOf(execution) : SalesMath.ForecastLevelOf(planForecastExecution),
             },
-            AkbPlanOf(scope));
+            AkbPlanOf(scope),
+            SumInWeightOf(scope));
     }
 
     /// <summary>
@@ -622,6 +623,22 @@ public sealed partial class SalesAnalytics
         return withoutLastDay + (withLastDay - withoutLastDay) * _previousLastDayShare;
     }
 
+    /// <summary>ТП охвата, у которых в весовой показатель Linko введена сумма (KpiMath.IsSumInWeight): «Тотал» — первым.</summary>
+    private SumInWeightNote? SumInWeightOf(IReadOnlySet<Guid>? scope)
+    {
+        var rows = _d.SumInWeight.Where(p => scope is null || scope.Contains(_agentRegion.GetValueOrDefault(p.AgentId, NoRegionId))).ToList();
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        var indicators = rows.Select(r => r.Indicator).Distinct()
+            .OrderBy(n => KpiMath.IsTotalIndicator(n) ? 0 : 1)
+            .ThenBy(n => n, StringComparer.Ordinal)
+            .ToList();
+        return new SumInWeightNote(rows.Select(r => r.AgentId).Distinct().Count(), indicators, rows.Max(r => r.Plan));
+    }
+
     /// <summary>План по выручке подразделения: агенты с планом sales_sum и их же выручка (без агентов без плана).</summary>
     private RevenuePlanTile? RevenuePlanOf(IReadOnlySet<Guid>? scope, IReadOnlyList<SaleLine> scopeLines)
     {
@@ -650,6 +667,8 @@ public sealed partial class SalesAnalytics
     {
         var v = visible ?? SalesVisibility.All;
         static bool Weight(string t) => t == "product_sales_weight";
+        // План в кг — весовые показатели без суммы, введённой по ошибке (KpiMath.IsSumInWeight): сам показатель в списке остаётся.
+        static bool Kg(StaffIndicator i) => Weight(i.PlanType) && !KpiMath.IsSumInWeight(i.PlanType, i.Plan);
         static bool Money(string t) => t == "sales_sum";
         static bool Akb(string t) => t == "active_client_count";
         static decimal? SumOrNull(IEnumerable<decimal> values)
@@ -667,8 +686,8 @@ public sealed partial class SalesAnalytics
             var list = g.OrderBy(i => Weight(i.PlanType) ? 0 : Money(i.PlanType) ? 1 : 2).ThenByDescending(i => i.Plan).ToList();
             var team = _d.TeamPlanStaff.Contains(agent);
             var regionId = _agentRegion.GetValueOrDefault(agent, NoRegionId);
-            var weightPlan = SumOrNull(list.Where(i => Weight(i.PlanType)).Select(i => i.Plan));
-            var weightFact = list.Where(i => Weight(i.PlanType)).Sum(i => i.Fact);
+            var weightPlan = SumOrNull(list.Where(Kg).Select(i => i.Plan));
+            var weightFact = list.Where(Kg).Sum(i => i.Fact);
             var weightExecution = SalesMath.Ratio(weightFact, weightPlan);
 
             return new PlanPersonRow(

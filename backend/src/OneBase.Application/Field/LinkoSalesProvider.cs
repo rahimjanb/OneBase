@@ -111,7 +111,9 @@ public sealed class LinkoMirrorSalesProvider(IAppDbContext db, SalesOptions opti
             .Where(p => p.Year == year && p.Month == month && ids.Contains(p.LinkoUserId))
             .Select(p => new { p.LinkoUserId, p.PlanType, p.IndicatorName, p.PlanAmount, p.FactAmount })
             .ToListAsync(ct);
-        return rows.GroupBy(r => r.LinkoUserId)
+        // Сумма, введённая в весовой показатель (KpiMath.IsSumInWeight), — не план в кг.
+        return rows.Where(r => !Sales.Metrics.KpiMath.IsSumInWeight(r.PlanType, r.PlanAmount))
+            .GroupBy(r => r.LinkoUserId)
             .Select(g =>
             {
                 // План вида — «Тотал», если он есть (Twizos и Могуль — его части), иначе сумма показателей (KpiMath.PlanParts).

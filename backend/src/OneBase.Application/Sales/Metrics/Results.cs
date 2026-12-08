@@ -84,7 +84,14 @@ public sealed record KpiTiles(
     TargetLevel? ExecutionLevel = null,
     AltPlanTile? AltPlan = null,
     PlanPace? Pace = null,
-    AkbPlanTile? AkbPlan = null);
+    AkbPlanTile? AkbPlan = null,
+    SumInWeightNote? SumInWeight = null);
+
+/// <summary>
+/// В весовые показатели Linko у ТП охвата введена сумма (KpiMath.IsSumInWeight) — в план в кг они не вошли: сколько ТП, какие показатели
+/// («Тотал» первым) и наибольшее значение — для пометки под планом, чтобы план исправили в Linko.
+/// </summary>
+public sealed record SumInWeightNote(int Agents, IReadOnlyList<string> Indicators, decimal MaxPlan);
 
 /// <summary>
 /// План АКБ из Linko — показатель АКБ (active_client_count) ТП без категории в названии. Plan — сумма планов АКБ ТП охвата, Fact — АКБ

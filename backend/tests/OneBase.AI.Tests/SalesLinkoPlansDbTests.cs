@@ -46,4 +46,44 @@ public class SalesLinkoPlansDbTests(DataManagerDb fixture) : IClassFixture<DataM
         // Республика: план АКБ — только план ТП (командный план СВР 500 не прибавляется).
         Assert.Equal(80m, analytics.Republic(new DateOnly(2024, 2, 1), new DateOnly(2024, 2, 29)).Kpi.AkbPlan!.Plan);
     }
+
+    [PostgresFact]
+    public async Task Sum_typed_into_a_weight_indicator_stays_out_of_the_kg_plan_and_is_reported()
+    {
+        // Как в декабре 2026: у одного ТП «Тотал Вес» — килограммы, у другого в весовые показатели введены суммы (148,8 млн «кг»),
+        // а план в сумах — отдельным показателем. Месяц — март 2024: других данных в нём нет.
+        const long kgAgent = 900_895, sumAgent = 900_896;
+        var id = 9_895_000L;
+        SalesStaffPlan Row(long user, string type, string name, decimal plan) => new()
+        {
+            Year = 2024, Month = 3, LinkoUserId = user, IndicatorId = ++id, IndicatorName = name, PlanType = type, PlanAmount = plan, FactAmount = 0,
+            LoadedAt = DateTimeOffset.UtcNow,
+        };
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
+            db.SalesStaffPlans.AddRange(
+                Row(kgAgent, StaffPlanTypes.SalesWeight, "Март Тотал Вес 0 2026", 1_500),
+                Row(sumAgent, StaffPlanTypes.SalesWeight, "Март Тотал Вес 0 2026", 148_769_238),
+                Row(sumAgent, StaffPlanTypes.SalesWeight, "Март Могуль Вес 0 2026", 33_128_793),
+                Row(sumAgent, StaffPlanTypes.SalesSum, "Март Тотал Сумм 0", 176_287_514));
+            await db.SaveChangesAsync();
+        }
+
+        using var read = fixture.Services.CreateScope();
+        var analytics = await read.ServiceProvider.GetRequiredService<SalesDataLoader>().LoadAsync(2024, 3, CancellationToken.None);
+        var kpi = analytics.Republic(new DateOnly(2024, 3, 1), new DateOnly(2024, 3, 31)).Kpi;
+
+        Assert.Equal(1_500m, kpi.PlanKg); // суммы из весовых показателей в план в кг не вошли
+        Assert.Equal(176_287_514m, kpi.RevenuePlan!.Plan); // план в сумах — свой
+        var note = kpi.SumInWeight!;
+        Assert.Equal(1, note.Agents);
+        Assert.Equal(["Март Тотал Вес 0 2026", "Март Могуль Вес 0 2026"], note.Indicators); // «Тотал» — первым
+        Assert.Equal(148_769_238m, note.MaxPlan);
+
+        Assert.Null(analytics.Agent(sumAgent).PlanKg);
+        var plans = analytics.Plans();
+        Assert.Null(plans.Agents.Single(a => a.AgentId == sumAgent).WeightPlan);
+        Assert.Equal(1_500m, plans.WeightPlan);
+    }
 }
