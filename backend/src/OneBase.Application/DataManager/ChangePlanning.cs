@@ -112,9 +112,10 @@ public sealed partial class DataMatcher
             return (null, $"«{text}» подходит к нескольким регионам: {string.Join(", ", exact.Select(r => r.Name))}");
         }
 
-        // «Азизбек Хоразм» — дилер, в названии которого есть регион; берётся, только если регион один.
-        var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var partial = _regions.Where(r => words.Contains(DataValues.Normalize(r.Name))).ToList();
+        // «Азизбек Хоразм» — дилер, в названии которого есть регион; берётся, только если регион один. Слово — без скобок и с узбекскими
+        // буквами как русскими: «Ўрикзор (бозорлар)» в плане РОП — канал «Урикзор».
+        var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Word).ToList();
+        var partial = _regions.Where(r => words.Contains(Word(DataValues.Normalize(r.Name)))).ToList();
         if (partial.Count == 1)
         {
             return (partial[0], null);
@@ -123,6 +124,13 @@ public sealed partial class DataMatcher
         return partial.Count > 1
             ? (null, $"«{text}» подходит к нескольким регионам: {string.Join(", ", partial.Select(r => r.Name))}")
             : (null, $"регион «{text}» не найден в OneBase");
+    }
+
+    /// <summary>Слово названия для сравнения: без скобок и знаков по краям, ў/қ/ғ/ҳ — как у/к/г/х (узбекская кириллица в таблицах).</summary>
+    private static string Word(string word)
+    {
+        var w = word.Trim('(', ')', '[', ']', ',', '.', ';', ':');
+        return w.Replace('ў', 'у').Replace('қ', 'к').Replace('ғ', 'г').Replace('ҳ', 'х');
     }
 
     /// <summary>Категория: null — итог без разбивки. Ошибка — текст для администратора.</summary>

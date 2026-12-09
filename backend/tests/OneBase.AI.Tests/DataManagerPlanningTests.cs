@@ -274,6 +274,22 @@ public class DataManagerPlanningTests
         Assert.Equal(andijan.Id, secondary.Region("Андижон (эски) 2").Region?.Id);
     }
 
+    /// <summary>
+    /// План РОП 12.2026 («План Вторичка данный»): канал записан по-узбекски — «Ўрикзор (бозорлар)»; слово без скобок и с ў → у находит
+    /// канал «Урикзор». Неоднозначное по-прежнему не угадывается.
+    /// </summary>
+    [Fact]
+    public void UzbekLettersAndBracketsInADealerNameFindTheRegion()
+    {
+        var urikzor = new DataRegionRef(Guid.NewGuid(), "Урикзор", null, 0);
+        var matcher = new DataMatcher([.. Regions, urikzor], Categories);
+
+        Assert.Equal(urikzor.Id, matcher.Region("Ўрикзор (бозорлар)").Region?.Id);
+        Assert.Equal(Khorazm.Id, matcher.Region("Азиз (Хоразм)").Region?.Id);
+        Assert.NotNull(matcher.Region("Ўрикзор Хоразм").Error);
+        Assert.NotNull(matcher.Region("Қўқон").Error);
+    }
+
     [Fact]
     public void TargetsAreValidated()
     {
