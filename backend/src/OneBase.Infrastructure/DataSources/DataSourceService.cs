@@ -673,7 +673,7 @@ public sealed class DataSourceService(
         // Период поля: строки других месяцев не пишутся и не удаляются; листы «месяц в названии» вне периода не читаются вовсе.
         var range = field.Kind == "profile" || f.CurrentMonth ? null : DataSourceRules.PeriodRange(f.Period, clock.GetUtcNow());
         var fieldSheets = f.MonthFromSheet && range is not null
-            ? sheetNames.Where(s => SheetInPeriod(s, f.Plan?.Year ?? f.Pnl?.Year, range)).ToList()
+            ? sheetNames.Where(s => SheetInPeriod(s, f.Plan?.Year ?? f.Pnl?.Year ?? f.Factory?.Year, range)).ToList()
             : sheetNames;
         if (fieldSheets.Count == 0)
         {
@@ -682,9 +682,31 @@ public sealed class DataSourceService(
         }
 
         // Сопоставление сделано под другую разметку листа (переименовали или переставили столбцы) — не читаем не тот столбец.
-        if (DataSourceRules.StructureError(document, fieldSheets, binding.HeaderRow, f) is { } changed)
+        // У итогов «Завода» заголовки сверяются в строке заголовков блока (FactoryTotalsExtraction): блок на каждом листе ищется заново.
+        if (field.Kind != "factory" && DataSourceRules.StructureError(document, fieldSheets, binding.HeaderRow, f) is { } changed)
         {
             return new DataSourceFieldResult(field.Key, field.Label, DataSourceRules.Error, changed);
+        }
+
+        // План «Завод» итогами страны: пишется сразу, как сохранение в «Настройках продаж» (по регионам раскладывается сам).
+        if (field.Kind == "factory")
+        {
+            try
+            {
+                var (values, empty) = await FactoryValuesAsync(binding, f, document, fieldSheets, range, ct);
+                if (values.Count == 0)
+                {
+                    return new DataSourceFieldResult(field.Key, field.Label, DataSourceRules.Waiting,
+                        $"в листах {DataSourceRules.SheetsLabel(empty)} план ещё не вписан — жду, когда его заполнят");
+                }
+
+                var result = await DataSourceRegisters.ReplaceFactoryTotalsAsync(db, field, values, audit, actor, salesSignal, ct);
+                return empty.Count == 0 ? result : result with { Message = $"{result.Message}; план пуст и не тронут: {DataSourceRules.SheetsLabel(empty)}" };
+            }
+            catch (DataManagerException ex)
+            {
+                return new DataSourceFieldResult(field.Key, field.Label, DataSourceRules.Error, ex.Message);
+            }
         }
 
         // Реестры (оплаты, расходы, условия дилеров): копия листа целиком, без плана изменений.
@@ -835,6 +857,39 @@ public sealed class DataSourceService(
             () => changes.PrepareRegionPlansAsync(actor, new RegionPlanRequest(field.PlanKind!.Value, f.Replace, null, null, values, Note(sheetNames, f)), ct),
             f.CurrentMonth ? DataSourceRules.PeriodKey(currentYear, currentMonth) : null,
             f.CurrentMonth ? DataSourceRules.Fingerprint(values.Select(v => $"{v.Region}|{v.Category}|{v.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? v.InvalidRaw}")) : null);
+    }
+
+    /// <summary>
+    /// Итоги «Завода» со всех листов: месяц — из названия листа (или заданный); один месяц на двух листах — ошибка. Empty — листы без единого
+    /// значения плана (лист месяца завели, план ещё не вписан): их месяцы не трогаются.
+    /// </summary>
+    private async Task<(List<FactoryTotalValue> Values, List<string> Empty)> FactoryValuesAsync(DataSourceBinding binding, DataSourceFieldBinding f,
+        ReportDocument document, IReadOnlyList<string> sheetNames, (DateOnly From, DateOnly To)? range, CancellationToken ct)
+    {
+        var map = f.Factory!;
+        var matcher = new DataMatcher([], await changes.CategoriesAsync(ct));
+        var values = new List<FactoryTotalValue>();
+        var empty = new List<string>();
+        var months = new Dictionary<(int Year, int Month), string>();
+        foreach (var sheet in sheetNames)
+        {
+            var (year, month) = f.MonthFromSheet ? DataSourceRules.SheetMonth(sheet, map.Year) : (map.Year!.Value, map.Month!.Value);
+            if (months.TryGetValue((year, month), out var other))
+            {
+                throw new DataManagerException($"{month:D2}.{year} — на двух листах: «{other}» и «{sheet}»; оставьте в привязке один");
+            }
+
+            months[(year, month)] = sheet;
+            var sheetValues = FactoryTotalsExtraction.Values(document, sheet, binding.HeaderRow, map, f.Headers, year, month, matcher);
+            if (sheetValues.Count == 0)
+            {
+                empty.Add(sheet);
+            }
+
+            values.AddRange(sheetValues);
+        }
+
+        return (values.Count == 0 ? values : InPeriod(values, f, range, v => (v.Year, v.Month)), empty);
     }
 
     /// <summary>

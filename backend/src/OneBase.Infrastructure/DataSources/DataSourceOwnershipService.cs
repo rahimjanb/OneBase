@@ -67,6 +67,12 @@ public sealed class DataSourceOwnershipService(OneBaseDbContext db, FieldOwnersh
                 rows.Add(new OwnershipRow(field.Key, field.Label, "Данные OneBase", "google_sheets", "Google Sheets",
                     "не привязано: «Источники данных» → «Акт сверки» или «DSO» → «Привязать Google Sheets»", null, "ещё не загружено"));
             }
+            else if (field.Kind == "factory")
+            {
+                var changed = await db.SalesFactoryPlans.AsNoTracking().MaxAsync(p => (DateTimeOffset?)(p.UpdatedAt ?? p.CreatedAt), ct);
+                rows.Add(new OwnershipRow(field.Key, field.Label, "Данные OneBase", "onebase", "OneBase", "«Настройки продаж → План «Завод»»",
+                    changed, changed is null ? "ещё не задан" : "изменено в «Настройках продаж»"));
+            }
             else
             {
                 var changed = await LastChangedAsync(field, ct);

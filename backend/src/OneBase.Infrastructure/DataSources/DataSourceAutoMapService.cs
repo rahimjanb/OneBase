@@ -153,7 +153,8 @@ public sealed class DataSourceAutoMapService(
             clean.Contains(DataSourceRules.AllSheets) ? allSheets : clean,
             headerRow,
             columns,
-            section.Fields.Select(f => DataSourceCatalog.Field(f)!).SelectMany(MappingRoles.For).ToList(),
+            // Итоги «Завода» (блок отчёта) ИИ не сопоставляет — их настраивают вручную или файлом настроек.
+            section.Fields.Select(f => DataSourceCatalog.Field(f)!).Where(f => f.Kind != "factory").SelectMany(MappingRoles.For).ToList(),
             await changes.CategoriesAsync(ct),
             taken.Where(t => section.Fields.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value),
             bindingId is { } id ? await sources.BindingFieldsAsync(id, ct) : [],

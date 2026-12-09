@@ -8,7 +8,7 @@ const plain: T = makeT(null);
  * Поле OneBase, которое можно обновлять из Google Sheets: plan — регион × категория × месяц, profile — регион → текст, pnl — P&L,
  * ledger — реестр по дням (оплаты, расходы), terms — условия контрагента, balance — остатки контрагентов на дату.
  */
-export type DataSourceField = { key: string; label: string; kind: "plan" | "profile" | "pnl" | "ledger" | "terms" | "balance"; description: string };
+export type DataSourceField = { key: string; label: string; kind: "plan" | "profile" | "pnl" | "ledger" | "terms" | "balance" | "factory"; description: string };
 
 export type SheetInfo = { name: string; rows: number; columns: number };
 
@@ -95,6 +95,12 @@ export type TermsMapping = { dealerColumn: string; normColumn: string | null; op
 /** Остатки контрагентов на дату: дата — из ячейки dateCell («F1»: лист каждый месяц на новый месяц) или date. */
 export type BalanceMapping = { dealerColumn: string; amountColumn: string; dateCell: string | null; date: string | null };
 
+/**
+ * Итоги плана «Завод» по стране: строка — категория и план, кг. block — подпись блока отчёта («Вторичка»): заголовки — первая строка под ней,
+ * читается до строки «Итог»; без block — строка заголовков привязки. Месяц — из названия листа (monthFromSheet) или year/month.
+ */
+export type FactoryMapping = { categoryColumn: string; valueColumn: string; block: string | null; year: number | null; month: number | null; multiplier: number };
+
 export type FieldBinding = {
   field: string;
   plan?: PlanMapping | null;
@@ -103,6 +109,7 @@ export type FieldBinding = {
   ledger?: LedgerMapping | null;
   terms?: TermsMapping | null;
   balance?: BalanceMapping | null;
+  factory?: FactoryMapping | null;
   replace: boolean;
   monthFromSheet?: boolean;
   currentMonth?: boolean;
@@ -164,6 +171,15 @@ export type AutoMapConfirmInput = AutoMapInput & {
 
 /** «Все листы таблицы» в списке листов привязки — и те, что появятся позже. */
 export const AllSheets = "*";
+
+/** Шаблон листов: «*tonnajda» — все листы, название которых кончается на «tonnajda», и новые. «*» отдельно — все листы. */
+export const isSheetPattern = (sheet: string) => sheet !== AllSheets && sheet.includes("*");
+
+export function matchesSheetPattern(pattern: string, name: string): boolean {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/ё/g, "е").replace(/["«»'`]/g, "").replace(/\s+/g, " ");
+  const source = norm(pattern).split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+  return new RegExp(`^${source}$`).test(norm(name));
+}
 
 export const sheetsText = (sheets: string[], t: T = plain) => (sheets.includes(AllSheets) ? t("все листы") : sheets.map((s) => `«${s}»`).join(", "));
 

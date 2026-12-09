@@ -5,6 +5,7 @@ using OneBase.Application.DataManager;
 using OneBase.Application.DataSources;
 using OneBase.Application.Sales;
 using OneBase.Application.Sales.Pnl;
+using OneBase.Domain.Audit;
 using OneBase.Domain.Integrations;
 using OneBase.Domain.Sales;
 using OneBase.Infrastructure.Persistence;
@@ -261,6 +262,79 @@ public static class DataSourceRegisters
         signal.Invalidate();
         return new DataSourceFieldResult(field.Key, field.Label, DataSourceRules.Ok, $"записано контрагентов: {rows.Count} (было {old.Count})",
             Created: rows.Count, Deleted: old.Count);
+    }
+
+    /// <summary>
+    /// Итоги плана «Завод» (sales."FactoryPlans") за месяцы листов — как сохранение в «Настройках продаж»: месяц заменяется целиком, категории,
+    /// которых в блоке нет (или с пустым планом), удаляются. Месяцы без листа не трогаются. Каждое изменение месяца — в журнал аудита.
+    /// </summary>
+    public static async Task<DataSourceFieldResult> ReplaceFactoryTotalsAsync(OneBaseDbContext db, DataSourceField field, IReadOnlyList<FactoryTotalValue> values,
+        IAuditLogger audit, DataActor actor, SalesCacheSignal signal, CancellationToken ct)
+    {
+        var months = values.Select(v => (v.Year, v.Month)).Distinct().OrderBy(m => m.Year).ThenBy(m => m.Month).ToList();
+        var keys = months.Select(m => m.Year * 100 + m.Month).ToList();
+        var rows = await db.SalesFactoryPlans.Where(p => keys.Contains(p.Year * 100 + p.Month)).ToListAsync(ct);
+        var names = values.GroupBy(v => v.CategoryId).ToDictionary(g => g.Key, g => g.First().Category);
+        var now = DateTimeOffset.UtcNow;
+        int created = 0, updated = 0, deleted = 0;
+        var changed = new List<(int Year, int Month, Dictionary<long, decimal> Before, Dictionary<long, decimal> After)>();
+        foreach (var (year, month) in months)
+        {
+            var wanted = values.Where(v => v.Year == year && v.Month == month).ToDictionary(v => v.CategoryId, v => v.PlanKg);
+            var old = rows.Where(r => r.Year == year && r.Month == month).ToList();
+            var before = old.ToDictionary(r => r.CategoryId, r => r.PlanKg);
+            foreach (var row in old.Where(r => !wanted.ContainsKey(r.CategoryId)))
+            {
+                db.SalesFactoryPlans.Remove(row);
+                deleted++;
+            }
+
+            foreach (var (category, kg) in wanted)
+            {
+                var row = old.FirstOrDefault(r => r.CategoryId == category);
+                if (row is null)
+                {
+                    db.SalesFactoryPlans.Add(new SalesFactoryPlan { Year = year, Month = month, CategoryId = category, PlanKg = kg });
+                    created++;
+                }
+                else if (row.PlanKg != kg)
+                {
+                    row.PlanKg = kg;
+                    row.UpdatedAt = now;
+                    updated++;
+                }
+            }
+
+            if (before.Count != wanted.Count || before.Any(b => !wanted.TryGetValue(b.Key, out var kg) || kg != b.Value))
+            {
+                changed.Add((year, month, before, wanted));
+            }
+        }
+
+        var period = string.Join(", ", months.Select(m => $"{m.Month:D2}.{m.Year}"));
+        if (changed.Count == 0)
+        {
+            db.ChangeTracker.Clear();
+            return new DataSourceFieldResult(field.Key, field.Label, DataSourceRules.Unchanged, $"без изменений ({period})");
+        }
+
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        foreach (var (year, month, before, after) in changed)
+        {
+            await audit.LogAsync(ActorType.User, actor.UserId.ToString(), "sales.factory_plan.updated", "sales_factory_plan", $"{year:D4}-{month:D2}",
+                new
+                {
+                    source = actor.Source,
+                    before = before.ToDictionary(b => names.GetValueOrDefault(b.Key, b.Key.ToString(CultureInfo.InvariantCulture)), b => b.Value),
+                    after = after.ToDictionary(a => names[a.Key], a => a.Value),
+                }, ct);
+        }
+
+        signal.Invalidate();
+        var totals = string.Join(", ", changed.Select(c => $"{c.Month:D2}.{c.Year} — {c.After.Values.Sum():N0} кг"));
+        return new DataSourceFieldResult(field.Key, field.Label, DataSourceRules.Ok,
+            $"записано: {totals}; категорий новых {created}, изменено {updated}, удалено {deleted}", Created: created, Updated: updated, Deleted: deleted);
     }
 
     private static string Clip(string text, int max) => text.Length > max ? text[..max] : text;

@@ -29,6 +29,9 @@ public static class DataSourceCatalog
 {
     public const string PlanRop = "plan_rop";
     public const string PlanFactory = "plan_factory";
+
+    /// <summary>План «Завод» итогами страны по категориям (sales."FactoryPlans") — как в «Настройках продаж», по регионам раскладывается сам.</summary>
+    public const string PlanFactoryTotals = "plan_factory_totals";
     public const string PlanPrimary = "plan_primary";
     public const string Dealer = "dealer";
     public const string Supervisor = "supervisor";
@@ -45,6 +48,9 @@ public static class DataSourceCatalog
     [
         new(PlanRop, "План РОП", "plan", "Регион × категория × месяц, кг. Вторичка: выполнение, прогноз, рейтинг регионов и РМ.", PlanKind.Rop),
         new(PlanFactory, "План «Завод»", "plan", "Регион × категория × месяц, кг. Переключатель «План «Завод»» во вторичке. Итоги страны по категориям — в «Настройках продаж»: по регионам они раскладываются сами.", PlanKind.Factory),
+        new(PlanFactoryTotals, "План «Завод» — итоги страны", "factory",
+            "Категория × месяц, кг — то же, что «Настройки продаж → План «Завод»»: по регионам раскладывается по плану РОП. Можно читать блок отчёта " +
+            "(«Вторичка» в «Дашбоард СЕО»): категории — строки блока до строки «Итог», месяц — из названия листа."),
         new(PlanPrimary, "План первички", "plan", "Дилер (регион) × категория × месяц, кг. Первичка: план, выполнение, остаток.", PlanKind.Primary),
         new(Dealer, "Дилер региона", "profile", "Подпись строк первички, P&L и карточек регионов («Бобур Самарканд»).", null, RegionProfilePlanner.Dealer),
         new(Supervisor, "СВР региона", "profile", "Супервайзер региона во вторичке.", null, RegionProfilePlanner.Supervisor),
@@ -60,13 +66,13 @@ public static class DataSourceCatalog
 
     public static readonly IReadOnlyList<DataSourceSection> Sections =
     [
-        new("secondary", "Вторичка", "/sales", "Заказы, возвраты, визиты, точки и агенты — Linko", [PlanRop, PlanFactory, Supervisor, Dealer]),
+        new("secondary", "Вторичка", "/sales", "Заказы, возвраты, визиты, точки и агенты — Linko", [PlanRop, PlanFactory, PlanFactoryTotals, Supervisor, Dealer]),
         new("assortment", "Ассортимент", "/sales/assortment", "Заказы и товары — Linko", []),
         new("sku", "Продажи по SKU", "/sales/sku-sales", "Заказы и товары — Linko", []),
         new("primary", "Первичка", "/sales/primary", "Перемещения завод → дилеры и заказы прямых клиентов — Linko", [PlanPrimary, Dealer]),
         new("stock", "Рек. остаток", "/sales/stock", "Остатки складов и продажи — Linko", []),
         new("outstock", "Аутсток", "/sales/outstock", "Остатки по дням и заказы — Linko", []),
-        new("plans", "Планы", "/sales/plans", "Планы ТП — API планов Linko", [PlanRop, PlanFactory, PlanPrimary]),
+        new("plans", "Планы", "/sales/plans", "Планы ТП — API планов Linko", [PlanRop, PlanFactory, PlanFactoryTotals, PlanPrimary]),
         new("problems", "Проблемные агенты", "/sales/problems", "Визиты, заказы и планы ТП — Linko", []),
         new("pnl", "P&L дилеров", "/sales/pnl", "Данные OneBase (Linko не ведёт P&L)", [Pnl]),
         new("akt", "Акт сверки", "/sales/akt",
@@ -91,6 +97,19 @@ public sealed record PlanFieldMapping(
     string? YearColumn,
     int? Year,
     int? Month,
+    decimal Multiplier = 1m);
+
+/// <summary>
+/// Итоги плана «Завод» по стране: строка — категория (CategoryColumn) и план, кг (ValueColumn). Block — подпись блока в отчёте («Вторичка»):
+/// строка заголовков — первая непустая под подписью (на каждом листе ищется заново: блок может съехать), без Block — строка заголовков
+/// привязки. Читаются строки до первой пустой или итоговой («Итог»). Месяц — из названия листа (MonthFromSheet) или Year/Month.
+/// </summary>
+public sealed record FactoryTotalsMapping(
+    string CategoryColumn,
+    string ValueColumn,
+    string? Block = null,
+    int? Year = null,
+    int? Month = null,
     decimal Multiplier = 1m);
 
 /// <summary>Сопоставление дилера или СВР: столбец региона и столбец значения.</summary>
@@ -139,7 +158,8 @@ public sealed record PeriodFilter(string Mode, int? Months = null, string? From 
 /// </remarks>
 public sealed record DataSourceFieldBinding(string Field, PlanFieldMapping? Plan = null, ProfileFieldMapping? Profile = null, PnlSheetMapping? Pnl = null,
     bool Replace = true, bool MonthFromSheet = false, bool CurrentMonth = false, IReadOnlyDictionary<string, string>? Headers = null,
-    PeriodFilter? Period = null, LedgerFieldMapping? Ledger = null, TermsFieldMapping? Terms = null, BalanceFieldMapping? Balance = null);
+    PeriodFilter? Period = null, LedgerFieldMapping? Ledger = null, TermsFieldMapping? Terms = null, BalanceFieldMapping? Balance = null,
+    FactoryTotalsMapping? Factory = null);
 
 /// <summary>
 /// Итог синхронизации поля: операция AI Data Manager, строки, ошибки. Period и Fingerprint — у поля «текущий месяц»: за какой месяц
@@ -393,6 +413,8 @@ public static partial class DataSourceRules
                           || (f.Plan.ValueColumns is not { Count: > 0 } && string.IsNullOrWhiteSpace(f.Plan.ValueColumn))
                           || (string.IsNullOrWhiteSpace(f.Plan.MonthColumn) && f.Plan.Month is null && !f.MonthFromSheet && !f.CurrentMonth),
                 "profile" => f.Profile is null || string.IsNullOrWhiteSpace(f.Profile.RegionColumn) || string.IsNullOrWhiteSpace(f.Profile.ValueColumn),
+                "factory" => f.Factory is null || string.IsNullOrWhiteSpace(f.Factory.CategoryColumn) || string.IsNullOrWhiteSpace(f.Factory.ValueColumn)
+                             || f.CurrentMonth || (!f.MonthFromSheet && (f.Factory.Year is null || f.Factory.Month is null or < 1 or > 12)),
                 "ledger" => f.Ledger is null || string.IsNullOrWhiteSpace(f.Ledger.DateColumn) || string.IsNullOrWhiteSpace(f.Ledger.DealerColumn)
                             || string.IsNullOrWhiteSpace(f.Ledger.AmountColumn),
                 "balance" => f.Balance is null || string.IsNullOrWhiteSpace(f.Balance.DealerColumn) || string.IsNullOrWhiteSpace(f.Balance.AmountColumn)
@@ -402,7 +424,7 @@ public static partial class DataSourceRules
                            || (!string.IsNullOrWhiteSpace(f.Terms.OpeningColumn) && f.Terms.OpeningDate is null),
                 _ => f.Pnl is null,
             };
-            if (field.Kind is "plan" or "pnl" && PeriodError(f.Period) is { } periodError)
+            if (field.Kind is "plan" or "pnl" or "factory" && PeriodError(f.Period) is { } periodError)
             {
                 return $"«{field.Label}»: {periodError}.";
             }
@@ -413,6 +435,7 @@ public static partial class DataSourceRules
                 {
                     "plan" => $"«{field.Label}»: укажите столбцы региона, значения (или столбцы категорий) и месяц.",
                     "profile" => $"«{field.Label}»: укажите столбцы региона и значения.",
+                    "factory" => $"«{field.Label}»: укажите столбцы категории и плана, а месяц — из названия листа или год и месяц.",
                     "ledger" => $"«{field.Label}»: укажите столбцы даты, контрагента и суммы.",
                     "terms" => $"«{field.Label}»: укажите столбец контрагента и срока оплаты или остатка (с датой остатка).",
                     "balance" => $"«{field.Label}»: укажите столбцы контрагента и остатка и ячейку с датой (или дату).",
@@ -473,6 +496,17 @@ public static partial class DataSourceRules
     public static IReadOnlyList<string> ReadSheets(string? json) =>
         string.IsNullOrWhiteSpace(json) ? [] : JsonSerializer.Deserialize<List<string>>(json, Json) ?? [];
 
+    /// <summary>Шаблон названий листов: «*tonnajda» — все листы, название которых кончается на «tonnajda» (и новые). «*» — все листы.</summary>
+    public static bool IsPattern(string sheet) => sheet != AllSheets && sheet.Contains('*');
+
+    /// <summary>Название листа подходит к шаблону: «*» — любые символы, без учёта регистра и лишних пробелов.</summary>
+    public static bool MatchesPattern(string pattern, string name)
+    {
+        var parts = DataValues.Normalize(pattern).Split('*');
+        var regex = "^" + string.Join(".*", parts.Select(Regex.Escape)) + "$";
+        return Regex.IsMatch(DataValues.Normalize(name), regex, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
+
     /// <summary>Подпись листов: «Лист1», «Январь», «Февраль» или «все листы».</summary>
     public static string SheetsLabel(IReadOnlyList<string> sheets) =>
         sheets.Contains(AllSheets) ? "все листы" : string.Join(", ", sheets.Select(s => $"«{s}»"));
@@ -493,8 +527,8 @@ public static partial class DataSourceRules
     }
 
     /// <summary>
-    /// Какие листы таблицы читать: «все» — все листы; иначе выбранные (названия — как в таблице), а пропавших нет — ошибка с перечнем.
-    /// names — листы таблицы.
+    /// Какие листы таблицы читать: «все» — все листы; иначе выбранные (названия — как в таблице), а пропавших нет — ошибка с перечнем;
+    /// шаблон («*tonnajda») — подходящие листы. names — листы таблицы.
     /// </summary>
     public static IReadOnlyList<string> ResolveSheets(IReadOnlyList<string> names, IReadOnlyCollection<string> sheets)
     {
@@ -503,11 +537,24 @@ public static partial class DataSourceRules
             return names.Count == 0 ? throw new DataSourceException("В таблице нет листов.") : names;
         }
 
-        var found = sheets.Select(s => (Wanted: s, Name: names.FirstOrDefault(n => DataValues.Normalize(n) == DataValues.Normalize(s)))).ToList();
-        var missing = found.Where(f => f.Name is null).Select(f => f.Wanted).ToList();
-        return missing.Count > 0
-            ? throw new DataSourceException($"В таблице нет листов {string.Join(", ", missing.Select(m => $"«{m}»"))}. Листы: {string.Join(", ", names)}.")
-            : found.Select(f => f.Name!).ToList();
+        // Шаблон («*tonnajda») — все подходящие листы в порядке таблицы, и новые тоже; ни одного — ошибка (опечатка в шаблоне).
+        var patterns = sheets.Where(IsPattern).ToList();
+        var empty = patterns.Where(p => !names.Any(n => MatchesPattern(p, n))).ToList();
+        var found = sheets.Where(s => !IsPattern(s))
+            .Select(s => (Wanted: s, Name: names.FirstOrDefault(n => DataValues.Normalize(n) == DataValues.Normalize(s)))).ToList();
+        var missing = found.Where(f => f.Name is null).Select(f => f.Wanted).Concat(empty).ToList();
+        if (missing.Count > 0)
+        {
+            throw new DataSourceException($"В таблице нет листов {string.Join(", ", missing.Select(m => $"«{m}»"))}. Листы: {string.Join(", ", names)}.");
+        }
+
+        if (patterns.Count == 0)
+        {
+            return found.Select(f => f.Name!).ToList();
+        }
+
+        var wanted = found.Select(f => f.Name!).ToHashSet();
+        return names.Where(n => wanted.Contains(n) || patterns.Any(p => MatchesPattern(p, n))).ToList();
     }
 
     /// <summary>Месяц из названия листа («Сентябрь 2026», «09.2026», «2026-09»); год — из названия или fallbackYear.</summary>

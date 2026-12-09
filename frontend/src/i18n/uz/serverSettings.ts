@@ -152,6 +152,9 @@ const dict: Dict = {
   "P&L дилеров": "Dilerlar P&L",
   "Регион × категория × месяц, кг. Вторичка: выполнение, прогноз, рейтинг регионов и РМ.":
     "Mintaqa × toifa × oy, kg. Ikkilamchi: bajarilish, prognoz, mintaqalar va RM reytingi.",
+  "План «Завод» — итоги страны": "«Zavod» rejasi — mamlakat jamilari",
+  "Категория × месяц, кг — то же, что «Настройки продаж → План «Завод»»: по регионам раскладывается по плану РОП. Можно читать блок отчёта («Вторичка» в «Дашбоард СЕО»): категории — строки блока до строки «Итог», месяц — из названия листа.":
+    "Toifa × oy, kg — «Savdo sozlamalari → «Zavod» rejasi» bilan bir xil: mintaqalarga ROP rejasi bo'yicha taqsimlanadi. Hisobot blokini o'qish mumkin («Дашбоард СЕО»dagi «Вторичка»): toifalar — «Итог» qatorigacha bo'lgan blok qatorlari, oy — varaq nomidan.",
   "Регион × категория × месяц, кг. Переключатель «План «Завод»» во вторичке. Итоги страны по категориям — в «Настройках продаж»: по регионам они раскладываются сами.": "Mintaqa × toifa × oy, kg. Ikkilamchidagi «Zavod» rejasi almashtirgichi. Toifalar bo'yicha mamlakat jamilari — «Savdo sozlamalari»da: mintaqalarga ular o'zi taqsimlanadi.",
   "Дилер (регион) × категория × месяц, кг. Первичка: план, выполнение, остаток.": "Diler (mintaqa) × toifa × oy, kg. Birlamchi: reja, bajarilish, qoldiq.",
   "Подпись строк первички, P&L и карточек регионов («Бобур Самарканд»).": "Birlamchi va P&L qatorlari hamda mintaqa kartochkalari yorlig'i («Бобур Самарканд»).",

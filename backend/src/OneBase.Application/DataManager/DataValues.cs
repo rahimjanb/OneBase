@@ -121,7 +121,7 @@ public static partial class DataValues
     public static decimal? ParseStored(string? stored) =>
         stored is null ? null : decimal.Parse(stored, NumberStyles.Number, CultureInfo.InvariantCulture);
 
-    /// <summary>Месяц из ячейки: «9», «09», «2026-09», «09.2026», «сентябрь».</summary>
+    /// <summary>Месяц из ячейки: «9», «09», «2026-09», «09.2026», «12-2026», «сентябрь».</summary>
     public static (int? Year, int? Month) ParseMonth(string? text)
     {
         var s = Normalize(text);
@@ -171,7 +171,8 @@ public static partial class DataValues
     [GeneratedRegex(@"^(20\d{2})[-./](1[0-2]|0?[1-9])(?!\d)")]
     private static partial Regex IsoMonth();
 
-    [GeneratedRegex(@"^(0?[1-9]|1[0-2])[./](20\d{2})$")]
+    /// <summary>«09.2026», «9/2026», «12-2026 tonnajda» (название листа отчёта): месяц и год в начале, после года — не цифра.</summary>
+    [GeneratedRegex(@"^(0?[1-9]|1[0-2])[-./](20\d{2})(?!\d)")]
     private static partial Regex DottedMonth();
 
     [GeneratedRegex(@"20\d{2}")]

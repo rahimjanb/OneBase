@@ -596,6 +596,23 @@ const dict: Dict = {
   "Входов не было": "Kirishlar bo'lmagan",
   "Последний вход: {date}": "Oxirgi kirish: {date}",
   "входил {date}": "{date} kirgan",
+  // Источники данных: итоги плана «Завод» блоком отчёта, листы по шаблону
+  "шаблон: листов {n}": "shablon: {n} ta varaq",
+  "Листы по шаблону — и новые, когда появятся:": "Shablon bo'yicha varaqlar — yangilari ham, paydo bo'lganda:",
+  "Добавить шаблон": "Shablon qo'shish",
+  "«*» — любые символы: «*tonnajda» — все листы, название которых кончается на «tonnajda».": "«*» — istalgan belgilar: «*tonnajda» — nomi «tonnajda» bilan tugaydigan barcha varaqlar.",
+  "Подпись блока в листе": "Varaqdagi blok sarlavhasi",
+  "Категория (цех)": "Toifa (sex)",
+  "Блок ищется по подписи на каждом листе: заголовки — первая строка под ней, читаются строки до «Итог». Строки ниже («Ретейл+Бозор») не берутся.":
+    "Blok har bir varaqda sarlavhasi bo'yicha topiladi: ustun nomlari — uning ostidagi birinchi qator, «Итог»gacha bo'lgan qatorlar o'qiladi. Pastdagi qatorlar («Ретейл+Бозор») olinmaydi.",
+  "Без подписи блока: заголовки — в строке заголовков привязки, строки — до первой пустой или «Итог».":
+    "Blok sarlavhasisiz: ustun nomlari — bog'lanishning sarlavha qatorida, qatorlar — birinchi bo'sh qator yoki «Итог»gacha.",
+  "Категория — по названию строки («Цех Могуль» — Помадка); не нашлась — ничего не записывается.":
+    "Toifa — qator nomi bo'yicha («Цех Могуль» — Помадка); topilmasa — hech narsa yozilmaydi.",
+  "из названия листа («12-2026 tonnajda», «Декабрь 2026»)": "varaq nomidan («12-2026 tonnajda», «Декабрь 2026»)",
+  "Месяц листа заменяется целиком, как при сохранении в «Настройках продаж»; пустой блок месяц не трогает.":
+    "Varaq oyi to'liq almashtiriladi, «Savdo sozlamalari»da saqlagandagidek; bo'sh blok oyga tegmaydi.",
+  "Проверка заголовков блока: {list}.": "Blok ustun nomlarini tekshirish: {list}.",
   "вчера в {time}": "kecha {time} da",
   "сегодня в {time}": "bugun {time} da",
   "не заходил": "kirmagan",

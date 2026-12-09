@@ -13,6 +13,7 @@ import {
   type BindingView,
   type ConnectionView,
   type DataSourceField,
+  type FactoryMapping,
   type FieldBinding,
   type LedgerMapping,
   type MappingDecision,
@@ -24,6 +25,8 @@ import {
   type SheetMappingProposal,
   type SheetPreview,
   type TermsMapping,
+  isSheetPattern,
+  matchesSheetPattern,
 } from "@/lib/data-sources";
 
 const input = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink focus:border-accent/60 focus:outline-none";
@@ -51,6 +54,8 @@ function columnsOf(preview: SheetPreview | null, headerRow: number): Column[] {
 function withHeaders(fields: FieldBinding[], columns: Column[]): FieldBinding[] {
   if (columns.length === 0) return fields;
   return fields.map((f) => {
+    // Итоги «Завода»: заголовки сверяются в строке заголовков блока (она своя на каждом листе), а не в строке привязки — снимок не трогаем.
+    if (f.factory) return f;
     const refs = [
       f.plan?.regionColumn, f.plan?.categoryColumn, f.plan?.valueColumn, f.plan?.monthColumn, f.plan?.yearColumn, ...(f.plan?.valueColumns?.map((c) => c.column) ?? []),
       f.profile?.regionColumn, f.profile?.valueColumn, f.pnl?.dealerColumn, f.pnl?.lineColumn, f.pnl?.valueColumn, f.pnl?.monthColumn, f.pnl?.yearColumn,
@@ -92,6 +97,13 @@ function defaultField(field: DataSourceField, columns: Column[]): FieldBinding {
   }
   if (field.kind === "balance") {
     return { field: field.key, balance: { dealerColumn: dealer, amountColumn: guess(columns, /остаток|сальдо|долг|balance/i) ?? "", dateCell: null, date: null }, replace: true };
+  }
+  if (field.kind === "factory") {
+    const factory: FactoryMapping = {
+      categoryColumn: guess(columns, /категор|цех|category/i) ?? "", valueColumn: guess(columns, /план|plan/i) ?? "", block: null,
+      year: new Date().getFullYear(), month: new Date().getMonth() + 1, multiplier: 1,
+    };
+    return { field: field.key, factory, replace: true };
   }
   if (field.kind === "pnl") {
     const pnl: PnlMapping = {
@@ -149,7 +161,12 @@ export function BindingEditor({
   // Листы привязки с одинаковой разметкой; «*» — все листы таблицы (и новые). Предпросмотр — одного из них.
   const [sheets, setSheets] = useState<string[]>(binding?.sheets ?? (connection?.sheets[0] ? [connection.sheets[0].name] : []));
   const all = sheets.includes(AllSheets);
-  const previewable = all ? (connection?.sheets.map((s) => s.name) ?? []) : sheets;
+  const tableSheets = connection?.sheets.map((s) => s.name) ?? [];
+  // Шаблон («*tonnajda») — все подходящие листы таблицы: предпросмотр — одного из них.
+  const previewable = all
+    ? tableSheets
+    : [...new Set(sheets.flatMap((s) => (isSheetPattern(s) ? tableSheets.filter((n) => matchesSheetPattern(s, n)) : [s])))];
+  const [pattern, setPattern] = useState("");
   const [previewPick, setPreviewPick] = useState<string>("");
   const sheet = previewable.includes(previewPick) ? previewPick : (previewable[0] ?? "");
   const [headerRow, setHeaderRow] = useState(binding?.headerRow ?? 1);
@@ -309,11 +326,37 @@ export function BindingEditor({
                       className="accent-[var(--color-accent)]"
                     />
                     {name}
-                    <span className="text-xs text-ink-3">{info ? t("{rows} строк", { rows: info.rows }) : t("нет в таблице")}</span>
+                    <span className="text-xs text-ink-3">
+                      {info
+                        ? t("{rows} строк", { rows: info.rows })
+                        : isSheetPattern(name)
+                          ? t("шаблон: листов {n}", { n: tableSheets.filter((n) => matchesSheetPattern(name, n)).length })
+                          : t("нет в таблице")}
+                    </span>
                   </label>
                 );
               })}
           </div>
+          {!all && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+              {t("Листы по шаблону — и новые, когда появятся:")}
+              <input
+                value={pattern}
+                onChange={(e) => setPattern(e.target.value)}
+                placeholder="*tonnajda"
+                className="h-8 w-44 rounded-lg border border-line bg-surface px-2 text-sm text-ink focus:border-accent/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!isSheetPattern(pattern.trim()) || sheets.includes(pattern.trim())}
+                onClick={() => (setSheets((prev) => [...prev, pattern.trim()]), setPattern(""))}
+                className="h-8 rounded-lg border border-line px-3 text-xs text-ink hover:bg-muted disabled:opacity-50"
+              >
+                {t("Добавить шаблон")}
+              </button>
+              <span>{t("«*» — любые символы: «*tonnajda» — все листы, название которых кончается на «tonnajda».")}</span>
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-line">
@@ -461,10 +504,19 @@ export function BindingEditor({
                       {f.kind === "balance" && selected.balance && (
                         <BalanceEditor balance={selected.balance} columns={columns} onChange={(balance) => update(f.key, (x) => ({ ...x, balance }))} />
                       )}
+                      {f.kind === "factory" && selected.factory && (
+                        <FactoryEditor
+                          factory={selected.factory}
+                          monthFromSheet={!!selected.monthFromSheet}
+                          headers={selected.headers ?? null}
+                          columns={columns}
+                          onChange={(factory, monthFromSheet) => update(f.key, (x) => ({ ...x, factory, monthFromSheet, currentMonth: false, headers: null }))}
+                        />
+                      )}
                       {/* Период — когда в листе много месяцев (месяц столбцом или в названиях листов). */}
-                      {(f.kind === "plan" || f.kind === "pnl") &&
+                      {(f.kind === "plan" || f.kind === "pnl" || f.kind === "factory") &&
                         !selected.currentMonth &&
-                        (selected.monthFromSheet || (f.kind === "plan" ? selected.plan?.monthColumn : selected.pnl?.monthColumn)) && (
+                        (selected.monthFromSheet || (f.kind === "plan" ? selected.plan?.monthColumn : f.kind === "pnl" ? selected.pnl?.monthColumn : null)) && (
                           <div className="mt-3 border-t border-line pt-3">
                             <PeriodSelect value={selected.period} onChange={(period) => update(f.key, (x) => ({ ...x, period }))} />
                           </div>
@@ -671,6 +723,93 @@ function PlanEditor({
           {t("Листы полные за свои месяцы — удалять строки плана этих месяцев, которых в листах нет")}
         </label>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Итоги плана «Завод» по стране: категория и план, кг. Блок отчёта («Вторичка») ищется по подписи на каждом листе: заголовки — строка под ней,
+ * строки — до «Итог». Столбцы блока — буквой (заголовки «Цех», «План» в отчёте повторяются у соседних блоков).
+ */
+function FactoryEditor({
+  factory,
+  monthFromSheet,
+  headers,
+  columns,
+  onChange,
+}: {
+  factory: FactoryMapping;
+  monthFromSheet: boolean;
+  headers: Record<string, string> | null;
+  columns: Column[];
+  onChange: (f: FactoryMapping, monthFromSheet: boolean) => void;
+}) {
+  const t = useT();
+  const set = (p: Partial<FactoryMapping>) => onChange({ ...factory, ...p }, monthFromSheet);
+  // В режиме блока заголовки — не в строке привязки: столбцы выбираются буквой.
+  const letters = columns.map((c) => ({ ...c, value: c.label.split(" · ")[0] }));
+  const blockColumns = factory.block ? letters : columns;
+  const snapshot = headers && Object.keys(headers).length > 0 ? Object.entries(headers).map(([c, h]) => `${c} — «${h}»`).join(", ") : null;
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label className={label}>{t("Подпись блока в листе")}</label>
+          <input value={factory.block ?? ""} onChange={(e) => set({ block: e.target.value || null })} placeholder={t("Вторичка")} className={input} />
+        </div>
+        <div>
+          <label className={label}>{t("Категория (цех)")}</label>
+          <ColumnSelect value={factory.categoryColumn || null} columns={blockColumns} onChange={(v) => set({ categoryColumn: v ?? "" })} />
+        </div>
+        <div>
+          <label className={label}>{t("План, кг")}</label>
+          <ColumnSelect value={factory.valueColumn || null} columns={blockColumns} onChange={(v) => set({ valueColumn: v ?? "" })} />
+        </div>
+      </div>
+      <p className="text-xs text-ink-3">
+        {factory.block
+          ? t("Блок ищется по подписи на каждом листе: заголовки — первая строка под ней, читаются строки до «Итог». Строки ниже («Ретейл+Бозор») не берутся.")
+          : t("Без подписи блока: заголовки — в строке заголовков привязки, строки — до первой пустой или «Итог».")}{" "}
+        {t("Категория — по названию строки («Цех Могуль» — Помадка); не нашлась — ничего не записывается.")}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-4">
+        <div className="sm:col-span-2">
+          <label className={label}>{t("Месяц")}</label>
+          <select
+            value={monthFromSheet ? "sheet" : "fixed"}
+            onChange={(e) =>
+              e.target.value === "sheet"
+                ? onChange({ ...factory, month: null }, true)
+                : onChange({ ...factory, month: new Date().getMonth() + 1, year: factory.year ?? new Date().getFullYear() }, false)
+            }
+            className={input}
+          >
+            <option value="sheet">{t("из названия листа («12-2026 tonnajda», «Декабрь 2026»)")}</option>
+            <option value="fixed">{t("один месяц")}</option>
+          </select>
+        </div>
+        {!monthFromSheet && (
+          <div>
+            <label className={label}>{t("Месяц")}</label>
+            <input type="number" min={1} max={12} value={factory.month ?? ""} onChange={(e) => set({ month: Number(e.target.value) || null })} className={input} />
+          </div>
+        )}
+        <div>
+          <label className={label}>{t("Год (если в месяце нет года)")}</label>
+          <input type="number" min={2020} max={2100} value={factory.year ?? ""} onChange={(e) => set({ year: Number(e.target.value) || null })} className={input} />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-ink">
+        <label className="inline-flex items-center gap-2">
+          {t("Единицы")}
+          <select value={factory.multiplier} onChange={(e) => set({ multiplier: Number(e.target.value) })} className={`${input} w-auto`}>
+            <option value={1}>{t("кг")}</option>
+            <option value={1000}>{t("тонны")}</option>
+          </select>
+        </label>
+        <span className="text-xs text-ink-3">{t("Месяц листа заменяется целиком, как при сохранении в «Настройках продаж»; пустой блок месяц не трогает.")}</span>
+      </div>
+      {snapshot && <p className="text-xs text-ink-3">{t("Проверка заголовков блока: {list}.", { list: snapshot })}</p>}
     </div>
   );
 }
