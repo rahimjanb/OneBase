@@ -49,6 +49,7 @@ import salesBattle from "./salesBattle";
 import salesTajik from "./salesTajik";
 import salesShipments from "./salesShipments";
 import recruitmentExtra from "./recruitmentExtra";
+import recruitmentKanban from "./recruitmentKanban";
 
 /**
  * Узбекский (латиница): ключ — русский текст интерфейса. Словари по разделам, чтобы их можно было вести независимо;
@@ -78,6 +79,7 @@ export const uz: Dict = {
   ...salesTajik,
   ...salesShipments,
   ...recruitmentExtra,
+  ...recruitmentKanban,
   ...production,
   // «Технолог» — после производства: его термины (замес, этап, брак) перекрывают общие.
   ...technologist,

@@ -123,10 +123,31 @@ public sealed class CandidateScoring(IAppDbContext db, IAiGateway ai, IAuditLogg
             ctx.UserId == Guid.Empty ? null : ctx.UserId);
         db.CandidateScores.Add(row);
         await db.SaveChangesAsync(ct);
+        await KanbanAfterScoreAsync(application.Id, application.Candidate?.FullName, row.Overall, ct);
         await audit.LogAsync(ctx.UserId == Guid.Empty ? ActorType.Agent : ActorType.User, ctx.UserId == Guid.Empty ? "recruiter" : ctx.UserId.ToString(),
             "recruitment.application.scored", nameof(CandidateApplication), application.Id.ToString(),
             new { overall = row.Overall, version = row.Version, confidence = row.Confidence, hidden }, ct);
         return View(row);
+    }
+
+    /// <summary>
+    /// Доска подбора после оценки AI: подходит (от <see cref="ScreeningService.Suitable"/>%) — заявка из «Заявок на вакансию» в «Кандидаты»
+    /// (с объяснением и источником AI, если автопереходы включены); ответственному — уведомление, что анализ готов.
+    /// </summary>
+    private async Task KanbanAfterScoreAsync(Guid applicationId, string? name, int overall, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (overall >= ScreeningService.Suitable && await db.CandidateApplications.FirstOrDefaultAsync(a => a.Id == applicationId, ct) is { } tracked
+            && await OneBase.Application.Recruitment.Kanban.KanbanAutomation.TryMoveAsync(db, tracked, ApplicationStage.Screening, [ApplicationStage.New],
+                $"AI: соответствие вакансии {overall}% (порог {ScreeningService.Suitable}%) — первичный отбор пройден",
+                OneBase.Application.Recruitment.Kanban.StageSources.Ai, now, ct))
+        {
+            await db.SaveChangesAsync(ct);
+        }
+
+        await OneBase.Application.Recruitment.Kanban.KanbanAutomation.NotifyOwnerAsync(db, applicationId, $"AI проанализировал кандидата: {name ?? "кандидат"} — {overall}%",
+            overall >= ScreeningService.Suitable ? "Подходит — в «Кандидатах»." : "Ниже порога — решение за HR.", now, ct);
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>

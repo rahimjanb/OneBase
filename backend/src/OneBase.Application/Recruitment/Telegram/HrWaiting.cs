@@ -78,6 +78,7 @@ public sealed class HrWaiting(
         var cutoff = now.AddMinutes(-HandBackMinutes);
         var manual = await HrDialogs(db)
             .Where(c => c.Mode == TelegramConversationMode.Manual && c.RelatedType == RecruitmentService.CandidateRelation && c.RelatedId != null
+                        && c.AssignedUserId == null // HR взял диалог на доске («под ручное управление») — сам он к AI не возвращается
                         && (c.UpdatedAt ?? c.CreatedAt) < cutoff)
             .OrderBy(c => c.UpdatedAt ?? c.CreatedAt).Take(100)
             .Select(c => new { c.Id, c.AccountId, c.PeerId, CandidateId = c.RelatedId!.Value, Changed = c.UpdatedAt ?? c.CreatedAt })

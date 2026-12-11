@@ -1275,7 +1275,9 @@ public sealed class RecruiterAgent(
         ApplicationStage.New => "новый",
         ApplicationStage.Screening => "отбор",
         ApplicationStage.Interview => "собеседование",
+        ApplicationStage.Decision => "собеседование прошло, ждём решения компании",
         ApplicationStage.Offer => "оффер",
+        ApplicationStage.Internship => "стажировка",
         _ => stage.ToString(),
     };
 
@@ -1589,7 +1591,7 @@ public sealed class RecruiterAgent(
         var result = await delivery.DeliverAsync(new AgentReplyDraft(turn.Agent, raw.ConversationId, raw.AccountId, raw.PeerId, turn.Candidate.FullName, raw.MessageId,
             string.IsNullOrEmpty(raw.Text) && raw.FileName is { } file ? $"[файл: {file}]" : raw.Text, action, messages, template, usage?.Model, usage?.Input ?? 0,
             usage?.Output ?? 0, turn.Candidate.Id, interviewId), ct);
-        if (result.Status == DialogReplyStatus.Blocked)
+        if (result.Status == DialogReplyStatus.Blocked && result.BlockReason != DialogAgentDelivery.TakenOverReason)
         {
             await exceptions.RaiseAsync("blocked", result.BlockReason ?? "Ответ AI остановлен ограничением.", turn.Candidate.Id, turn.Application?.VacancyId,
                 raw.ConversationId, $"blocked:{result.ReplyId:N}", ct);

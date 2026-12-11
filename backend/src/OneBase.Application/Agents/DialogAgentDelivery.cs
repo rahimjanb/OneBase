@@ -39,6 +39,9 @@ public sealed record DeliveryResult(Guid ReplyId, DialogReplyStatus Status, stri
 /// </summary>
 public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox, UserNotifier notifier, TimeProvider clock)
 {
+    /// <summary>Причина остановки ответа, когда диалог ведёт сотрудник: это не сбой — тревогу не поднимаем.</summary>
+    public const string TakenOverReason = "Диалог ведёт сотрудник (ручной режим) — ответ AI не отправлен.";
+
     public const string RelatedType = "agent_reply";
 
     /// <summary>
@@ -117,7 +120,15 @@ public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox,
             InterviewId = d.InterviewId,
         };
 
-        if (parts.Count == 0)
+        // Пока модель думала, диалог мог взять сотрудник (ручной режим): ответ AI не уходит — пишет только человек.
+        var takenOver = await db.TelegramConversations.AsNoTracking()
+            .AnyAsync(c => c.Id == d.ConversationId && c.Mode == TelegramConversationMode.Manual, ct);
+        if (takenOver)
+        {
+            reply.Status = DialogReplyStatus.Blocked;
+            reply.BlockReason = TakenOverReason;
+        }
+        else if (parts.Count == 0)
         {
             reply.Status = DialogReplyStatus.Blocked;
             reply.BlockReason = "Пустой ответ.";
@@ -147,7 +158,7 @@ public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox,
             case DialogReplyStatus.Draft:
                 await NotifyAsync(agent, $"{agent.Name}: ответ ждёт проверки", $"{d.PeerName}: {Short(d.Incoming, 200)}", ct);
                 break;
-            case DialogReplyStatus.Blocked:
+            case DialogReplyStatus.Blocked when !takenOver: // ручной режим — ожидаемо, не тревога
                 await NotifyAsync(agent, $"{agent.Name}: ответ остановлен", reply.BlockReason, ct);
                 break;
         }

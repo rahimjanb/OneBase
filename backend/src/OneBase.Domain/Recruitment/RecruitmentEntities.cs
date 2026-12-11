@@ -255,6 +255,12 @@ public class Candidate : Entity
 
     public string? ContactPauseReason { get; set; }
 
+    /// <summary>
+    /// HR закрыл обращение в «Неразобранных» (не по подбору или разобрано вручную): с этого момента оно там не показывается, пока человек не
+    /// напишет снова.
+    /// </summary>
+    public DateTimeOffset? InquiryClosedAt { get; set; }
+
     public List<CandidateContact> Contacts { get; set; } = [];
     public List<CandidateSource> Sources { get; set; } = [];
     public List<CandidateResume> Resumes { get; set; } = [];
@@ -397,14 +403,37 @@ public class CandidateResume : Entity
     public DateTimeOffset? ProcessedAt { get; set; }
 }
 
+/// <summary>
+/// Этап отклика — колонка доски подбора (HR → Подбор → Kanban). Хранится строкой: новые этапы не ломают старые записи.
+/// «Ожидание отклика» — не этап, а состояние New/Screening, когда последнее сообщение в диалоге наше (KanbanRules.Waiting).
+/// </summary>
 public enum ApplicationStage
 {
+    /// <summary>«Заявки на вакансию»: отклик пришёл (HH, Telegram, вручную), ещё не разобран.</summary>
     New,
+
+    /// <summary>«Кандидаты»: прошёл первичную обработку, идёт отбор.</summary>
     Screening,
+
+    /// <summary>«Собеседование»: приглашение отправлено или собеседование назначено.</summary>
     Interview,
+
+    /// <summary>«Ожидают решения»: собеседование прошло, решение за HR или руководителем.</summary>
+    Decision,
+
+    /// <summary>«Оффер»: предложение о работе отправлено.</summary>
     Offer,
+
+    /// <summary>«На стажировке»: оффер принят, идёт стажировка.</summary>
+    Internship,
+
+    /// <summary>«Закрыто»: принят на работу.</summary>
     Hired,
+
+    /// <summary>«Отказ»: отказ компании (с причиной).</summary>
     Rejected,
+
+    /// <summary>«Отказ»: кандидат сам отказался или просил не писать.</summary>
     Withdrawn,
 }
 
@@ -443,6 +472,12 @@ public class CandidateApplication : Entity
     /// показывается последнее действие. Статус скрининга — из этапа и отметки (<c>ScreeningRules.Status</c>).
     /// </summary>
     public ApplicationMark Mark { get; set; } = ApplicationMark.None;
+
+    /// <summary>Ответственный HR заявки; null — рекрутер вакансии (Vacancy.RecruiterId).</summary>
+    public Guid? AssignedToId { get; set; }
+
+    /// <summary>Автопереходы доски по событиям (оценка AI, приглашение, итог собеседования) для этой заявки выключены — этап меняет только человек.</summary>
+    public bool AutoMovesOff { get; set; }
 }
 
 /// <summary>Отметка HR в AI-скрининге.</summary>
@@ -468,6 +503,9 @@ public class ApplicationEvent
     public string? Comment { get; set; }
     public Guid? ActorId { get; set; }
     public DateTimeOffset At { get; set; }
+
+    /// <summary>Кто решил: hr, ai (AI-рекрутер, с объяснением в Comment), system (правило доски), candidate (намерение кандидата); null — старые записи.</summary>
+    public string? Source { get; set; }
 }
 
 /// <summary>
@@ -541,6 +579,12 @@ public class RecruitmentSettings
 
     /// <summary>Разбирать резюме AI (поля, сводка) и оценивать под вакансию — платный вызов на резюме. Выключено — только контакты из текста. По умолчанию — да.</summary>
     public bool AnalyzeResumes { get; set; } = true;
+
+    /// <summary>Автопереходы доски подбора по событиям: оценка AI → «Кандидаты», приглашение → «Собеседование», итог собеседования → «Ожидают решения».</summary>
+    public bool KanbanAutomation { get; set; } = true;
+
+    /// <summary>Принятый оффер ведёт на стажировку (иначе — сразу «Закрыто»).</summary>
+    public bool InternshipAfterOffer { get; set; } = true;
 
     public DateTimeOffset? UpdatedAt { get; set; }
     public Guid? UpdatedById { get; set; }

@@ -267,6 +267,9 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Recruitment.AiInterviewReport> AiInterviewReports { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateIntentEvent> CandidateIntentEvents { get; }
     DbSet<OneBase.Domain.Recruitment.ApplicationEvent> ApplicationEvents { get; }
+    DbSet<OneBase.Domain.Recruitment.ApplicationComment> ApplicationComments { get; }
+    DbSet<OneBase.Domain.Recruitment.CandidateOffer> CandidateOffers { get; }
+    DbSet<OneBase.Domain.Recruitment.CandidateInternship> CandidateInternships { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateConsent> CandidateConsents { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateDuplicate> CandidateDuplicates { get; }
     DbSet<OneBase.Domain.Recruitment.RecruitmentSettings> RecruitmentSettings { get; }

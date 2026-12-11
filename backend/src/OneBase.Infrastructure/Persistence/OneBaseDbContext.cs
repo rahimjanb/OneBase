@@ -281,6 +281,9 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<OneBase.Domain.Recruitment.AiInterviewReport> AiInterviewReports => Set<OneBase.Domain.Recruitment.AiInterviewReport>();
     public DbSet<OneBase.Domain.Recruitment.CandidateIntentEvent> CandidateIntentEvents => Set<OneBase.Domain.Recruitment.CandidateIntentEvent>();
     public DbSet<OneBase.Domain.Recruitment.ApplicationEvent> ApplicationEvents => Set<OneBase.Domain.Recruitment.ApplicationEvent>();
+    public DbSet<OneBase.Domain.Recruitment.ApplicationComment> ApplicationComments => Set<OneBase.Domain.Recruitment.ApplicationComment>();
+    public DbSet<OneBase.Domain.Recruitment.CandidateOffer> CandidateOffers => Set<OneBase.Domain.Recruitment.CandidateOffer>();
+    public DbSet<OneBase.Domain.Recruitment.CandidateInternship> CandidateInternships => Set<OneBase.Domain.Recruitment.CandidateInternship>();
     public DbSet<OneBase.Domain.Recruitment.CandidateConsent> CandidateConsents => Set<OneBase.Domain.Recruitment.CandidateConsent>();
     public DbSet<OneBase.Domain.Recruitment.CandidateDuplicate> CandidateDuplicates => Set<OneBase.Domain.Recruitment.CandidateDuplicate>();
     public DbSet<OneBase.Domain.Recruitment.RecruitmentSettings> RecruitmentSettings => Set<OneBase.Domain.Recruitment.RecruitmentSettings>();

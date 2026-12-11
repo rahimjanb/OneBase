@@ -24,8 +24,8 @@ public sealed partial class RecruitmentService
             return false;
         }
 
-        Stage(application, ApplicationStage.Withdrawn, comment, null, actorId, clock.GetUtcNow());
-        application.CloseReason = CandidateIntents.Code(intent);
+        Stage(application, ApplicationStage.Withdrawn, comment, null, actorId, clock.GetUtcNow(), actorId is null ? Kanban.StageSources.Candidate : null,
+            CandidateIntents.Code(intent));
         await db.SaveChangesAsync(ct);
         await RefreshRetentionAsync(application.CandidateId, touch: true, ct);
         await audit.LogAsync(actorId is null ? ActorType.System : ActorType.User, actorId?.ToString() ?? "recruitment", "recruitment.application.closed_by_intent",

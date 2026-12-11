@@ -159,6 +159,9 @@ public static class SystemRoles
         ("HR", Permissions.HrRecruitmentRead),
         ("HR", Permissions.HrRecruitmentManage),
         (Director, Permissions.HrRecruitmentRead),
+        // Офферы (доска подбора): утверждает HR или директор; руководителю отдела право выдают отдельно.
+        ("HR", Permissions.HrRecruitmentOffers),
+        (Director, Permissions.HrRecruitmentOffers),
         // «Аналитик» (OneBase Intelligence) по умолчанию — только директору (раздел и управление каталогом). Остальным его открывают в окне
         // пользователя: раздел «Аналитик» (UserSections). Данные в нём — по остальным правам и области продаж пользователя.
         (Director, Permissions.AnalytikUse),
@@ -220,6 +223,7 @@ public static class SystemRoles
         [Permissions.HrRecruitmentRead] = "Подбор персонала: просмотр",
         [Permissions.HrRecruitmentManage] = "Подбор персонала: управление",
         [Permissions.HrRecruitmentHhContacts] = "Подбор персонала: открытие платных контактов HH",
+        [Permissions.HrRecruitmentOffers] = "Подбор персонала: офферы — утвердить и отправить",
         [Permissions.ProductionOperate] = "Производство: ввод смены",
         [Permissions.AnalytikUse] = "Аналитик: панель, AI-аналитик, прогнозы и отчёты",
         [Permissions.AnalytikManage] = "Аналитик: каталог базы и журнал запросов",

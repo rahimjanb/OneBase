@@ -506,6 +506,13 @@ public sealed partial class HhService(
             .Select(a => (Guid?)a.Id).FirstOrDefaultAsync(ct);
         negotiation.LastError = blocked is null ? null : "Резюме не загружено через API (расходует лимит просмотров HH): откройте его на hh.uz и загрузите файлом.";
         await db.SaveChangesAsync(ct);
+        if (negotiation.ApplicationId is { } applicationId)
+        {
+            // Доска подбора: новый отклик HH — в «Заявки на вакансию»; ответственному (HR заявки или рекрутеру вакансии) — уведомление, одно на отклик.
+            await OneBase.Application.Recruitment.Kanban.KanbanAutomation.NotifyOwnerAsync(db, applicationId, $"Новый отклик HeadHunter: {Cut(name, 120)}",
+                $"Вакансия «{vacancy.Title}». Карточка — в «Заявках на вакансию».", DateTimeOffset.UtcNow, ct);
+            await db.SaveChangesAsync(ct);
+        }
 
         // Бесплатные поля списка — в сводку кандидата (прежнее не затирается).
         if (await db.Candidates.FirstOrDefaultAsync(c => c.Id == intake.CandidateId, ct) is { } candidate)

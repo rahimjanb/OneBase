@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Ban, Briefcase, CalendarCheck, ChartColumn, Megaphone, ScanSearch, SearchCheck, Send, Settings, Users, type LucideIcon } from "lucide-react";
+import { Ban, Briefcase, CalendarCheck, ChartColumn, Columns3, Megaphone, ScanSearch, SearchCheck, Send, Settings, Users, type LucideIcon } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { recruitmentApi } from "@/lib/recruitment";
 import { navBadge, navCaption, type NavCaption, type NavCounters, type NavKey } from "@/lib/recruitment-view";
@@ -18,6 +18,7 @@ import { navBadge, navCaption, type NavCaption, type NavCounters, type NavKey } 
 type Tone = "accent" | "violet" | "warn" | "ok" | "bad" | "neutral";
 
 const SECTIONS: { key: NavKey; href: string; label: string; mobile?: string; icon: LucideIcon; tone: Tone; manageOnly?: boolean }[] = [
+  { key: "kanban", href: "/hr/recruitment/kanban", label: "Kanban", icon: Columns3, tone: "ok" },
   { key: "vacancies", href: "/hr/recruitment", label: "Вакансии", icon: Briefcase, tone: "accent" },
   { key: "candidates", href: "/hr/recruitment/candidates", label: "Кандидаты", icon: Users, tone: "violet" },
   { key: "screening", href: "/hr/recruitment/screening", label: "AI-скрининг", mobile: "Скрининг", icon: ScanSearch, tone: "ok" },

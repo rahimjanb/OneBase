@@ -372,13 +372,14 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         await Assert.ThrowsAsync<FieldForbiddenException>(() => interviews.SaveFeedbackAsync(new RecruitmentContext(fixture.AdminId, true, false, []), booked.Id,
             new FeedbackInput(InterviewResult.Passed, 5, 4, 4, null, null, null, null, null), recruitment, default));
 
-        // 27. Итоги: оценки, сильные и слабые стороны, рекомендация; без следующего этапа — этап не меняется.
+        // 27. Итоги: оценки, сильные и слабые стороны, рекомендация; без следующего этапа — решение ещё за HR: доска переводит заявку в «Ожидают
+        // решения» (Decision), сам исход (оффер, отказ) по-прежнему выбирает только человек.
         var view = await interviews.SaveFeedbackAsync(_hr.Hr, booked.Id, new FeedbackInput(InterviewResult.WaitingDecision, 5, 4, 4, "Знает город", "Нет опыта с 1С",
             "Спокойный, пунктуальный", "Рассмотреть", null), recruitment, default);
         Assert.Equal("Completed", view.Status);
         var feedback = Assert.Single(view.Feedback!);
         Assert.Equal(("WaitingDecision", 5, "Знает город", "Нет опыта с 1С"), (feedback.Result, feedback.Technical, feedback.Strengths, feedback.Weaknesses));
-        Assert.Equal(ApplicationStage.Interview, (await db.CandidateApplications.AsNoTracking().SingleAsync(a => a.Id == app.Id)).Stage);
+        Assert.Equal(ApplicationStage.Decision, (await db.CandidateApplications.AsNoTracking().SingleAsync(a => a.Id == app.Id)).Stage);
 
         // Правка тех же итогов (не вторая запись) и решение HR о следующем этапе.
         view = await interviews.SaveFeedbackAsync(_hr.Hr, booked.Id, new FeedbackInput(InterviewResult.Passed, 5, 5, 4, "Знает город", null, null, "Сделать оффер",

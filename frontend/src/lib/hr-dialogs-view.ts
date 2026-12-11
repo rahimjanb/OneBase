@@ -120,6 +120,8 @@ export function stageIndex(stage: string | null): number {
   if (!stage) return 0;
   if (stage === "Hired") return STAGE_STEPS.length;
   if (stage === "Rejected" || stage === "Withdrawn") return -1;
+  if (stage === "Decision") return STAGE_STEPS.indexOf("Interview"); // собеседование прошло — ждём решения
+  if (stage === "Internship") return STAGE_STEPS.indexOf("Offer"); // оффер принят — стажировка
   return Math.max(0, STAGE_STEPS.indexOf(stage as (typeof STAGE_STEPS)[number]));
 }
 

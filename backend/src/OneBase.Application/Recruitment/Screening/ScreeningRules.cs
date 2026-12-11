@@ -119,7 +119,7 @@ public static partial class ScreeningRules
         _ when mark == ApplicationMark.Reserve => "reserve",
         _ when mark == ApplicationMark.Recommended => "recommended",
         _ when mark == ApplicationMark.Suitable => "suitable",
-        ApplicationStage.Interview or ApplicationStage.Offer => "interview",
+        ApplicationStage.Interview or ApplicationStage.Decision or ApplicationStage.Offer or ApplicationStage.Internship => "interview",
         _ when analyzing => "analyzing",
         _ => "new",
     };
@@ -131,9 +131,11 @@ public static partial class ScreeningRules
     public static (ApplicationStage? Stage, ApplicationMark Mark) Apply(string status, ApplicationStage current) => status switch
     {
         "new" => (current == ApplicationStage.New ? null : ApplicationStage.New, ApplicationMark.None),
-        "suitable" or "recommended" or "reserve" => (current is ApplicationStage.Interview or ApplicationStage.Offer or ApplicationStage.Screening ? null : ApplicationStage.Screening,
+        "suitable" or "recommended" or "reserve" => (current is ApplicationStage.Interview or ApplicationStage.Decision or ApplicationStage.Offer or ApplicationStage.Internship
+            or ApplicationStage.Screening ? null : ApplicationStage.Screening,
             status switch { "suitable" => ApplicationMark.Suitable, "recommended" => ApplicationMark.Recommended, _ => ApplicationMark.Reserve }),
-        "interview" => (current is ApplicationStage.Interview or ApplicationStage.Offer ? null : ApplicationStage.Interview, ApplicationMark.None),
+        "interview" => (current is ApplicationStage.Interview or ApplicationStage.Decision or ApplicationStage.Offer or ApplicationStage.Internship ? null
+            : ApplicationStage.Interview, ApplicationMark.None),
         "rejected" => (current == ApplicationStage.Rejected ? null : ApplicationStage.Rejected, ApplicationMark.None),
         "hired" => (current == ApplicationStage.Hired ? null : ApplicationStage.Hired, ApplicationMark.None),
         _ => throw new ArgumentException($"Статус «{status}» не выбирается.", nameof(status)),

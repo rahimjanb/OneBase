@@ -107,6 +107,12 @@ public static class Permissions
     /// </summary>
     public const string HrRecruitmentHhContacts = "hr.recruitment.hh_contacts";
 
+    /// <summary>
+    /// Подбор персонала — офферы: утвердить и отправить кандидату предложение (должность, зарплата, срок ответа), отметить ответ. HR и директору
+    /// по умолчанию; руководителю отдела выдаётся отдельно. AI-рекрутер офферы не утверждает.
+    /// </summary>
+    public const string HrRecruitmentOffers = "hr.recruitment.offers";
+
     /// <summary>Ввод смены (оператор производства): замесы, выпечка, брак по этапам, упаковка, закрыть смену. Рецептуры и нормы не меняет.</summary>
     public const string ProductionOperate = "production.operate";
 
@@ -156,6 +162,7 @@ public static class Permissions
         HrRecruitmentRead,
         HrRecruitmentManage,
         HrRecruitmentHhContacts,
+        HrRecruitmentOffers,
         ProductionOperate,
         AnalytikUse,
         AnalytikManage,

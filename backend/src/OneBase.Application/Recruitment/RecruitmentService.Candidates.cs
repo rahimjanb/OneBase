@@ -774,7 +774,7 @@ public sealed partial class RecruitmentService
         }
 
         var from = application.Stage;
-        Stage(application, input.Stage, input.Comment, input.RejectReason, ctx.UserId, clock.GetUtcNow());
+        Stage(application, input.Stage, input.Comment, input.RejectReason, ctx.UserId, clock.GetUtcNow(), closeReason: input.CloseReason);
         await db.SaveChangesAsync(ct);
         await RefreshRetentionAsync(application.CandidateId, touch: true, ct);
         await AuditAsync(ctx, "recruitment.application.stage", nameof(Candidate), application.CandidateId,
@@ -782,24 +782,11 @@ public sealed partial class RecruitmentService
         return await CandidateAsync(ctx, application.CandidateId, ct);
     }
 
-    private void Stage(CandidateApplication application, ApplicationStage to, string? comment, string? rejectReason, Guid? actorId, DateTimeOffset now)
-    {
-        db.ApplicationEvents.Add(new ApplicationEvent
-        {
-            ApplicationId = application.Id,
-            FromStage = application.Stage,
-            ToStage = to,
-            Comment = Clean(comment, 1000),
-            ActorId = actorId,
-            At = now,
-        });
-        application.Stage = to;
-        application.StageChangedAt = now;
-        application.UpdatedAt = now;
-        application.Mark = ApplicationMark.None; // отметка скрининга (подходит, рекомендован, резерв) — до смены этапа
-        application.ClosedAt = RecruitmentRules.IsClosed(to) ? now : null;
-        application.RejectReason = to == ApplicationStage.Rejected ? Clean(rejectReason, 1000) : null;
-    }
+    /// <summary>Смена этапа с событием истории (Kanban.ApplicationStages): человек — hr, без человека — system (намерение кандидата — candidate).</summary>
+    private void Stage(CandidateApplication application, ApplicationStage to, string? comment, string? rejectReason, Guid? actorId, DateTimeOffset now,
+        string? source = null, string? closeReason = null) =>
+        Kanban.ApplicationStages.Move(db, application, to, comment, rejectReason, actorId, source ?? (actorId is null ? Kanban.StageSources.System : Kanban.StageSources.Hr),
+            now, closeReason);
 
     // ---------- Согласие ----------
 
@@ -977,6 +964,19 @@ public sealed partial class RecruitmentService
         await db.CandidateResumes.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.CandidateApplications.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.CandidateConsents.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        // Переписка, отклики HH, собеседования, оценки, журнал намерений и разбор HR — тоже к оставшемуся: иначе диалог Telegram и история
+        // остались бы у удалённого профиля (а журнал намерений удалился бы каскадом).
+        await db.TelegramConversations.Where(c => c.RelatedType == CandidateRelation && c.RelatedId == dropId)
+            .ExecuteUpdateAsync(u => u.SetProperty(c => c.RelatedId, keepId), ct);
+        await db.HhNegotiations.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.Interviews.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.CandidateScores.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.CandidateIntentEvents.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.RecruitmentExceptions.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.TelegramLeads.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.DialogAgentReplies.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.AiInterviewReports.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        await db.AiInterviewItems.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.Candidates.Where(c => c.Id == dropId).ExecuteDeleteAsync(ct);
         foreach (var key in orphanKeys)
         {

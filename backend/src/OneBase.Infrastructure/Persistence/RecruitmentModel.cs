@@ -185,6 +185,8 @@ internal static class RecruitmentModel
             e.Property(x => x.RejectReason).HasMaxLength(1000);
             e.Property(x => x.CloseReason).HasMaxLength(32);
             e.HasOne(x => x.Candidate).WithMany(c => c.Applications).HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.Stage, x.StageChangedAt }); // доска: колонка по этапу, свежие сверху
+            e.HasIndex(x => x.AssignedToId);
             e.HasOne(x => x.Vacancy).WithMany().HasForeignKey(x => x.VacancyId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => new { x.CandidateId, x.VacancyId }).IsUnique();
             e.HasIndex(x => new { x.VacancyId, x.Stage });
@@ -198,8 +200,41 @@ internal static class RecruitmentModel
             e.Property(x => x.ToStage).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.Mark).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.Comment).HasMaxLength(1000);
+            e.Property(x => x.Source).HasMaxLength(16);
             e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.ApplicationId, x.At });
+        });
+
+        b.Entity<ApplicationComment>(e =>
+        {
+            e.ToTable("ApplicationComments", Schema);
+            e.Property(x => x.Text).HasMaxLength(4000);
+            e.Property(x => x.Edits).HasColumnType("jsonb");
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ApplicationId, x.CreatedAt });
+        });
+
+        b.Entity<CandidateOffer>(e =>
+        {
+            e.ToTable("Offers", Schema);
+            e.Property(x => x.Position).HasMaxLength(300);
+            e.Property(x => x.Salary).HasPrecision(18, 2);
+            e.Property(x => x.Currency).HasMaxLength(8);
+            e.Property(x => x.Conditions).HasMaxLength(4000);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.ResponseNote).HasMaxLength(1000);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ApplicationId, x.SentAt });
+        });
+
+        b.Entity<CandidateInternship>(e =>
+        {
+            e.ToTable("Internships", Schema);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Result).HasMaxLength(2000);
+            e.Property(x => x.SupervisorComment).HasMaxLength(2000);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.ApplicationId);
         });
 
         b.Entity<CandidateConsent>(e =>
@@ -671,6 +706,9 @@ internal static class RecruitmentModel
             e.Property(x => x.InterviewDays).HasDefaultValue("1,2,3,4,5,6");
             e.Property(x => x.InterviewDayStart).HasDefaultValue(new TimeOnly(10, 0));
             e.Property(x => x.InterviewDayEnd).HasDefaultValue(new TimeOnly(18, 0));
+            // Включены по умолчанию и в уже созданной строке настроек: false сохраняется как значение, true — по умолчанию базы.
+            e.Property(x => x.KanbanAutomation).HasDefaultValue(true).HasSentinel(true);
+            e.Property(x => x.InternshipAfterOffer).HasDefaultValue(true).HasSentinel(true);
         });
 
         b.Entity<RecruitmentConsentText>(e =>

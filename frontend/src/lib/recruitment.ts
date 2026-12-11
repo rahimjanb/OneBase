@@ -66,7 +66,7 @@ export type HiringRequestInput = {
 };
 
 export type VacancyStatus = "Draft" | "Open" | "Paused" | "Closed";
-export type Stage = "New" | "Screening" | "Interview" | "Offer" | "Hired" | "Rejected" | "Withdrawn";
+export type Stage = "New" | "Screening" | "Interview" | "Decision" | "Offer" | "Internship" | "Hired" | "Rejected" | "Withdrawn";
 
 export type VacancyRow = {
   id: string;
@@ -403,13 +403,15 @@ export type IntakeResult = { candidateId: string; created: boolean; matchedBy: s
 
 export type RecruitmentSettings = { retentionDays: number; consentVersion: number; consentText: string; updatedAt: string | null };
 
-export const STAGES: Stage[] = ["New", "Screening", "Interview", "Offer", "Hired", "Rejected", "Withdrawn"];
+export const STAGES: Stage[] = ["New", "Screening", "Interview", "Decision", "Offer", "Internship", "Hired", "Rejected", "Withdrawn"];
 
 export const stageLabel: Record<Stage, string> = {
   New: "Новый",
   Screening: "Отбор",
   Interview: "Собеседование",
+  Decision: "Ожидает решения",
   Offer: "Оффер",
+  Internship: "Стажировка",
   Hired: "Принят",
   Rejected: "Отказ",
   Withdrawn: "Отказался сам",
@@ -419,7 +421,9 @@ export const stageTone: Record<Stage, string> = {
   New: "bg-accent-soft text-accent-strong",
   Screening: "bg-muted text-ink",
   Interview: "bg-warn-soft text-warn",
+  Decision: "bg-warn-soft text-warn",
   Offer: "bg-warn-soft text-warn",
+  Internship: "bg-violet-soft text-violet",
   Hired: "bg-ok-soft text-ok",
   Rejected: "bg-bad-soft text-bad",
   Withdrawn: "bg-muted text-ink-3",

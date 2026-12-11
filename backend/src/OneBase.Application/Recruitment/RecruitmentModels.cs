@@ -8,7 +8,7 @@ namespace OneBase.Application.Recruitment;
 /// своего отдела, без доступа к кандидатам.
 /// </summary>
 /// <summary>CanOpenHhContacts — право «Подбор персонала: открытие платных контактов HH» (отдельно от «управления»).</summary>
-public sealed record RecruitmentContext(Guid UserId, bool CanRead, bool CanManage, IReadOnlyList<Guid> HeadOf, bool CanOpenHhContacts = false)
+public sealed record RecruitmentContext(Guid UserId, bool CanRead, bool CanManage, IReadOnlyList<Guid> HeadOf, bool CanOpenHhContacts = false, bool CanOffer = false)
 {
     public bool SeesCandidates => CanRead || CanManage;
 
@@ -309,7 +309,8 @@ public sealed record CandidateLanguageView(string? Code, string? Source, string?
 
 public sealed record ApplicationInput(Guid VacancyId);
 
-public sealed record StageInput(ApplicationStage Stage, string? Comment, string? RejectReason);
+/// <summary>Смена этапа: CloseReason — код причины закрытия (доска: причина отказа, отказ от оффера, стажировка не пройдена).</summary>
+public sealed record StageInput(ApplicationStage Stage, string? Comment, string? RejectReason, string? CloseReason = null);
 
 public sealed record ConsentInput(string Channel);
 

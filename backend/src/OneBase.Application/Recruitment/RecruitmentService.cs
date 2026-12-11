@@ -31,7 +31,7 @@ public sealed partial class RecruitmentService(
     {
         var heads = await db.WorkDepartmentHeads.AsNoTracking().Where(h => h.UserId == userId).Select(h => h.DepartmentId).ToListAsync(ct);
         return new RecruitmentContext(userId, permissions.Contains(Permissions.HrRecruitmentRead), permissions.Contains(Permissions.HrRecruitmentManage), heads,
-            permissions.Contains(Permissions.HrRecruitmentHhContacts));
+            permissions.Contains(Permissions.HrRecruitmentHhContacts), permissions.Contains(Permissions.HrRecruitmentOffers));
     }
 
     public async Task<RecruitmentContextView> ContextViewAsync(RecruitmentContext ctx, CancellationToken ct)

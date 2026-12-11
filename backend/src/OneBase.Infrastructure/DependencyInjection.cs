@@ -278,6 +278,8 @@ public static class DependencyInjection
         services.AddSingleton<OneBase.Application.Recruitment.Documents.IResumeTextReader, Recruitment.Documents.ResumeTextReader>();
         services.AddScoped<OneBase.Application.Recruitment.RecruitmentService>();
         services.AddScoped<OneBase.Application.Recruitment.Screening.ScreeningService>();
+        // Доска подбора (HR → Подбор → Kanban): колонки, карточки, переносы, офферы, стажировки, «Неразобранные», показатели.
+        services.AddScoped<OneBase.Application.Recruitment.Kanban.KanbanService>();
         // Документы кандидатов и фоновые очереди подбора (hr.resume.*, hr.candidate.scoring, hr.interview.*).
         services.AddScoped<OneBase.Application.Recruitment.Documents.ResumeDocumentProcessor>();
         services.AddScoped<OneBase.Application.Recruitment.Jobs.RecruitmentJobQueue>();
