@@ -280,6 +280,13 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Recruitment.Screening.ScreeningService>();
         // Доска подбора (HR → Подбор → Kanban): колонки, карточки, переносы, офферы, стажировки, «Неразобранные», показатели.
         services.AddScoped<OneBase.Application.Recruitment.Kanban.KanbanService>();
+        // AI-рекрутер: квалификация (факты по человеку и по вакансии, проверка перед приглашением), состояние разговора (новый день, обсуждаемая
+        // вакансия), голосовые и фото профиля кандидатов.
+        services.AddScoped<OneBase.Application.Recruitment.Qualification.QualificationService>();
+        services.AddScoped<OneBase.Application.Recruitment.Qualification.RecruiterDialogStates>();
+        services.AddScoped<OneBase.Application.Recruitment.Telegram.CandidateMediaService>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.Telegram.CandidateVoiceJob>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.Telegram.CandidateAvatarJob>();
         // Документы кандидатов и фоновые очереди подбора (hr.resume.*, hr.candidate.scoring, hr.interview.*).
         services.AddScoped<OneBase.Application.Recruitment.Documents.ResumeDocumentProcessor>();
         services.AddScoped<OneBase.Application.Recruitment.Jobs.RecruitmentJobQueue>();

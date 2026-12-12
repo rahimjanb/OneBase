@@ -201,6 +201,8 @@ export type CandidateCard = {
   deleteAt: string | null;
   retentionDays: number;
   hasConsent: boolean;
+  /** Фото профиля Telegram (версия для адреса картинки); null — инициалы. */
+  avatarAt?: string | null;
   contacts: { id: string; kind: ContactKind; value: string; verified: boolean; source: string }[];
   sources: { source: string; externalId: string | null; note: string | null; createdAt: string }[];
   resumes: CandidateDocument[];
@@ -481,7 +483,55 @@ const qs = (q: Record<string, string | number | boolean | null | undefined>) => 
   return s ? `?${s}` : "";
 };
 
+/** Строка квалификации: ключ, подпись, группа (core, region, experience, screening), обязательна ли, что известно и откуда. */
+export type QualificationLine = { key: string; label: string; group: string; required: boolean; value: string | null; source: string | null };
+
+/** Квалификация по заявке: готово ли к приглашению, сколько из скольких, профиль (agent, supervisor, general), чего не хватает. */
+export type ApplicationQualification = {
+  applicationId: string;
+  vacancy: string;
+  role: "agent" | "supervisor" | "general";
+  complete: boolean;
+  done: number;
+  total: number;
+  salaryAboveMax: boolean;
+  lines: QualificationLine[];
+  missing: string[];
+};
+
+export type DialogResume = {
+  fullName: string | null;
+  age: string | null;
+  city: string | null;
+  contacts: string[];
+  desiredPosition: string | null;
+  jobs: { company: string | null; position: string | null; period: string | null; duties: string | null; achievements: string | null }[];
+  workHistory: string | null;
+  duties: string | null;
+  achievements: string | null;
+  skills: string | null;
+  education: string | null;
+  salaryExpectation: string | null;
+  startDate: string | null;
+  reasonForLeaving: string | null;
+  updatedAt: string;
+};
+
+export type CandidateQualification = { candidateId: string; person: QualificationLine[]; applications: ApplicationQualification[]; resume: DialogResume | null };
+
+/** Откуда факт квалификации — подпись для HR. */
+export const factSource: Record<string, string> = {
+  candidate: "сказал в переписке",
+  resume: "из резюме",
+  hh: "из HH",
+  hr: "внёс HR",
+  telegram: "имя в Telegram",
+  profile: "карточка",
+  application: "отклик",
+};
+
 export const recruitmentApi = {
+  qualification: (candidateId: string) => bff<CandidateQualification>(`${base}/candidates/${candidateId}/qualification`),
   context: () => bff<RecruitmentContext>(`${base}/context`),
   /** Подписи кнопок разделов подбора: один лёгкий запрос на все кнопки. */
   nav: () => bff<NavCounters>(`${base}/nav`),

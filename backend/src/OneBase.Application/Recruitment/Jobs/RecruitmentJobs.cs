@@ -28,7 +28,13 @@ public static class RecruitmentQueues
     /// <summary>«HeadHunter AI Search»: AI-оценка соответствия найденного резюме вакансии (платный вызов).</summary>
     public const string HhMatch = "hr.hh.analyze";
 
-    public static readonly string[] All = [Download, Ocr, Analysis, Scoring, Scheduling, Notifications, Questions, InterviewReport, HhMatch];
+    /// <summary>Голосовое кандидата: скачать и расшифровать (платный вызов распознавания речи), затем ответ AI-рекрутера.</summary>
+    public const string Voice = "hr.telegram.voice";
+
+    /// <summary>Фото профиля Telegram кандидата (аватар).</summary>
+    public const string Avatar = "hr.telegram.avatar";
+
+    public static readonly string[] All = [Download, Ocr, Analysis, Scoring, Scheduling, Notifications, Questions, InterviewReport, HhMatch, Voice, Avatar];
 
     /// <summary>Сколько заданий очереди выполняется одновременно: OCR и анализ — платные вызовы AI и память, поэтому по 2.</summary>
     public static int Concurrency(string queue) => queue switch
@@ -40,7 +46,7 @@ public static class RecruitmentQueues
     };
 
     /// <summary>Аренда: столько задание может идти; дольше — сервер, видимо, упал, задание берётся снова.</summary>
-    public static TimeSpan Lease(string queue) => queue is Ocr or Analysis or Scoring or Questions or InterviewReport ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(3);
+    public static TimeSpan Lease(string queue) => queue is Ocr or Analysis or Scoring or Questions or InterviewReport or Voice ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(3);
 }
 
 /// <summary>Задание не выполнить и повторять бессмысленно (файл удалён в Telegram, документ повреждён) — сразу Failed.</summary>

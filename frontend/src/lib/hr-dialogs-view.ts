@@ -134,3 +134,36 @@ export function fileSize(bytes: number | null, units: [kb: string, mb: string] =
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} ${units[0]}`;
   return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} ${units[1]}`;
 }
+
+/** Отрезок текста сообщения с разметкой Telegram: обычный текст, жирный, курсив, зачёркнутый, код, ссылка. */
+export type MarkupSegment = { kind: "text" | "bold" | "italic" | "strike" | "code" | "link"; text: string; url?: string };
+
+const MARKUP = /\*\*([^*\n][^*]*?)\*\*|__([^_\n][^_]*?)__|~~([^~\n][^~]*?)~~|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+
+/**
+ * Разметка сообщения (как её хранит OneBase: **жирный**, __курсив__, ~~зачёркнутый~~, `код`, [текст](https://…)) → отрезки для показа.
+ * HTML не используется: текст показывается как текст, emoji и переносы строк — как есть. Ссылки — только http(s).
+ */
+export function markupSegments(text: string): MarkupSegment[] {
+  const out: MarkupSegment[] = [];
+  let last = 0;
+  for (const m of text.matchAll(MARKUP)) {
+    const at = m.index ?? 0;
+    if (at > last) out.push({ kind: "text", text: text.slice(last, at) });
+    if (m[1] !== undefined) out.push({ kind: "bold", text: m[1] });
+    else if (m[2] !== undefined) out.push({ kind: "italic", text: m[2] });
+    else if (m[3] !== undefined) out.push({ kind: "strike", text: m[3] });
+    else if (m[4] !== undefined) out.push({ kind: "code", text: m[4] });
+    else out.push({ kind: "link", text: m[5], url: m[6] });
+    last = at + m[0].length;
+  }
+  if (last < text.length) out.push({ kind: "text", text: text.slice(last) });
+  return out;
+}
+
+/** Текст без разметки — для превью в списке диалогов: «**на 105%**» → «на 105%», «[на карте](https://…)» → «на карте». */
+export const plainText = (text: string) => markupSegments(text).map((s) => s.text).join("");
+
+/** Длительность голосового: «0:07», «1:25». */
+export const voiceDuration = (seconds: number | null | undefined) =>
+  seconds == null ? "" : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

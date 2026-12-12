@@ -56,20 +56,33 @@ public sealed record TelegramLiveStatus(bool Online, long Events, DateTimeOffset
 /// <summary>Файл сообщения. Photo — картинкой в ленте (страницы автоотчёта; несколько — альбомом), а не документом.</summary>
 public sealed record TelegramFile(string FileName, string ContentType, byte[] Content, bool Photo = false);
 
-/// <summary>Исходящее сообщение: текст (Html — разметка Telegram HTML), файлы, ответ на сообщение.</summary>
-public sealed record TelegramOutgoing(string? Text, bool Html, IReadOnlyList<TelegramFile> Files, int? ReplyToMessageId = null);
+/// <summary>
+/// Точка на карте: координаты, название и адрес. С названием или адресом — карточка места Telegram (venue: точка, название, адрес, кнопка
+/// маршрута), без них — просто точка.
+/// </summary>
+public sealed record TelegramLocation(double Latitude, double Longitude, string? Title = null, string? Address = null);
+
+/// <summary>Исходящее сообщение: текст (Html — разметка Telegram HTML), файлы, ответ на сообщение; Location — точка на карте отдельным сообщением после текста и файлов.</summary>
+public sealed record TelegramOutgoing(string? Text, bool Html, IReadOnlyList<TelegramFile> Files, int? ReplyToMessageId = null, TelegramLocation? Location = null);
 
 public sealed record TelegramSent(IReadOnlyList<int> MessageIds);
 
-/// <summary>Вложение входящего сообщения (документ): скачивается по запросу агента, если тип и размер разрешены.</summary>
-public sealed record TelegramIncomingFile(string FileName, string? MimeType, long Size);
+/// <summary>
+/// Вложение входящего сообщения (документ): скачивается по запросу агента, если тип и размер разрешены. Voice — голосовое сообщение
+/// (запись микрофона в Telegram, обычно audio/ogg): его не читают как резюме, а расшифровывают; DurationSeconds — длительность записи.
+/// </summary>
+public sealed record TelegramIncomingFile(string FileName, string? MimeType, long Size, bool Voice = false, int? DurationSeconds = null);
+
+/// <summary>Фото профиля пользователя Telegram: ID фото (сменилось ли) и картинка JPEG (маленький вариант — для аватара).</summary>
+public sealed record TelegramProfilePhoto(long PhotoId, byte[] Jpeg);
 
 /// <summary>
 /// Входящее сообщение аккаунта. Outgoing — отправлено самим аккаунтом (агент такие не обрабатывает); MentionsMe — в группе к аккаунту
 /// обратились (упоминание или ответ на его сообщение). ReplyToMessageId — на какое сообщение чата это ответ (по нему подразделение узнаёт
 /// ответ на свою публикацию). Photo — фото (не документ): его читают подбор (фото резюме) и ИИ-агенты отделов; агент продаж фото не получает,
 /// как и раньше. FromBot — написал не человек: бот или служебный аккаунт Telegram (коды входа 777000, официальная поддержка); таким не отвечает
-/// ни один агент, диалог для них не открывается.
+/// ни один агент, диалог для них не открывается. Styles — форматирование текста (жирный, курсив, код, ссылки) из Telegram. Location — точка на
+/// карте или место (геопозиция, venue), текста у такого сообщения нет.
 /// </summary>
 public sealed record TelegramIncoming(
     Guid AccountId,
@@ -86,7 +99,9 @@ public sealed record TelegramIncoming(
     TelegramIncomingFile? File = null,
     bool FromBot = false,
     int? ReplyToMessageId = null,
-    TelegramIncomingFile? Photo = null);
+    TelegramIncomingFile? Photo = null,
+    IReadOnlyList<TelegramTextStyle>? Styles = null,
+    TelegramLocation? Location = null);
 
 /// <summary>
 /// Пользовательский аккаунт Telegram через MTProto (реализация — Infrastructure, WTelegramClient; в тестах — подставная). Сессия хранится
@@ -122,6 +137,13 @@ public interface ITelegramGateway
 
     /// <summary>«Печатает…» в чате (Telegram показывает около 5 секунд) — пока агент готовит ответ.</summary>
     Task TypingAsync(Guid accountId, TelegramPeerRef peer, CancellationToken ct = default);
+
+    /// <summary>
+    /// Фото профиля пользователя (аватар). knownPhotoId — уже сохранённое: то же фото не скачивается заново (вернётся с пустой картинкой).
+    /// null — фото нет (или оно скрыто настройками приватности пользователя).
+    /// </summary>
+    Task<TelegramProfilePhoto?> ProfilePhotoAsync(Guid accountId, TelegramPeerRef user, long? knownPhotoId, CancellationToken ct = default) =>
+        Task.FromResult<TelegramProfilePhoto?>(null);
 }
 
 /// <summary>Очередь входящих сообщений: клиент Telegram кладёт, агент забирает. Ограничена — при перегрузке старые не теряются в памяти бесконечно.</summary>

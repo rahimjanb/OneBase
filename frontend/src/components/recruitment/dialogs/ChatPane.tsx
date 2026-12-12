@@ -14,6 +14,7 @@ import {
   IdCard,
   Info,
   Loader2,
+  Mic,
   Paperclip,
   RotateCcw,
   Send,
@@ -23,10 +24,10 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "@/i18n/client";
-import type { Dialog, DialogItem } from "@/lib/hr-dialogs";
-import { clock, dayLabel, fileSize, lastSeen, sameDay, type DialogMode } from "@/lib/hr-dialogs-view";
+import { avatarUrl, voiceUrl, type Dialog, type DialogItem } from "@/lib/hr-dialogs";
+import { clock, dayLabel, fileSize, lastSeen, sameDay, voiceDuration, type DialogMode } from "@/lib/hr-dialogs-view";
 import { recruitmentApi } from "@/lib/recruitment";
-import { Avatar, FeedSkeleton } from "./parts";
+import { Avatar, FeedSkeleton, RichText } from "./parts";
 
 export type ChatActions = {
   send: (text: string, file: File | null) => Promise<void>;
@@ -73,7 +74,7 @@ export function ChatHeader({ dialog, actions, onCandidate }: { dialog: Dialog; a
     .join(" · ");
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-line px-4 py-3">
-      <Avatar id={dialog.candidate?.id ?? dialog.id} name={dialog.name} size={40} />
+      <Avatar id={dialog.candidate?.id ?? dialog.id} name={dialog.name} size={40} src={avatarUrl(dialog.candidate?.id, dialog.candidate?.avatarAt)} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-[15px] font-bold text-ink">{dialog.name}</p>
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
@@ -116,7 +117,7 @@ export function MobileChatHeader({ dialog, onBack, onCandidate }: { dialog: Dial
       <button type="button" onClick={onBack} aria-label={t("Назад")} className="grid size-[40px] shrink-0 place-items-center rounded-full bg-surface text-ink">
         <ChevronLeft className="size-5" />
       </button>
-      <Avatar id={dialog.candidate?.id ?? dialog.id} name={dialog.name} size={38} />
+      <Avatar id={dialog.candidate?.id ?? dialog.id} name={dialog.name} size={38} src={avatarUrl(dialog.candidate?.id, dialog.candidate?.avatarAt)} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-[15px] font-bold text-ink">{dialog.name}</p>
         <p className="truncate text-[11px] text-ink-3">{[dialog.username ? `@${dialog.username}` : null, dialog.candidate?.vacancyTitle].filter(Boolean).join(" · ")}</p>
@@ -210,7 +211,8 @@ function ItemView({ item, mobile, onRetry }: { item: DialogItem; mobile: boolean
       {label && <span className={`font-semibold ${mobile ? "text-[10px]" : "text-[11px]"}`}>{label}</span>}
       <div className={`px-3 py-[9px] ${mobile ? "max-w-[280px] text-sm" : "max-w-[420px] text-[13px]"} leading-[1.45] [overflow-wrap:anywhere] ${bubble}`}>
         {item.attachment && <Attachment a={item.attachment} light={item.kind === "hr"} />}
-        {item.text && <p className="whitespace-pre-wrap">{item.text}</p>}
+        {item.voice && <VoiceView voice={item.voice} />}
+        {item.text && <RichText text={item.text} />}
         <span className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${meta}`}>
           {item.status === "pending" ? <Clock className="size-3" aria-label={t("Отправляется")} /> : clock(item.at)}
           {mine && item.status === "sent" && <Check className="size-3" aria-label={t("Отправлено")} />}
@@ -229,6 +231,27 @@ function ItemView({ item, mobile, onRetry }: { item: DialogItem; mobile: boolean
         </span>
       )}
     </div>
+  );
+}
+
+/** Голосовое кандидата: прослушать, длительность и что с расшифровкой (сама расшифровка — текстом сообщения). */
+function VoiceView({ voice }: { voice: NonNullable<DialogItem["voice"]> }) {
+  const t = useT();
+  const status =
+    voice.status === "Pending" ? t("Расшифровывается…")
+    : voice.status === "Done" ? t("Расшифровка:")
+    : voice.status === "Empty" ? t("В записи нет речи — кандидата попросили написать текстом")
+    : t("Не расшифровано — кандидата попросили написать текстом");
+  return (
+    <span className="mb-1.5 flex flex-col gap-1">
+      <span className="flex items-center gap-1.5 text-xs font-semibold">
+        <Mic className="size-3.5 shrink-0" aria-hidden />
+        {t("Голосовое сообщение")}
+        {voice.duration != null && <span className="font-normal opacity-70">{voiceDuration(voice.duration)}</span>}
+      </span>
+      {voice.hasAudio && <audio controls preload="none" src={voiceUrl(voice.id)} className="h-8 w-full max-w-[260px]" aria-label={t("Голосовое сообщение")} />}
+      <span className={`text-[11px] ${voice.status === "Failed" || voice.status === "Empty" ? "text-bad" : "opacity-70"}`} title={voice.error ?? undefined}>{status}</span>
+    </span>
   );
 }
 

@@ -150,6 +150,8 @@ internal static class TelegramModel
             e.Property(x => x.FileKey).HasMaxLength(300);
             e.Property(x => x.FileName).HasMaxLength(255);
             e.Property(x => x.FileContentType).HasMaxLength(200);
+            e.Property(x => x.LocationTitle).HasMaxLength(100);
+            e.Property(x => x.LocationAddress).HasMaxLength(300);
             e.HasOne<TelegramAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => x.IdempotencyKey).IsUnique();
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });

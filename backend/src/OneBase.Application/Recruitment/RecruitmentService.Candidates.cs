@@ -472,7 +472,8 @@ public sealed partial class RecruitmentService
                 c.ContactPausedUntil > clock.GetUtcNow() ? c.ContactPausedUntil : null, c.ContactPausedUntil > clock.GetUtcNow() ? c.ContactPauseReason : null),
             intents.Select(e => new IntentEventView(e.Id, e.Intent, CandidateIntents.Label(e.Intent), e.Text, e.Language, e.Confidence, e.Detector, e.Action, e.Result,
                 e.StatusBefore, e.StatusAfter, e.Reason, e.CancelledMessages, e.CancelledInterviews, e.ActorId is { } a ? names.GetValueOrDefault(a) : null,
-                e.CreatedAt)).ToList());
+                e.CreatedAt)).ToList(),
+            c.AvatarKey is null ? null : c.AvatarUpdatedAt ?? c.CreatedAt);
     }
 
     public async Task<IntakeResult> CreateCandidateAsync(RecruitmentContext ctx, CandidateInput input, CancellationToken ct)
@@ -844,6 +845,18 @@ public sealed partial class RecruitmentService
             await storage.DeleteAsync(key, ct);
         }
 
+        // Записи голосовых и фото профиля — тоже его данные.
+        var media = await db.CandidateVoiceMessages.AsNoTracking().Where(v => v.CandidateId == id && v.ObjectKey != null).Select(v => v.ObjectKey!).ToListAsync(ct);
+        if (await db.Candidates.AsNoTracking().Where(c => c.Id == id).Select(c => c.AvatarKey).FirstOrDefaultAsync(ct) is { } avatar)
+        {
+            media.Add(avatar);
+        }
+
+        foreach (var key in media)
+        {
+            await storage.DeleteAsync(key, ct);
+        }
+
         // Запрет связи переживает удаление: строки списка запретов (только хеши идентификаторов) остаются, отвязываются от кандидата.
         await db.ContactSuppressions.Where(s => s.CandidateId == id).ExecuteUpdateAsync(u => u.SetProperty(s => s.CandidateId, (Guid?)null), ct);
 
@@ -949,6 +962,16 @@ public sealed partial class RecruitmentService
 
         keep.City ??= drop.City;
         keep.Language ??= drop.Language;
+        // Аватар: у оставшегося нет — берётся у второго; иначе файл второго больше не нужен.
+        if (keep.AvatarKey is null && drop.AvatarKey is not null)
+        {
+            (keep.AvatarKey, keep.AvatarPhotoId, keep.AvatarUpdatedAt, keep.AvatarCheckedAt) = (drop.AvatarKey, drop.AvatarPhotoId, drop.AvatarUpdatedAt, drop.AvatarCheckedAt);
+        }
+        else if (drop.AvatarKey is { } dropAvatar)
+        {
+            orphanKeys.Add(dropAvatar);
+        }
+
         if (!string.IsNullOrEmpty(drop.Notes) && !(keep.Notes ?? string.Empty).Contains(drop.Notes, StringComparison.Ordinal))
         {
             keep.Notes = Clean(string.IsNullOrEmpty(keep.Notes) ? drop.Notes : $"{keep.Notes}\n{drop.Notes}", 4000);
@@ -977,6 +1000,8 @@ public sealed partial class RecruitmentService
         await db.DialogAgentReplies.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.AiInterviewReports.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.AiInterviewItems.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        // Факты первичного отбора, голосовые и состояние разговора AI-рекрутера — тоже к оставшемуся (факты оставшегося важнее).
+        await Qualification.QualificationService.MergeAsync(db, keepId, dropId, ct);
         await db.Candidates.Where(c => c.Id == dropId).ExecuteDeleteAsync(ct);
         foreach (var key in orphanKeys)
         {

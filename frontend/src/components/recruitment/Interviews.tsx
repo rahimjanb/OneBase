@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardCheck, FileText, Loader2, XCircle } from "lucide-react";
+import { CalendarClock, CalendarPlus, CheckCircle2, ClipboardCheck, FileText, Loader2, MapPin, XCircle } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { Modal } from "@/components/files/Modal";
 import { NewInterviewForm } from "@/components/recruitment/NewInterview";
@@ -23,6 +23,7 @@ import {
   type InterviewRow,
   type Slot,
 } from "@/lib/recruitment-flow";
+import { mapLink } from "@/lib/recruitment-view";
 
 const statusTone: Record<string, string> = {
   Proposed: "bg-muted text-ink-2",
@@ -468,9 +469,22 @@ export function InterviewSettingsCard({ ctx, vacancyId, people }: { ctx: Recruit
             ))}
           </select>
         </Label>
-        <Label label="Адрес офиса">
-          <input className={field} disabled={off} value={s.address ?? ""} onChange={(e) => set({ address: e.target.value || null })} maxLength={300} />
+        <Label label="Адрес офиса" hint={s.address ? undefined : s.effectiveAddress ? t("Сейчас: {address}", { address: s.effectiveAddress }) : undefined}>
+          <input className={field} disabled={off} value={s.address ?? ""} onChange={(e) => set({ address: e.target.value || null })} maxLength={300}
+            placeholder={s.effectiveAddress ?? undefined} />
         </Label>
+        <div>
+          <Label label="Точка на карте" hint={s.location ? undefined : s.effectiveLocation ? t("Сейчас: точка офиса компании") : "Координаты или ссылка из карт — если адрес вакансии не офис компании."}>
+            <input className={field} disabled={off} value={s.location ?? ""} onChange={(e) => set({ location: e.target.value || null })}
+              placeholder={s.effectiveLocation ?? "41.311081, 69.240562"} />
+          </Label>
+          {mapLink(s.location ?? s.effectiveLocation) && (
+            <a className="mt-1 inline-flex items-center gap-1 text-xs text-accent-strong hover:underline" href={mapLink(s.location ?? s.effectiveLocation)!} target="_blank" rel="noreferrer">
+              <MapPin className="size-3.5" />
+              {t("Проверить точку на карте")}
+            </a>
+          )}
+        </div>
         <Label label="Ссылка на онлайн-встречу" hint="https://… — для формата «онлайн».">
           <input className={field} disabled={off} value={s.meetingUrl ?? ""} onChange={(e) => set({ meetingUrl: e.target.value || null })} maxLength={500} />
         </Label>
@@ -491,8 +505,9 @@ export function InterviewSettingsCard({ ctx, vacancyId, people }: { ctx: Recruit
             disabled={!!busy}
             onClick={() => run("save", async () => {
               const { vacancyId: _v, effectiveInterviewerId: _a, effectiveDuration: _b, effectiveDays: _c, effectiveDayStart: _d, effectiveDayEnd: _e, effectiveNotice: _f,
-                effectiveHorizon: _g, effectiveFormat: _h, effectiveTimeZone: _i, ...input } = s;
-              setS(await flowApi.saveInterviewSettings(vacancyId, input));
+                effectiveHorizon: _g, effectiveFormat: _h, effectiveTimeZone: _i, effectiveAddress: _j, effectiveLocation: _k, ...input } = s;
+              // Пустая точка — «убрать» (null на сервере значит «не менять»).
+              setS(await flowApi.saveInterviewSettings(vacancyId, { ...input, location: input.location ?? "" }));
               setSaved(true);
             })}
           >

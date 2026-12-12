@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Field;
 using OneBase.Application.Recruitment.Jobs;
+using OneBase.Application.Telegram;
 using OneBase.Application.Telegram.Outbox;
 using OneBase.Application.Telegram.Routing;
 using OneBase.Domain.Audit;
@@ -26,6 +27,12 @@ public sealed record SlotWish(DateOnly? Date = null, DateOnly? DateTo = null, Ti
 
 /// <summary>Варианты по пожеланию: Exact — первым идёт ровно то время, что просили, и оно свободно.</summary>
 public sealed record WishSlots(IReadOnlyList<SlotView> Slots, bool Exact);
+
+/// <summary>
+/// Ответ на названное кандидатом время: Exact — свободно (записываем); иначе Nearest — ближайшее свободное после названного (или null — нет
+/// свободного времени), Reason — почему не подошло (busy, hours, day_off, soon; free — свободно; window — по промежутку), рабочие часы.
+/// </summary>
+public sealed record SlotSuggestion(SlotView? Exact, SlotView? Nearest, string Reason, DateTimeOffset? Requested, TimeOnly DayStart, TimeOnly DayEnd, string TimeZone);
 
 /// <summary>
 /// Отклик, на который HR может назначить собеседование (окно «Новое собеседование» в «Собеседованиях» и в календаре): кандидат, телефон,
@@ -56,10 +63,21 @@ public sealed record FeedbackView(Guid Id, Guid AuthorId, string Author, string 
 public sealed record InterviewSettingsView(Guid VacancyId, Guid? InterviewerId, IReadOnlyList<Guid> Participants, int? DurationMinutes, string? Days, string? DayStart,
     string? DayEnd, string? Breaks, int? MinNoticeHours, int? MaxAdvanceDays, string? Format, string? Address, string? MeetingUrl, string? TimeZone, int? InviteMinScore,
     string? Instructions, Guid? EffectiveInterviewerId, int EffectiveDuration, string EffectiveDays, string EffectiveDayStart, string EffectiveDayEnd, int EffectiveNotice,
-    int EffectiveHorizon, string EffectiveFormat, string EffectiveTimeZone);
+    int EffectiveHorizon, string EffectiveFormat, string EffectiveTimeZone, string? Location = null, string? EffectiveAddress = null, string? EffectiveLocation = null);
 
+/// <summary>Location — точка на карте места собеседования: координаты или ссылка из карт; null — не менять, пусто — убрать.</summary>
 public sealed record InterviewSettingsInput(Guid? InterviewerId, IReadOnlyList<Guid>? Participants, int? DurationMinutes, string? Days, string? DayStart, string? DayEnd,
-    string? Breaks, int? MinNoticeHours, int? MaxAdvanceDays, string? Format, string? Address, string? MeetingUrl, string? TimeZone, int? InviteMinScore, string? Instructions);
+    string? Breaks, int? MinNoticeHours, int? MaxAdvanceDays, string? Format, string? Address, string? MeetingUrl, string? TimeZone, int? InviteMinScore, string? Instructions,
+    string? Location = null);
+
+/// <summary>
+/// Офис для кандидата: адрес, точка на карте (её AI-рекрутер отправляет в Telegram карточкой места) и ссылка на карту (её — текстом: ссылка из
+/// настроек подбора, иначе ссылка на точку).
+/// </summary>
+public sealed record OfficeLocation(string? Address, double? Latitude, double? Longitude, string? MapUrl = null)
+{
+    public bool HasPoint => Latitude is not null && Longitude is not null;
+}
 
 /// <summary>
 /// Собеседование для HR: кандидат, резюме, вакансия, отдел, интервьюер и участники, время (часовой пояс), формат, место или ссылка, статус,
@@ -75,7 +93,7 @@ public sealed record InterviewView(Guid Id, Guid ApplicationId, Guid CandidateId
 /// <summary>Что действует для собеседований вакансии: ответственный, участники, длительность, дни, часы, перерывы, сроки, формат, место, пояс.</summary>
 public sealed record InterviewConfig(Guid VacancyId, Guid? InterviewerId, IReadOnlyList<Guid> Users, int Minutes, IReadOnlySet<int> Days, TimeOnly DayStart, TimeOnly DayEnd,
     IReadOnlyList<(TimeOnly From, TimeOnly To)> Breaks, int NoticeHours, int HorizonDays, string Format, string? Address, string? MeetingUrl, string TimeZoneId,
-    int? InviteMinScore, string? Instructions)
+    int? InviteMinScore, string? Instructions, double? Latitude = null, double? Longitude = null, string? MapUrl = null)
 {
     public TimeZoneInfo Zone => InterviewService.Zone(TimeZoneId);
     public TimeSpan Length => TimeSpan.FromMinutes(Minutes);
@@ -175,10 +193,82 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         }
 
         users.AddRange(interviewers.Where(u => !users.Contains(u)));
+        var place = Place(own, settings);
         return new InterviewConfig(vacancyId, responsible, users, Math.Clamp(own?.DurationMinutes ?? settings.InterviewSlotMinutes, 15, 240),
             ParseDays(own?.Days ?? settings.InterviewDays), own?.DayStart ?? settings.InterviewDayStart, own?.DayEnd ?? settings.InterviewDayEnd, ParseBreaks(own?.Breaks),
-            Math.Clamp(own?.MinNoticeHours ?? (int)Lead.TotalHours, 0, 168), Math.Clamp(own?.MaxAdvanceDays ?? 14, 1, 90), own?.Format ?? "office", own?.Address,
-            own?.MeetingUrl, own?.TimeZone ?? DefaultZone, own?.InviteMinScore, own?.Instructions);
+            Math.Clamp(own?.MinNoticeHours ?? (int)Lead.TotalHours, 0, 168), Math.Clamp(own?.MaxAdvanceDays ?? 14, 1, 90), own?.Format ?? "office", place.Address,
+            own?.MeetingUrl, own?.TimeZone ?? DefaultZone, own?.InviteMinScore, own?.Instructions, place.Latitude, place.Longitude, place.MapUrl);
+    }
+
+    /// <summary>
+    /// Офис для кандидата: место собеседования вакансии (vacancyId) или офис компании из общих настроек подбора. null — ни адреса, ни точки.
+    /// Собеседование вакансии онлайн или по телефону — офис компании (кандидат спрашивает, где офис, а не где собеседование).
+    /// </summary>
+    public async Task<OfficeLocation?> OfficeAsync(Guid? vacancyId, CancellationToken ct)
+    {
+        var settings = await SettingsAsync(ct);
+        var own = vacancyId is { } id ? await db.VacancyInterviewSettings.AsNoTracking().FirstOrDefaultAsync(s => s.VacancyId == id, ct) : null;
+        var place = Place(own?.Format is "online" or "phone" ? null : own, settings);
+        return place.Address is null && !place.HasPoint && place.MapUrl is null ? null : place;
+    }
+
+    /// <summary>
+    /// Место собеседования в офисе (формат «в офисе», адрес собеседования не задан или тот же, что у вакансии): адрес, точка и ссылка на карту.
+    /// Онлайн, по телефону или HR вписал другой адрес — null (ссылка офиса привела бы кандидата не туда).
+    /// </summary>
+    public async Task<OfficeLocation?> PlaceAsync(Interview interview, CancellationToken ct)
+    {
+        if (interview.Format != "office")
+        {
+            return null;
+        }
+
+        var own = await db.VacancyInterviewSettings.AsNoTracking().FirstOrDefaultAsync(s => s.VacancyId == interview.VacancyId, ct);
+        var place = Place(own, await SettingsAsync(ct));
+        return string.IsNullOrWhiteSpace(interview.Location) || SameAddress(interview.Location, place.Address) ? place : null;
+    }
+
+    /// <summary>
+    /// Адрес, точка и ссылка: своя точка вакансии — она (ссылка — на неё); адрес вакансии не задан или тот же, что у офиса компании («Олтинсой 72»
+    /// и «г. Ташкент, ул. Олтинсой, 72»), — точка и ссылка офиса; у вакансии другой адрес без своей точки — без точки и ссылки (офис привёл бы
+    /// кандидата не туда).
+    /// </summary>
+    public static OfficeLocation Place(VacancyInterviewSettings? own, RecruitmentSettings settings)
+    {
+        if (own is { Latitude: { } lat, Longitude: { } lon })
+        {
+            return new OfficeLocation(own.Address ?? settings.OfficeAddress, lat, lon, MapPoints.Link(lat, lon));
+        }
+
+        if (own?.Address is not { Length: > 0 } address || SameAddress(address, settings.OfficeAddress))
+        {
+            var url = settings.OfficeMapUrl is { Length: > 0 } u ? u
+                : settings is { OfficeLatitude: { } la, OfficeLongitude: { } lo } ? MapPoints.Link(la, lo) : null;
+            return new OfficeLocation(own?.Address ?? settings.OfficeAddress, settings.OfficeLatitude, settings.OfficeLongitude, url);
+        }
+
+        return new OfficeLocation(address, null, null);
+    }
+
+    private static readonly HashSet<string> AddressNoise =
+    [
+        "г", "гор", "город", "ш", "шахар", "шаҳар", "shahar", "ул", "улица", "кўчаси", "кучаси", "ko'chasi", "koʻchasi", "kochasi", "street", "st", "д", "дом", "уй",
+        "uy", "район", "р", "н", "тумани", "tumani", "district", "ташкент", "тошкент", "toshkent", "tashkent", "узбекистан", "ўзбекистон", "uzbekistan", "oʻzbekiston",
+    ];
+
+    /// <summary>Тот же адрес: слова одного (без «г.», «ул.», «Ташкент»…) — все есть в другом, номер дома совпадает.</summary>
+    public static bool SameAddress(string a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(b))
+        {
+            return false;
+        }
+
+        static HashSet<string> Words(string s) => System.Text.RegularExpressions.Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}ʻ']+")
+            .Select(w => w.Trim('\'', 'ʻ')).Where(w => w.Length > 0 && !AddressNoise.Contains(w)).ToHashSet();
+        var x = Words(a);
+        var y = Words(b);
+        return x.Count > 0 && y.Count > 0 && (x.IsSubsetOf(y) || y.IsSubsetOf(x));
     }
 
     public async Task<InterviewSettingsView> SettingsViewAsync(RecruitmentContext ctx, Guid vacancyId, CancellationToken ct)
@@ -190,7 +280,9 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         static string? T(TimeOnly? t) => t?.ToString("HH:mm", CultureInfo.InvariantCulture);
         return new InterviewSettingsView(vacancyId, own?.InterviewerId, participants, own?.DurationMinutes, own?.Days, T(own?.DayStart), T(own?.DayEnd), own?.Breaks,
             own?.MinNoticeHours, own?.MaxAdvanceDays, own?.Format, own?.Address, own?.MeetingUrl, own?.TimeZone, own?.InviteMinScore, own?.Instructions,
-            cfg.InterviewerId, cfg.Minutes, string.Join(',', cfg.Days.Order()), T(cfg.DayStart)!, T(cfg.DayEnd)!, cfg.NoticeHours, cfg.HorizonDays, cfg.Format, cfg.TimeZoneId);
+            cfg.InterviewerId, cfg.Minutes, string.Join(',', cfg.Days.Order()), T(cfg.DayStart)!, T(cfg.DayEnd)!, cfg.NoticeHours, cfg.HorizonDays, cfg.Format, cfg.TimeZoneId,
+            own is { Latitude: { } lat, Longitude: { } lon } ? MapPoints.Format(lat, lon) : null, cfg.Address,
+            cfg is { Latitude: { } la, Longitude: { } lo } ? MapPoints.Format(la, lo) : null);
     }
 
     public async Task<InterviewSettingsView> SaveSettingsAsync(RecruitmentContext ctx, Guid vacancyId, InterviewSettingsInput input, CancellationToken ct)
@@ -246,6 +338,10 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
             throw new FieldValidationException("Перерывы: «13:00-14:00», несколько — через запятую.");
         }
 
+        var point = input.Location is { } location && location.Trim().Length > 0
+            ? MapPoints.Parse(location) ?? throw new FieldValidationException(MapPoints.Hint)
+            : ((double Latitude, double Longitude)?)null;
+
         var days = string.IsNullOrWhiteSpace(input.Days) ? null : string.Join(',', ParseDays(input.Days).Order());
         if (input.Days is { Length: > 0 } && string.IsNullOrEmpty(days))
         {
@@ -268,6 +364,11 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         row.MaxAdvanceDays = input.MaxAdvanceDays is { } h ? Math.Clamp(h, 1, 90) : null;
         row.Format = Clean(input.Format, 16);
         row.Address = Clean(input.Address, 300);
+        if (input.Location is not null)
+        {
+            (row.Latitude, row.Longitude) = (point?.Latitude, point?.Longitude);
+        }
+
         row.MeetingUrl = Clean(input.MeetingUrl, 500);
         row.TimeZone = Clean(input.TimeZone, 40);
         row.InviteMinScore = input.InviteMinScore;
@@ -347,9 +448,12 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
             }
         }
 
+        // Удержанное за другими кандидатами (ждёт «да») и назначенные собеседования — даже если их событие календаря ещё не создано или
+        // пропало (восстанавливается сверкой): двойной записи на одно время не будет.
         var now = clock.GetUtcNow();
         var holds = await db.Interviews.AsNoTracking()
-            .Where(i => i.Status == InterviewStatus.Awaiting && i.HoldUntil > now && i.StartsAt < to && i.EndsAt > from && i.Id != exceptInterview)
+            .Where(i => (i.Status == InterviewStatus.Awaiting && i.HoldUntil > now || i.Status == InterviewStatus.Confirmed || i.Status == InterviewStatus.Rescheduled)
+                        && i.StartsAt < to && i.EndsAt > from && i.Id != exceptInterview)
             .Select(i => new { i.StartsAt, i.EndsAt, i.InterviewerId, i.Participants }).ToListAsync(ct);
         foreach (var h in holds.Where(h => (h.InterviewerId is { } x && users.Contains(x)) || ParticipantsOf(h.Participants).Any(users.Contains)))
         {
@@ -406,7 +510,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
                 continue;
             }
 
-            for (var start = cfg.DayStart.ToTimeSpan(); start + cfg.Length <= cfg.DayEnd.ToTimeSpan() && result.Count < count; start += cfg.Length)
+            for (var start = cfg.DayStart.ToTimeSpan(); start + cfg.Length <= cfg.DayEnd.ToTimeSpan() && result.Count < count; start += Step(cfg))
             {
                 var (lf, lt) = (TimeOnly.FromTimeSpan(start), TimeOnly.FromTimeSpan(start + cfg.Length));
                 if (from is { } wf && lf < wf || to is { } wt && lt > wt)
@@ -433,6 +537,11 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
     }
 
     private static DateTimeOffset Moment(DateTime local, TimeZoneInfo zone) => new(local, zone.GetUtcOffset(local));
+
+    /// <summary>Шаг сетки свободного времени: 30 минут (короткие собеседования — их длительность): после занятого 14:00–14:30 свободно с 14:30.</summary>
+    public const int SlotStepMinutes = 30;
+
+    public static TimeSpan Step(InterviewConfig cfg) => TimeSpan.FromMinutes(Math.Min(cfg.Minutes, SlotStepMinutes));
 
     private static bool WorkDay(InterviewConfig cfg, DateTime date) => cfg.Days.Contains(date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek);
 
@@ -516,6 +625,76 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         return new WishSlots(await ScanAsync(cfg, count, first, today.AddDays(cfg.HorizonDays), null, true, null, null, exceptInterview, skip, ct), false);
     }
 
+    /// <summary>
+    /// Время, которое назвал кандидат («завтра в 14:00»): свободно у интервьюера и участников вакансии — Exact. Нет — почему (busy — занято
+    /// другим собеседованием или событием, hours — вне часов собеседований, day_off — нерабочий день, soon — прошло или раньше срока записи) и
+    /// ближайшее свободное время не раньше названного: сначала в тот же день после занятого интервала (шаг 30 минут, длительность целиком
+    /// помещается до следующего собеседования и до конца рабочего дня), потом в следующие рабочие дни. Только день или промежуток —
+    /// первое свободное в нём. notAt — текущее время собеседования (при переносе не предлагается).
+    /// </summary>
+    public async Task<SlotSuggestion> NearestAsync(Guid vacancyId, SlotWish wish, Guid? exceptInterview, CancellationToken ct, DateTimeOffset? notAt = null)
+    {
+        var cfg = await ConfigAsync(vacancyId, ct);
+        var zone = cfg.Zone;
+        var now = clock.GetUtcNow();
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        var horizon = today.AddDays(cfg.HorizonDays);
+        var skip = notAt?.ToUniversalTime();
+        var day = wish.Date?.ToDateTime(TimeOnly.MinValue) ?? today;
+        if (wish.Time is { } time)
+        {
+            var local = day + time.ToTimeSpan();
+            if (wish.Date is null && Moment(local, zone) < now + TimeSpan.FromHours(cfg.NoticeHours))
+            {
+                local = local.AddDays(1); // «в 10:00», а сегодня уже поздно — завтра
+            }
+
+            var requested = Moment(local, zone);
+            if (await ExactAsync(cfg, local, exceptInterview, ct) is { } exact && exact.StartsAt != skip)
+            {
+                return new SlotSuggestion(exact, null, "free", requested.ToUniversalTime(), cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+            }
+
+            var (lf, lt) = (TimeOnly.FromDateTime(local), TimeOnly.FromDateTime(local + cfg.Length));
+            var reason = !WorkDay(cfg, local.Date) ? "day_off"
+                : lf < cfg.DayStart || lt > cfg.DayEnd || lt < lf ? "hours"
+                : requested < now + TimeSpan.FromHours(cfg.NoticeHours) || local.Date > horizon ? "soon"
+                : "busy";
+            if (reason == "busy")
+            {
+                // Занято именно собеседованием (а не встречей или перерывом) — кандидату так и скажем.
+                var (from, to) = (requested.ToUniversalTime(), (requested + cfg.Length).ToUniversalTime());
+                var overlapping = await db.Interviews.AsNoTracking()
+                    .Where(i => i.Id != exceptInterview && i.StartsAt < to && i.EndsAt > from
+                                && (i.Status == InterviewStatus.Confirmed || i.Status == InterviewStatus.Rescheduled || i.Status == InterviewStatus.Awaiting && i.HoldUntil > now))
+                    .Select(i => new { i.InterviewerId, i.Participants }).ToListAsync(ct);
+                if (overlapping.Any(i => i.InterviewerId is { } x && cfg.Users.Contains(x) || ParticipantsOf(i.Participants).Any(cfg.Users.Contains)))
+                {
+                    reason = "busy_interview";
+                }
+            }
+            var next = await ScanAsync(cfg, 1, local.Date, horizon, requested, false, null, null, exceptInterview, skip, ct);
+            if (next.Count == 0 && requested > now)
+            {
+                // После названного времени свободного нет до горизонта — ближайшее вообще.
+                next = await ScanAsync(cfg, 1, today, horizon, null, false, null, null, exceptInterview, skip, ct);
+            }
+
+            return new SlotSuggestion(null, next.FirstOrDefault(), reason, requested.ToUniversalTime(), cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+        }
+
+        var last = wish.DateTo?.ToDateTime(TimeOnly.MinValue) ?? day;
+        var inWindow = await ScanAsync(cfg, 1, day, last < day ? day : last, null, false, wish.From, wish.To, exceptInterview, skip, ct);
+        if (inWindow.Count > 0)
+        {
+            return new SlotSuggestion(null, inWindow[0], "window", null, cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+        }
+
+        var later = await ScanAsync(cfg, 1, day, horizon, null, false, null, null, exceptInterview, skip, ct);
+        return new SlotSuggestion(null, later.FirstOrDefault(), wish.Date is { } d && !WorkDay(cfg, d.ToDateTime(TimeOnly.MinValue)) ? "day_off" : "busy", null,
+            cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+    }
+
     // ---------- Приглашение ----------
 
     private async Task<CandidateApplication> ApplicationAsync(Guid applicationId, CancellationToken ct) =>
@@ -543,24 +722,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
 
         var cfg = await ConfigAsync(application.VacancyId, ct);
         var slots = offered ?? await FreeSlotsAsync(application.VacancyId, 3, cfg.HorizonDays, ct, after);
-        var interview = await CurrentAsync(applicationId, ct);
-        if (interview is null)
-        {
-            interview = new Interview
-            {
-                ApplicationId = applicationId,
-                CandidateId = application.CandidateId,
-                VacancyId = application.VacancyId,
-                Format = cfg.Format,
-                CreatedById = actorId,
-                InterviewerId = cfg.InterviewerId,
-                Participants = JsonSerializer.Serialize(cfg.Users, Json),
-                TimeZone = cfg.TimeZoneId,
-                Location = cfg.Format == "office" ? cfg.Address : null,
-                MeetingUrl = cfg.Format == "online" ? cfg.MeetingUrl : null,
-            };
-            db.Interviews.Add(interview);
-        }
+        var interview = await CurrentAsync(applicationId, ct) ?? NewProposal(application, cfg, actorId);
 
         interview.ProposedSlotsJson = JsonSerializer.Serialize(slots, Json);
         interview.UpdatedAt = clock.GetUtcNow();
@@ -580,6 +742,61 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         }
 
         return (interview, slots);
+    }
+
+    private Interview NewProposal(CandidateApplication application, InterviewConfig cfg, Guid? actorId)
+    {
+        var interview = new Interview
+        {
+            ApplicationId = application.Id,
+            CandidateId = application.CandidateId,
+            VacancyId = application.VacancyId,
+            Format = cfg.Format,
+            CreatedById = actorId,
+            InterviewerId = cfg.InterviewerId,
+            Participants = JsonSerializer.Serialize(cfg.Users, Json),
+            TimeZone = cfg.TimeZoneId,
+            Location = cfg.Format == "office" ? cfg.Address : null,
+            MeetingUrl = cfg.Format == "online" ? cfg.MeetingUrl : null,
+        };
+        db.Interviews.Add(interview);
+        return interview;
+    }
+
+    /// <summary>
+    /// AI пригласил и спросил кандидата, когда ему удобно (вариантов не показываем — время называет кандидат, система сверит с календарём):
+    /// предложение без вариантов, заявка — в «Собеседование». Свободного времени у интервьюеров нет вовсе — null и исключение «расписание»
+    /// (HR согласует сам). Уже назначенное собеседование — оно и возвращается.
+    /// </summary>
+    public async Task<Interview?> AskTimeAsync(Guid applicationId, CancellationToken ct)
+    {
+        var application = await ApplicationAsync(applicationId, ct);
+        if (RecruitmentRules.IsClosed(application.Stage))
+        {
+            throw new FieldValidationException("Отклик закрыт — собеседование не назначается.");
+        }
+
+        var cfg = await ConfigAsync(application.VacancyId, ct);
+        var current = await CurrentAsync(applicationId, ct);
+        if (current is not null && IsActive(current))
+        {
+            return current;
+        }
+
+        if ((await FreeSlotsAsync(application.VacancyId, 1, cfg.HorizonDays, ct)).Count == 0)
+        {
+            await exceptions.RaiseAsync("schedule", $"Нет свободного времени у интервьюеров вакансии «{application.Vacancy?.Title}» на ближайшие {cfg.HorizonDays} дн.",
+                application.CandidateId, application.VacancyId, dedupKey: $"schedule:{applicationId:N}", ct: ct);
+            return null;
+        }
+
+        var interview = current ?? NewProposal(application, cfg, null);
+        interview.ProposedSlotsJson = "[]";
+        interview.UpdatedAt = clock.GetUtcNow();
+        await Kanban.KanbanAutomation.TryMoveAsync(db, application, ApplicationStage.Interview, [ApplicationStage.New, ApplicationStage.Screening],
+            "Приглашение на собеседование: кандидата спросили, когда ему удобно", Kanban.StageSources.Ai, clock.GetUtcNow(), ct);
+        await SaveAsync(ct);
+        return interview;
     }
 
     public static IReadOnlyList<SlotView> Slots(Interview interview) =>
@@ -624,9 +841,22 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         if (conversation is not null && slots.Count > 0)
         {
             var lang = await LanguageAsync(interview.CandidateId, ct);
-            var text = $"{RecruiterTexts.Invitation(lang)}\n{SlotsText(slots, lang, interview.TimeZone)}\n{RecruiterTexts.ChooseNumber(lang)} {RecruiterTexts.SlotOptions(lang)}";
+            var place = await PlaceAsync(interview, ct);
+            var text = RecruiterTexts.WithMap(lang,
+                $"{RecruiterTexts.Invitation(lang)}\n{SlotsText(slots, lang, interview.TimeZone)}\n{RecruiterTexts.ChooseNumber(lang)} {RecruiterTexts.SlotOptions(lang)}",
+                place?.MapUrl);
+            var key = $"invite:{interview.Id:N}:{slots[0].StartsAt:yyyyMMddHHmm}";
+            var author = actorId is null ? "ai" : "user";
             await outbox.EnqueueAsync(new OutboxRequest(conversation.AccountId, conversation.PeerId, conversation.Id, TelegramDepartments.Hr, "interview", text,
-                $"invite:{interview.Id:N}:{slots[0].StartsAt:yyyyMMddHHmm}", actorId is null ? "ai" : "user", actorId), ct);
+                key, author, actorId), ct);
+
+            // Собеседование в офисе — следом точка офиса на карте (карточка места Telegram).
+            if (place is { Latitude: { } lat, Longitude: { } lon })
+            {
+                await outbox.EnqueueAsync(new OutboxRequest(conversation.AccountId, conversation.PeerId, conversation.Id, TelegramDepartments.Hr, "interview", string.Empty,
+                    $"{key}:location", author, actorId, NotBefore: clock.GetUtcNow().AddMilliseconds(1),
+                    Location: new TelegramLocation(lat, lon, RecruiterTexts.OfficeTitle(lang), place.Address)), ct);
+            }
         }
 
         await audit.LogAsync(actorId is null ? ActorType.Agent : ActorType.User, actorId?.ToString() ?? "recruiter", "recruitment.interview.invited", nameof(Interview),
@@ -1321,8 +1551,8 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
             }
 
             var lang = await LanguageAsync(interview.CandidateId, ct);
-            var text = RecruiterTexts.Reminder(lang, RecruiterTexts.At(Local(interview.StartsAt!.Value, interview.TimeZone)),
-                RecruiterTexts.Where(lang, interview.Format, interview.Location, interview.MeetingUrl));
+            var text = RecruiterTexts.WithMap(lang, RecruiterTexts.Reminder(lang, RecruiterTexts.At(Local(interview.StartsAt!.Value, interview.TimeZone)),
+                RecruiterTexts.Where(lang, interview.Format, interview.Location, interview.MeetingUrl)), (await PlaceAsync(interview, ct))?.MapUrl);
             await outbox.EnqueueAsync(new OutboxRequest(conversation.AccountId, conversation.PeerId, conversation.Id, TelegramDepartments.Hr, "reminder", text,
                 $"reminder:{interview.Id:N}:{interview.StartsAt:yyyyMMddHHmm}", "system"), ct);
             queued++;

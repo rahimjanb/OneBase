@@ -9,6 +9,8 @@ using OneBase.Application.Telegram.Routing;
 using OneBase.Domain.Audit;
 using OneBase.Domain.Recruitment;
 using OneBase.Domain.Telegram;
+using MapPoints = OneBase.Application.Telegram.MapPoints;
+using SafeText = OneBase.Application.Telegram.SafeText;
 
 namespace OneBase.Application.Recruitment;
 
@@ -32,10 +34,15 @@ public interface ICandidateScorer
 /// представляется, напоминание, ограничения) — в «Настройки → ИИ-агенты»: RecruiterAgentId и RecruiterEnabled — для ссылки и подсказки.
 /// </summary>
 public sealed record AiSettingsView(string InterviewDayStart, string InterviewDayEnd, int InterviewSlotMinutes, string InterviewDays, bool AutoScore, bool ReadScans,
-    Guid? RecruiterAgentId, bool RecruiterEnabled, bool AnalyzeResumes = true);
+    Guid? RecruiterAgentId, bool RecruiterEnabled, bool AnalyzeResumes = true, string? OfficeAddress = null, string? OfficeLocation = null,
+    string? OfficeMapUrl = null);
 
+/// <summary>
+/// OfficeAddress, OfficeLocation (координаты или полная ссылка из карт — точка для локации Telegram), OfficeMapUrl (ссылка на офис в картах, которую
+/// AI-рекрутер присылает кандидату; короткая тоже) — офис компании; null — не менять, пусто — убрать.
+/// </summary>
 public sealed record AiSettingsInput(string InterviewDayStart, string InterviewDayEnd, int InterviewSlotMinutes, string InterviewDays, bool AutoScore, bool ReadScans = true,
-    bool AnalyzeResumes = true);
+    bool AnalyzeResumes = true, string? OfficeAddress = null, string? OfficeLocation = null, string? OfficeMapUrl = null);
 
 /// <summary>Миссия вакансии: ведёт ли AI переписку, какой агент-рекрутер (null — по умолчанию), критерии оценки, вопросы отбора.</summary>
 public sealed record VacancyAiInput(bool AiRecruiter, string? Criteria, Guid? AgentId = null, string? ScreeningQuestions = null);
@@ -81,7 +88,8 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
         var s = await SettingsAsync(ct);
         var recruiter = await agents.RecruiterForAsync(null, null, ct);
         return new AiSettingsView(s.InterviewDayStart.ToString("HH:mm", CultureInfo.InvariantCulture), s.InterviewDayEnd.ToString("HH:mm", CultureInfo.InvariantCulture),
-            s.InterviewSlotMinutes, s.InterviewDays, s.AutoScore, s.ReadScans, recruiter?.Id, recruiter?.Enabled == true, s.AnalyzeResumes);
+            s.InterviewSlotMinutes, s.InterviewDays, s.AutoScore, s.ReadScans, recruiter?.Id, recruiter?.Enabled == true, s.AnalyzeResumes, s.OfficeAddress,
+            s is { OfficeLatitude: { } lat, OfficeLongitude: { } lon } ? MapPoints.Format(lat, lon) : null, s.OfficeMapUrl);
     }
 
     public async Task<AiSettingsView> SaveAiSettingsAsync(RecruitmentContext ctx, AiSettingsInput input, CancellationToken ct)
@@ -109,8 +117,40 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
             throw new FieldValidationException("Выберите хотя бы один день недели для собеседований.");
         }
 
+        var point = input.OfficeLocation is { } location && location.Trim().Length > 0
+            ? MapPoints.Parse(location) ?? throw new FieldValidationException(MapPoints.Hint)
+            : ((double Latitude, double Longitude)?)null;
+
+        var mapUrl = input.OfficeMapUrl?.Trim();
+        if (mapUrl is { Length: > 0 } && !(mapUrl.Length <= 500 && Uri.TryCreate(mapUrl, UriKind.Absolute, out var link) && link.Scheme == Uri.UriSchemeHttps
+                                          && !mapUrl.Any(char.IsWhiteSpace)))
+        {
+            throw new FieldValidationException("Ссылка на офис в картах — полный адрес https://… (например, «Поделиться» в Яндекс Картах).");
+        }
+
         var s = await SettingsAsync(ct);
         (s.InterviewDayStart, s.InterviewDayEnd, s.InterviewSlotMinutes) = (start, end, input.InterviewSlotMinutes);
+        if (input.OfficeAddress is { } address)
+        {
+            s.OfficeAddress = address.Trim() is { Length: > 0 } a ? SafeText.Cut(a, 300) : null;
+        }
+
+        if (input.OfficeLocation is not null)
+        {
+            (s.OfficeLatitude, s.OfficeLongitude) = (point?.Latitude, point?.Longitude);
+        }
+
+        if (mapUrl is not null)
+        {
+            s.OfficeMapUrl = mapUrl.Length > 0 ? mapUrl : null;
+
+            // Точки нет, а ссылка полная (координаты в ней) — точка из ссылки: по ней уходит локация Telegram.
+            if (s.OfficeLatitude is null && MapPoints.Parse(mapUrl) is { } fromLink)
+            {
+                (s.OfficeLatitude, s.OfficeLongitude) = (fromLink.Latitude, fromLink.Longitude);
+            }
+        }
+
         s.InterviewDays = string.Join(',', days);
         s.AutoScore = input.AutoScore;
         s.ReadScans = input.ReadScans;
@@ -119,7 +159,8 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
         s.UpdatedById = ctx.UserId;
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.ai.settings", nameof(RecruitmentSettings), "1",
-            new { s.AutoScore, s.ReadScans, s.AnalyzeResumes, s.InterviewSlotMinutes }, ct);
+            new { s.AutoScore, s.ReadScans, s.AnalyzeResumes, s.InterviewSlotMinutes, office = s.OfficeAddress, officePoint = s.OfficeLatitude is not null,
+                officeMap = s.OfficeMapUrl }, ct);
         return await AiSettingsAsync(ctx, ct);
     }
 

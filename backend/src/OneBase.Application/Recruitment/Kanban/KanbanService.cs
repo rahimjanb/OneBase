@@ -237,6 +237,7 @@ public sealed partial class KanbanService(
             {
                 a.Id, a.CandidateId, Name = a.Candidate!.FullName, a.VacancyId, Vacancy = a.Vacancy!.Title, a.Source, a.Stage, a.CreatedAt, a.StageChangedAt,
                 LastActivity = a.Candidate.LastActivityAt, Owner = a.AssignedToId ?? a.Vacancy.RecruiterId, a.AutoMovesOff, a.CloseReason, a.RejectReason,
+                AvatarAt = a.Candidate.AvatarKey != null ? a.Candidate.AvatarUpdatedAt ?? a.Candidate.CreatedAt : (DateTimeOffset?)null, a.Candidate.City,
             })
             .ToListAsync(ct);
         var candidateIds = rows.Select(r => r.CandidateId).Distinct().ToList();
@@ -308,7 +309,7 @@ public sealed partial class KanbanService(
                 internships.FirstOrDefault(i => i.ApplicationId == r.Id)?.EndOn,
                 RecruitmentRules.IsClosed(r.Stage) && r.Stage != ApplicationStage.Hired ? KanbanRules.ReasonLabel(r.CloseReason) ?? r.RejectReason : null,
                 RecruitmentRules.IsClosed(r.Stage) && r.Stage != ApplicationStage.Hired ? sources.GetValueOrDefault(r.Id) : null,
-                needHr.Contains(r.CandidateId), ctx.CanManage ? Moves(r.Stage) : []);
+                needHr.Contains(r.CandidateId), ctx.CanManage ? Moves(r.Stage) : [], r.AvatarAt, r.City);
         }
 
         return result;

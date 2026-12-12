@@ -92,5 +92,15 @@ public class TelegramOutgoingMessage : Entity
     public string? FileContentType { get; set; }
     public long? FileSize { get; set; }
 
+    /// <summary>
+    /// Точка на карте (место: название, адрес): в Telegram уходит карточкой места, а Text такого сообщения — строка для истории переписки
+    /// («📍 Офис — адрес · на карте»), сама она не отправляется.
+    /// </summary>
+    public double? LocationLatitude { get; set; }
+
+    public double? LocationLongitude { get; set; }
+    public string? LocationTitle { get; set; }
+    public string? LocationAddress { get; set; }
+
     public Guid? CreatedById { get; set; }
 }

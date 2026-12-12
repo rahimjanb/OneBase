@@ -401,6 +401,25 @@ internal sealed class WTelegramGateway(
                 ids.Add(sent.id);
                 reply = 0;
             }
+
+            // Точка на карте — отдельным сообщением после текста: с названием или адресом — карточка места (venue), иначе просто точка.
+            if (message.Location is { } location)
+            {
+                var point = new InputGeoPoint { lat = location.Latitude, lon = location.Longitude };
+                InputMedia media = string.IsNullOrWhiteSpace(location.Title) && string.IsNullOrWhiteSpace(location.Address)
+                    ? new InputMediaGeoPoint { geo_point = point }
+                    : new InputMediaVenue
+                    {
+                        geo_point = point,
+                        title = location.Title ?? string.Empty,
+                        address = location.Address ?? string.Empty,
+                        provider = string.Empty,
+                        venue_id = string.Empty,
+                        venue_type = string.Empty,
+                    };
+                var sent = await SendLimited(client.SendMessageAsync(input, string.Empty, media, reply));
+                ids.Add(sent.id);
+            }
         }
         catch (RpcException ex)
         {
@@ -446,6 +465,42 @@ internal sealed class WTelegramGateway(
             session.Documents.TryRemove((peerId, messageId), out _);
             session.Photos.TryRemove((peerId, messageId), out _);
             return buffer.ToArray();
+        }
+        catch (RpcException ex)
+        {
+            throw Map(ex);
+        }
+    }
+
+    /// <summary>
+    /// Фото профиля пользователя: пользователь — из памяти приёма (там его фото), иначе запросом по ID и access_hash. Скачивается маленький
+    /// вариант (аватар), только если фото сменилось. Фото скрыто настройками приватности — для нас его нет.
+    /// </summary>
+    public async Task<TelegramProfilePhoto?> ProfilePhotoAsync(Guid accountId, TelegramPeerRef user, long? knownPhotoId, CancellationToken ct = default)
+    {
+        var session = await LockedAsync(accountId, () => ConnectedAsync(accountId, ct));
+        try
+        {
+            var u = session.Manager?.Users.GetValueOrDefault(user.PeerId);
+            if (u is null || u.flags.HasFlag(User.Flags.min))
+            {
+                var users = await Limited(session.Client.Users_GetUsers(new InputUser(user.PeerId, user.AccessHash)), CallTimeout);
+                u = users.OfType<User>().FirstOrDefault() ?? u;
+            }
+
+            if (u?.photo is not UserProfilePhoto photo)
+            {
+                return null;
+            }
+
+            if (knownPhotoId == photo.photo_id)
+            {
+                return new TelegramProfilePhoto(photo.photo_id, []);
+            }
+
+            using var buffer = new MemoryStream();
+            await Limited(session.Client.DownloadProfilePhotoAsync(u, buffer, big: false), SendTimeout);
+            return new TelegramProfilePhoto(photo.photo_id, buffer.ToArray());
         }
         catch (RpcException ex)
         {
@@ -665,7 +720,10 @@ internal sealed class WTelegramGateway(
             if (m.media is MessageMediaDocument { document: Document document })
             {
                 session.Documents[(peer.PeerId, m.id)] = document;
-                file = new TelegramIncomingFile(document.Filename ?? "file", document.mime_type, document.size);
+                // Голосовое (запись микрофона): имени файла у него нет — подбор не читает его как резюме, а расшифровывает.
+                file = document.attributes?.OfType<DocumentAttributeAudio>().FirstOrDefault(a => a.flags.HasFlag(DocumentAttributeAudio.Flags.voice)) is { } voice
+                    ? new TelegramIncomingFile($"voice_{m.id}.ogg", document.mime_type ?? "audio/ogg", document.size, true, Convert.ToInt32(voice.duration))
+                    : new TelegramIncomingFile(document.Filename ?? "file", document.mime_type, document.size);
                 if (session.Documents.Count > 200)
                 {
                     foreach (var old in session.Documents.Keys.Take(50).ToList())
@@ -704,7 +762,15 @@ internal sealed class WTelegramGateway(
                 file,
                 NotPerson(from ?? (m.peer_id is PeerUser ? chat as User : null), fromId),
                 ReplyTo(m),
-                photoFile));
+                photoFile,
+                Styles(m.entities),
+                m.media switch
+                {
+                    MessageMediaVenue { geo: GeoPoint g } v => new TelegramLocation(g.lat, g.lon, v.title, v.address),
+                    MessageMediaGeoLive { geo: GeoPoint g } => new TelegramLocation(g.lat, g.lon),
+                    MessageMediaGeo { geo: GeoPoint g } => new TelegramLocation(g.lat, g.lon),
+                    _ => null,
+                }));
             ScheduleStateSave(session);
             await TouchAsync(session);
         }
@@ -712,6 +778,35 @@ internal sealed class WTelegramGateway(
         {
             logger.LogWarning(ex, "Telegram {Account}: входящее не обработано", session.AccountId);
         }
+    }
+
+    /// <summary>Форматирование текста (жирный, курсив, зачёркнутый, код, ссылка под текстом); остальное — не форматирование (упоминания, emoji).</summary>
+    private static IReadOnlyList<TelegramTextStyle>? Styles(MessageEntity[]? entities)
+    {
+        if (entities is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var list = new List<TelegramTextStyle>();
+        foreach (var e in entities)
+        {
+            var type = e switch
+            {
+                MessageEntityBold => "bold",
+                MessageEntityItalic => "italic",
+                MessageEntityStrike => "strike",
+                MessageEntityCode or MessageEntityPre => "code",
+                MessageEntityTextUrl => "url",
+                _ => null,
+            };
+            if (type is not null)
+            {
+                list.Add(new TelegramTextStyle(type, e.offset, e.length, (e as MessageEntityTextUrl)?.url));
+            }
+        }
+
+        return list.Count == 0 ? null : list;
     }
 
     /// <summary>Размер самого большого варианта фото, байт (0 — неизвестен).</summary>

@@ -48,7 +48,9 @@ public sealed record KanbanCard(
     string? Reason,
     string? ReasonSource,
     bool NeedsHr,
-    IReadOnlyList<string> Moves);
+    IReadOnlyList<string> Moves,
+    DateTimeOffset? AvatarAt = null,
+    string? City = null);
 
 public sealed record KanbanColumnView(string Key, string Title, int Total, IReadOnlyList<KanbanCard> Cards);
 

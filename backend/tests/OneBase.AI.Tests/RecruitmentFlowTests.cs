@@ -605,13 +605,17 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
         Assert.Equal("Здравствуйте! Сколько лет Вы работаете водителем?", (await QueuedAsync(db))[^1]); // «Вы» — с большой буквы
         Assert.DoesNotContain(await QueuedAsync(db), t => t.Contains("Согласен"));
 
-        // Модель решила пригласить — варианты времени из календаря (а не от модели); выбор «1» — запись и событие календаря.
-        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"propose_interview\",\"message\":\"Вы нам подходите!\",\"notes\":\"Опыт 5 лет, ждёт 7 млн\"}");
+        // Квалификация пройдена, модель решила пригласить — время не называет: спрашивает, когда удобно; кандидат называет время — запись
+        // по календарю (без модели) и событие календаря.
+        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"propose_interview\",\"message\":\"Вы нам подходите!\",\"notes\":\"Опыт 5 лет, ждёт 7 млн\"," +
+                                            HrHarness.QualifiedFacts + "}");
         await DeliverAsync(Msg(account, 4, "5 лет, категория C, хочу 7 млн"));
-        Assert.Contains("1) ", (await QueuedAsync(db))[^1]);
+        Assert.Contains(RecruiterTexts.AskTime(CandidateLang.Ru), (await QueuedAsync(db))[^1]);
         Assert.Contains("AI: Опыт 5 лет", (await db.Candidates.AsNoTracking().SingleAsync()).Notes);
         var callsBefore = fixture.Gateway.Calls.Count;
-        await DeliverAsync(Msg(account, 5, "1"));
+        var free = (await sp.GetRequiredService<InterviewService>().FreeSlotsAsync(vacancyId, 1, 14, default)).Single();
+        var local = InterviewService.Local(free.StartsAt, null);
+        await DeliverAsync(Msg(account, 5, $"Давайте {local:dd.MM} в {local:HH:mm}"));
         Assert.Equal(callsBefore, fixture.Gateway.Calls.Count); // выбор времени — без модели
         var interview = await db.Interviews.AsNoTracking().SingleAsync();
         Assert.Equal(InterviewStatus.Confirmed, interview.Status);
@@ -682,9 +686,9 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
         Assert.Contains("оператор call-центра", (await QueuedAsync(db))[^1]);
         Assert.False(await db.CandidateApplications.AnyAsync());
 
-        // Кандидат выбрал — модель вернула код вакансии, кандидат записан на неё.
+        // Кандидат выбрал — модель вернула код вакансии и подтверждённый интерес, кандидат записан на неё.
         fixture.Gateway.Script.Enqueue(_ =>
-            $"{{\"action\":\"reply\",\"messages\":[\"Отлично! Какой график вам удобен?\"],\"vacancy\":\"V{numbers[operatorVacancy.Id]}\"}}");
+            $"{{\"action\":\"reply\",\"messages\":[\"Отлично! Какой график вам удобен?\"],\"vacancy\":\"V{numbers[operatorVacancy.Id]}\",\"facts\":{{\"interest\":\"да, хочет оператором\"}}}}");
         await DeliverAsync(Msg(account, 4, "Да, хочу оператором"));
         Assert.Equal(operatorVacancy.Id, (await db.CandidateApplications.AsNoTracking().SingleAsync()).VacancyId);
 

@@ -57,6 +57,8 @@ public sealed class FakeTelegram : ITelegramGateway
         Sessions.Clear();
         Files.Clear();
         Users.Clear();
+        ProfilePhotos.Clear();
+        PhotoDownloads = 0;
         _step.Clear();
     }
 
@@ -151,6 +153,28 @@ public sealed class FakeTelegram : ITelegramGateway
 
     public Task<byte[]?> DownloadAsync(Guid accountId, long peerId, int messageId, CancellationToken ct = default) =>
         Task.FromResult(Files.GetValueOrDefault((peerId, messageId)));
+
+    /// <summary>Фото профиля пользователей Telegram (ID пользователя → фото; нет — фото нет).</summary>
+    public Dictionary<long, TelegramProfilePhoto> ProfilePhotos { get; } = [];
+
+    /// <summary>Сколько раз фото профиля скачивалось (то же фото — не скачивается).</summary>
+    public int PhotoDownloads { get; private set; }
+
+    public Task<TelegramProfilePhoto?> ProfilePhotoAsync(Guid accountId, TelegramPeerRef user, long? knownPhotoId, CancellationToken ct = default)
+    {
+        if (!ProfilePhotos.TryGetValue(user.PeerId, out var photo))
+        {
+            return Task.FromResult<TelegramProfilePhoto?>(null);
+        }
+
+        if (knownPhotoId == photo.PhotoId)
+        {
+            return Task.FromResult<TelegramProfilePhoto?>(photo with { Jpeg = [] });
+        }
+
+        PhotoDownloads++;
+        return Task.FromResult<TelegramProfilePhoto?>(photo);
+    }
 
     public Task<TelegramResolvedUser?> ResolveUsernameAsync(Guid accountId, string username, CancellationToken ct = default) =>
         Task.FromResult(Users.GetValueOrDefault(username));

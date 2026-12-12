@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using OneBase.AI.Consultant;
 using OneBase.AI.DataManager;
@@ -189,6 +190,33 @@ public sealed class FakeLinko : HttpMessageHandler
 }
 
 /// <summary>
+/// Подставное распознавание речи: текст записи — Transcript (по байтам записи); Unavailable — как без ключа OpenAI; Calls — сколько раз вызывали.
+/// </summary>
+public sealed class FakeSpeech : OneBase.Application.Recruitment.Telegram.ICandidateSpeech
+{
+    public Func<byte[], string> Transcript { get; set; } = audio => Encoding.UTF8.GetString(audio);
+
+    public string? Unavailable { get; set; }
+
+    public List<(string Mime, OneBase.Application.Recruitment.CandidateLang? Language)> Calls { get; } = [];
+
+    public void Reset()
+    {
+        Transcript = audio => Encoding.UTF8.GetString(audio);
+        Unavailable = null;
+        Calls.Clear();
+    }
+
+    public Task<string> TranscribeAsync(byte[] audio, string mimeType, OneBase.Application.Recruitment.CandidateLang? language, Guid conversationId, CancellationToken ct)
+    {
+        Calls.Add((mimeType, language));
+        return Unavailable is { } reason
+            ? throw new OneBase.Application.Recruitment.Telegram.SpeechUnavailableException(reason)
+            : Task.FromResult(Transcript(audio));
+    }
+}
+
+/// <summary>
 /// Подставной AI Gateway: ответы — из Script (по сообщениям запроса), все запросы — в Calls. Без ответа в Script — как ИИ без ключа
 /// (LlmNotConfiguredException), так что остальные тесты ведут себя как с ненастроенным ИИ.
 /// </summary>
@@ -241,6 +269,8 @@ public sealed class DataManagerDb : IAsyncLifetime
     public FakeVerifix Verifix { get; } = new();
     public FakeGateway Gateway { get; } = new();
     public FakeTelegram Telegram { get; } = new();
+
+    public FakeSpeech Speech { get; } = new();
     public FakeConsultant Consultant { get; } = new();
     public TestClock Clock { get; } = new();
     public Guid AdminId { get; private set; }
@@ -293,6 +323,9 @@ public sealed class DataManagerDb : IAsyncLifetime
         services.AddSingleton<OneBase.AI.Gateway.IAiGateway>(Gateway);
         // Telegram и консультант — подставные: без сети и настоящих отправок.
         services.AddSingleton<OneBase.Application.Telegram.ITelegramGateway>(Telegram);
+        // Распознавание голосовых кандидатов — подставное (без OpenAI).
+        services.RemoveAll<OneBase.Application.Recruitment.Telegram.ICandidateSpeech>();
+        services.AddSingleton<OneBase.Application.Recruitment.Telegram.ICandidateSpeech>(Speech);
         services.AddScoped<OneBase.AI.Consultant.IConsultantEngine>(_ => Consultant);
         services.AddHttpClient<OneBase.Infrastructure.Linko.LinkoClient>().ConfigurePrimaryHttpMessageHandler(() => Linko);
         services.AddHttpClient<OneBase.Infrastructure.Hr.VerifixClient>().ConfigurePrimaryHttpMessageHandler(() => Verifix);
@@ -401,6 +434,7 @@ public sealed class DataManagerDb : IAsyncLifetime
         await db.TelegramLinkCodes.ExecuteDeleteAsync();
         await db.AiReports.ExecuteDeleteAsync();
         Telegram.Reset();
+        Speech.Reset();
         Consultant.Turns.Clear();
         Consultant.Answer = null;
         Model.Script.Clear();

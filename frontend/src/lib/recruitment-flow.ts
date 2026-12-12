@@ -211,6 +211,8 @@ export type InterviewSettings = {
   timeZone: string | null;
   inviteMinScore: number | null;
   instructions: string | null;
+  /** Точка на карте места собеседования вакансии: «41.311081, 69.240562»; при сохранении — координаты или ссылка из карт, пусто — убрать. */
+  location: string | null;
   effectiveInterviewerId: string | null;
   effectiveDuration: number;
   effectiveDays: string;
@@ -220,6 +222,9 @@ export type InterviewSettings = {
   effectiveHorizon: number;
   effectiveFormat: string;
   effectiveTimeZone: string;
+  /** Что действует: адрес вакансии или офиса компании и точка (своя или офиса, если адрес тот же). */
+  effectiveAddress: string | null;
+  effectiveLocation: string | null;
 };
 
 export const interviewViews: [string, string][] = [
@@ -277,7 +282,13 @@ export type AiSettings = {
   analyzeResumes: boolean;
   recruiterAgentId: string | null;
   recruiterEnabled: boolean;
+  /** Офис компании: адрес и точка на карте — AI-рекрутер отправляет её кандидату, когда спрашивают, где офис. */
+  officeAddress: string | null;
+  officeLocation: string | null;
+  /** Ссылка на офис в картах (короткая тоже) — AI-рекрутер присылает её текстом: где офис, приглашение на собеседование. */
+  officeMapUrl: string | null;
 };
+
 
 export type Analytics = {
   vacancies: { vacancyId: string; code: string; title: string; status: string; total: number; stages: Record<Stage, number>; interviews: number; hired: number; daysToHire: number | null }[];

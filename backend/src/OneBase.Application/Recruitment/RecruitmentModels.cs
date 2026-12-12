@@ -289,7 +289,8 @@ public sealed record CandidateCard(
     IReadOnlyList<DuplicateView> Duplicates,
     CandidateLanguageView? LanguageInfo = null,
     CandidateContactControlView? ContactControl = null,
-    IReadOnlyList<IntentEventView>? Intents = null);
+    IReadOnlyList<IntentEventView>? Intents = null,
+    DateTimeOffset? AvatarAt = null);
 
 /// <summary>Запрет связи (DO_NOT_CONTACT) и пауза по просьбе кандидата — для карточки и экрана диалогов.</summary>
 public sealed record CandidateContactControlView(bool DoNotContact, DateTimeOffset? Since, string? Reason, string? Source, DateTimeOffset? PausedUntil, string? PauseReason);

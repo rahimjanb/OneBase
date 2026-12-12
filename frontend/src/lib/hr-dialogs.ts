@@ -32,7 +32,12 @@ export type DialogRow = {
   lastAt: string | null;
   unread: number;
   handoffReason: string | null;
+  /** Фото профиля Telegram есть — версия (время обновления) для адреса картинки; null — инициалы. */
+  avatarAt?: string | null;
 };
+
+/** Голосовое сообщение кандидата: запись (прослушать), длительность, расшифровка (Pending, Done, Empty, Failed). */
+export type DialogVoice = { id: string; duration: number | null; status: "Pending" | "Done" | "Empty" | "Failed"; hasAudio: boolean; error: string | null };
 
 export type DialogItem = {
   kind: "candidate" | "ai" | "auto" | "hr" | "system";
@@ -45,6 +50,7 @@ export type DialogItem = {
   outgoingId: string | null;
   attachment: { fileName: string; size: number | null; resumeId: string | null; image: boolean; canPreview: boolean } | null;
   event: "handoff_to_hr" | "hr_took_over" | "returned_to_ai" | "interview_scheduled" | null;
+  voice?: DialogVoice | null;
 };
 
 export type DialogCandidate = {
@@ -68,6 +74,7 @@ export type DialogCandidate = {
   doNotContact?: boolean;
   /** Пауза по просьбе кандидата — до этой даты без автоматических напоминаний. */
   pausedUntil?: string | null;
+  avatarAt?: string | null;
 };
 
 export type Dialog = {
@@ -119,3 +126,10 @@ export const dialogsApi = {
 
 export const DIALOGS_PATH = "/hr/recruitment/telegram";
 export const dialogPath = (id: string) => `${DIALOGS_PATH}/${id}`;
+
+/** Фото профиля Telegram кандидата (версия в адресе — новое фото не берётся из кэша браузера); нет фото — null. */
+export const avatarUrl = (candidateId: string | null | undefined, avatarAt: string | null | undefined) =>
+  candidateId && avatarAt ? `/bff/api/hr/recruitment/candidates/${candidateId}/avatar?v=${encodeURIComponent(avatarAt)}` : null;
+
+/** Запись голосового сообщения кандидата — прослушать в переписке. */
+export const voiceUrl = (voiceId: string) => `/bff/api/hr/recruitment/voice/${voiceId}`;

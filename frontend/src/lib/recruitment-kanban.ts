@@ -50,6 +50,9 @@ export type KanbanCard = {
   reasonSource: string | null;
   needsHr: boolean;
   moves: ColumnKey[];
+  /** Фото профиля Telegram (версия для адреса картинки); null — инициалы. */
+  avatarAt?: string | null;
+  city?: string | null;
 };
 
 export type KanbanColumn = { key: ColumnKey; title: string; total: number; cards: KanbanCard[] };

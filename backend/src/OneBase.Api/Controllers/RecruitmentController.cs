@@ -172,6 +172,35 @@ public sealed class RecruitmentController(RecruitmentService recruitment, Contac
         return File(buffer, file.ContentType);
     }
 
+    /// <summary>Фото профиля Telegram кандидата (аватар). Кэш браузера — по версии в адресе (?v=время обновления), личные данные — private.</summary>
+    [HttpGet("candidates/{id:guid}/avatar")]
+    public async Task<IActionResult> Avatar(Guid id, [FromServices] CandidateMediaService media, CancellationToken ct)
+    {
+        var (content, type) = await media.AvatarAsync(await ContextAsync(ct), id, ct);
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.CacheControl = "private, max-age=86400";
+        return File(content, type);
+    }
+
+    /// <summary>Запись голосового сообщения кандидата — прослушать в переписке (без кэширования).</summary>
+    [HttpGet("voice/{id:guid}")]
+    public async Task<IActionResult> Voice(Guid id, [FromServices] CandidateMediaService media, CancellationToken ct)
+    {
+        var (content, type) = await media.VoiceAsync(await ContextAsync(ct), id, ct);
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.CacheControl = "private, no-store";
+        return File(content, type, enableRangeProcessing: true);
+    }
+
+    /// <summary>
+    /// Квалификация кандидата AI-рекрутером: факты о человеке, проверка по каждой заявке (что выяснено, чего не хватает, готов ли к
+    /// приглашению) и резюме, собранное из переписки.
+    /// </summary>
+    [HttpGet("candidates/{id:guid}/qualification")]
+    public async Task<OneBase.Application.Recruitment.Qualification.CandidateQualificationView> Qualification(Guid id,
+        [FromServices] OneBase.Application.Recruitment.Qualification.QualificationService qualification, CancellationToken ct) =>
+        await qualification.ViewAsync(await ContextAsync(ct), id, ct);
+
     [HttpDelete("resumes/{id:guid}")]
     public async Task<CandidateCard> DeleteResume(Guid id, CancellationToken ct) => await recruitment.DeleteResumeAsync(await ContextAsync(ct), id, ct);
 

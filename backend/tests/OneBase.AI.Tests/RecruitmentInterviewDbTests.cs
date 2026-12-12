@@ -89,23 +89,24 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         using var _ = scope;
         var chat = await CandidateAsync(db, vacancy);
 
-        // 17. Модель решила пригласить; оценки нет — система оценивает (77 ≥ 70) и предлагает время из календаря, а не модель.
-        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"propose_interview\",\"messages\":[\"Ваш опыт нам подходит!\"]}");
+        // 17. Квалификация пройдена (факты переписки), модель решила пригласить; оценки нет — система оценивает (77 ≥ 70). Время не
+        // предлагается списком: кандидата спрашивают, когда ему удобно.
+        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"propose_interview\",\"messages\":[\"Ваш опыт нам подходит!\"]," + HrHarness.QualifiedFacts + "}");
         fixture.Gateway.Script.Enqueue(_ => Score(9, 9));
         await _hr.SayAsync(chat, "5 лет вожу грузовик, категория C");
         var invitation = (await HrHarness.SentAsync(db, chat))[^1];
         Assert.Contains("Ваш опыт нам подходит!", invitation);
-        Assert.Contains("1) пн 16.11, 10:00\n2) вт 17.11, 10:00\n3) ср 18.11, 10:00", invitation);
-        Assert.Contains("другое время", invitation);
+        Assert.Contains(RecruiterTexts.AskTime(CandidateLang.Ru), invitation);
+        Assert.DoesNotContain("1) ", invitation);
         var app = await ApplicationOf(db, chat);
         var proposed = await db.Interviews.AsNoTracking().SingleAsync(i => i.ApplicationId == app.Id);
         // 20. Предложено — не собеседование: события календаря нет, время не занято.
         Assert.Equal((InterviewStatus.Proposed, (Guid?)null), (proposed.Status, proposed.CalendarEventId));
         Assert.Empty(await db.CalendarEvents.AsNoTracking().ToListAsync());
 
-        // 18. Выбор «2» — без модели: запись, событие календаря, этап «Собеседование».
+        // 18. Кандидат сам называет время («завтра в 10:00») — без модели: свободно у интервьюера — запись, событие календаря, этап «Собеседование».
         var calls = fixture.Gateway.Calls.Count;
-        await _hr.SayAsync(chat, "2");
+        await _hr.SayAsync(chat, "Завтра в 10:00 удобно");
         Assert.Equal(calls, fixture.Gateway.Calls.Count);
         Assert.Contains("собеседование назначено на 17.11 10:00", (await HrHarness.SentAsync(db, chat))[^1]);
         Assert.Contains("ул. Навои, 1", (await HrHarness.SentAsync(db, chat))[^1]);
@@ -159,7 +160,7 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         var (scope, db, vacancy) = await StartAsync();
         using var _ = scope;
         var chat = await CandidateAsync(db, vacancy);
-        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"propose_interview\",\"messages\":[\"Приглашаем!\"]}");
+        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"propose_interview\",\"messages\":[\"Приглашаем!\"]," + HrHarness.QualifiedFacts + "}");
         fixture.Gateway.Script.Enqueue(_ => Score(3, 4));
         await _hr.SayAsync(chat, "Опыта почти нет, права категории B");
         Assert.Equal(RecruiterTexts.PassToColleagues(CandidateLang.Ru), (await HrHarness.SentAsync(db, chat))[^1]);
@@ -302,7 +303,8 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         fixture.Gateway.Script.Enqueue(m =>
         {
             Assert.Contains("заполни wish", m[0].Content);
-            return "{\"action\":\"propose_interview\",\"messages\":[\"Отлично, приглашаем!\"],\"wish\":{\"date\":\"2026-11-17\",\"time\":\"10:00\"}}";
+            return "{\"action\":\"propose_interview\",\"messages\":[\"Отлично, приглашаем!\"],\"wish\":{\"date\":\"2026-11-17\",\"time\":\"10:00\"}," +
+                   HrHarness.QualifiedFacts + "}";
         });
         fixture.Gateway.Script.Enqueue(_ => Score(9, 9));
         await _hr.SayAsync(chat, "5 лет, категория C. Можно во вторник в 10?");
@@ -311,30 +313,31 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         Assert.Contains("собеседование назначено на 17.11 10:00", (await HrHarness.SentAsync(db, chat))[^1]);
         var eventId = booked.CalendarEventId!.Value;
 
-        // «Перенесите на четверг в 10:00» — названо время: не «следующие варианты» без модели, а пожелание; свободно — перенос того же события.
-        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"other_time\",\"messages\":[\"Сейчас посмотрю\"],\"wish\":{\"date\":\"2026-11-19\",\"time\":\"10:00\"}}");
+        // «Перенесите на четверг в 10:00» — названы день и время: разбор без модели, сверка с календарём; свободно — перенос того же события.
+        var modelCalls = fixture.Gateway.Calls.Count;
         await _hr.SayAsync(chat, "Можно перенести на четверг в 10:00?");
+        Assert.Equal(modelCalls, fixture.Gateway.Calls.Count);
         var moved = await db.Interviews.AsNoTracking().SingleAsync();
         Assert.Equal((InterviewStatus.Rescheduled, CandidateConfirmation.Confirmed, Local(19, 10)), (moved.Status, moved.CandidateConfirmation, moved.StartsAt));
         Assert.Equal(Local(19, 10), (await db.CalendarEvents.AsNoTracking().SingleAsync(e => e.Id == eventId)).StartsAt);
         Assert.Contains("собеседование назначено на 19.11 10:00", (await HrHarness.SentAsync(db, chat))[^1]);
 
-        // Четверг 11:00 занят планёркой — ближайшее свободное (текущее время не предлагается); назначенное в силе, пока кандидат не выбрал.
-        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"other_time\",\"messages\":[],\"wish\":{\"date\":\"2026-11-19\",\"time\":\"11:00\"}}");
-        await _hr.SayAsync(chat, "А в четверг в 11:00 получится?");
+        // Четверг 11:00 занят планёркой — ближайшее свободное после него (11:00–12:00 занято, 12–13 перерыв — пятница 10:00) одним предложением
+        // с вопросом «удобно?»; назначенное в силе, пока кандидат не согласился.
+        await _hr.SayAsync(chat, "А в четверг в 11 получится?");
+        Assert.Equal(modelCalls, fixture.Gateway.Calls.Count);
         var offer = (await HrHarness.SentAsync(db, chat))[^1];
-        Assert.StartsWith(RecruiterTexts.WishBusy(CandidateLang.Ru), offer);
-        Assert.Contains("1) пт 20.11, 10:00\n2) пн 23.11, 10:00\n3) вт 24.11, 10:00", offer);
+        Assert.Equal("К сожалению, 11:00 уже занято. Могу предложить Вам пт 20.11 в 10:00. Вам будет удобно?", offer);
         Assert.Equal(Local(19, 10), (await db.Interviews.AsNoTracking().SingleAsync()).StartsAt);
-        await _hr.SayAsync(chat, "2");
-        Assert.Equal(Local(23, 10), (await db.Interviews.AsNoTracking().SingleAsync()).StartsAt);
-        Assert.Equal(Local(23, 10), (await db.CalendarEvents.AsNoTracking().SingleAsync(e => e.Id == eventId)).StartsAt);
+        await _hr.SayAsync(chat, "да");
+        Assert.Equal(Local(20, 10), (await db.Interviews.AsNoTracking().SingleAsync()).StartsAt);
+        Assert.Equal(Local(20, 10), (await db.CalendarEvents.AsNoTracking().SingleAsync(e => e.Id == eventId)).StartsAt);
 
         // Промежуток («в пятницу ближе к обеду») — свободное время в нём (перерыв 12–13 не предлагается).
         fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"other_time\",\"messages\":[],\"wish\":{\"date\":\"2026-11-20\",\"from\":\"11:00\",\"to\":\"13:00\"}}");
         await _hr.SayAsync(chat, "А в пятницу ближе к обеду?");
-        Assert.Equal($"{RecruiterTexts.WishSlots(CandidateLang.Ru)}\n1) пт 20.11, 11:00", (await HrHarness.SentAsync(db, chat))[^1].Split("\n" + RecruiterTexts.ChooseNumber(CandidateLang.Ru))[0]);
-        await _hr.SayAsync(chat, "1");
+        Assert.Equal("Могу предложить Вам пт 20.11 в 11:00. Вам будет удобно?", (await HrHarness.SentAsync(db, chat))[^1]);
+        await _hr.SayAsync(chat, "Да, удобно");
         Assert.Equal(Local(20, 11), (await db.Interviews.AsNoTracking().SingleAsync()).StartsAt);
         Assert.Equal(1, await db.CalendarEvents.CountAsync(e => e.Id == eventId));
 

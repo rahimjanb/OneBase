@@ -1,5 +1,7 @@
 "use client";
 
+import { avatarUrl } from "@/lib/hr-dialogs";
+import { Avatar } from "../dialogs/parts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -24,7 +26,7 @@ import {
   type UnsortedItem,
 } from "@/lib/recruitment-kanban";
 import { InternshipDialog, InternshipResultDialog, InviteDialog, OfferDialog, OfferResponseDialog, RejectDialog, ReopenDialog } from "./KanbanForms";
-import { KanbanPanel, initials, scoreTone, type PanelAction } from "./KanbanPanel";
+import { KanbanPanel, scoreTone, type PanelAction } from "./KanbanPanel";
 
 /*
  * HR → Подбор → Kanban. Сверху — поиск, быстрые представления, фильтры, показатели и «Неразобранные»; ниже — девять колонок (горизонтальная
@@ -298,7 +300,7 @@ function CardView({ card, draggable, onOpen, onDragStart, onDragEnd }: { card: K
       className={`group relative cursor-pointer rounded-lg border border-line bg-surface p-2.5 text-left shadow-sm transition hover:border-accent/50 hover:shadow ${draggable ? "active:cursor-grabbing" : ""}`}
     >
       <div className="flex items-start gap-2">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong">{initials(card.name)}</div>
+        <Avatar id={card.candidateId} name={card.name} size={32} src={avatarUrl(card.candidateId, card.avatarAt)} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1">
             <span className="truncate text-sm font-semibold text-ink">{card.name}</span>

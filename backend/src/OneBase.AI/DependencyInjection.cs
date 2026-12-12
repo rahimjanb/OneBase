@@ -143,6 +143,8 @@ public static class DependencyInjection
         services.AddSingleton(config.GetSection(OneBase.AI.Voice.VoiceOptions.Section).Get<OneBase.AI.Voice.VoiceOptions>()
                               ?? new OneBase.AI.Voice.VoiceOptions());
         services.AddScoped<OneBase.AI.Voice.VoiceService>();
+        // Голосовые кандидатов в диалогах HR: расшифровка тем же распознаванием (платный вызов «hr.recruiter.voice»).
+        services.AddScoped<OneBase.Application.Recruitment.Telegram.ICandidateSpeech, OneBase.AI.Voice.CandidateSpeech>();
 
         // AI Data Manager: Claude (официальный SDK) + инструменты чтения и подготовки планов изменений.
         // Применение — только по подтверждению администратора (DataManagerChatService.ApplyAsync), у модели такого инструмента нет.

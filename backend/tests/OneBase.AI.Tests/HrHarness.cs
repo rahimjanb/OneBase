@@ -23,6 +23,15 @@ public sealed class HrHarness(DataManagerDb fixture, long firstPeer)
     private long _peer = firstPeer;
 
     public DataManagerDb Fixture => fixture;
+
+    /// <summary>
+    /// Факты первичной квалификации водителя на вакансию «Водитель-экспедитор» (Ташкент, 6–8 млн): всё обязательное — для ответа модели
+    /// «приглашаю». Без них приглашение не уходит (квалификация проверяется правилом).
+    /// </summary>
+    public const string QualifiedFacts =
+        "\"facts\":{\"full_name\":\"Иван Петров\",\"city\":\"Ташкент\",\"specialty_experience\":\"5 лет водителем грузовика, категория C\"," +
+        "\"work_history\":\"ООО «Логистик», водитель, 2019–2024\",\"duties\":\"развозка товара по магазинам\",\"reason_for_leaving\":\"компания закрылась\"," +
+        "\"region_ok\":\"да\",\"commute\":\"да, живу рядом\",\"salary_expectation\":\"7 млн\",\"start_date\":\"с понедельника\",\"resume\":\"резюме нет\"}";
     public Guid Account { get; private set; }
     public Guid Sales { get; private set; }
     public RecruitmentContext Hr => new(fixture.AdminId, true, true, []);
@@ -97,6 +106,22 @@ public sealed class HrHarness(DataManagerDb fixture, long firstPeer)
 
         var m = new TelegramIncoming(chat.Account, chat.Peer, "Кандидат", id, chat.User, null, "Кандидат Тестов", text, fixture.Clock.GetUtcNow(), false, false,
             document, Photo: picture);
+        using var scope = fixture.Services.CreateScope();
+        var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
+        await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+    }
+
+    /// <summary>Входящее с любым вложением (голосовое) и форматированием Telegram — как его передаёт клиент Telegram.</summary>
+    public async Task IncomingAsync(Chat chat, string text, TelegramIncomingFile? file = null, IReadOnlyList<TelegramTextStyle>? styles = null, byte[]? bytes = null)
+    {
+        var id = ++chat.Next;
+        if (bytes is not null)
+        {
+            fixture.Telegram.Files[(chat.Peer.PeerId, id)] = bytes;
+        }
+
+        var m = new TelegramIncoming(chat.Account, chat.Peer, "Кандидат", id, chat.User, null, "Кандидат Тестов", text, fixture.Clock.GetUtcNow(), false, false,
+            file, Styles: styles);
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);

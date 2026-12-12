@@ -145,10 +145,20 @@ public static class RecruiterTexts
         "Javoblaringiz uchun rahmat! Anketangizni hamkasblarimga topshiraman — ular shu yerda siz bilan bog'lanishadi.",
         "Жавобларингиз учун раҳмат! Анкетангизни ҳамкасбларимга топшираман — улар шу ерда сиз билан боғланишади.");
 
-    /// <summary>Шаблон HR «Адрес офиса»: адрес и, если есть, что взять с собой.</summary>
-    public static string OfficeAddress(CandidateLang l, string address, string? instructions) =>
+    /// <summary>Название карточки места офиса в Telegram (под ним — адрес).</summary>
+    public static string OfficeTitle(CandidateLang l) => P(l, "Офис", "Ofis", "Офис");
+
+    /// <summary>Строка со ссылкой на офис в картах — отдельной строкой, чтобы ссылка открывалась целиком (без точки после неё).</summary>
+    public static string OfficeLink(CandidateLang l, string url) => P(l, $"📍 Локация офиса: {url}", $"📍 Ofis lokatsiyasi: {url}", $"📍 Офис локацияси: {url}");
+
+    /// <summary>Сообщение и под ним ссылка на офис в картах; ссылки нет или она уже есть в тексте — сообщение как есть.</summary>
+    public static string WithMap(CandidateLang l, string text, string? url) =>
+        string.IsNullOrWhiteSpace(url) || text.Contains(url, StringComparison.OrdinalIgnoreCase) ? text : $"{text.TrimEnd()}\n\n{OfficeLink(l, url)}";
+
+    /// <summary>Шаблон HR «Адрес офиса»: адрес, если есть, что взять с собой, и ссылка на карту.</summary>
+    public static string OfficeAddress(CandidateLang l, string address, string? instructions, string? mapUrl = null) => WithMap(l,
         P(l, $"Наш офис: {address}.", $"Ofisimiz manzili: {address}.", $"Офисимиз манзили: {address}.")
-        + (string.IsNullOrWhiteSpace(instructions) ? string.Empty : $" {instructions.Trim().TrimEnd('.')}.");
+        + (string.IsNullOrWhiteSpace(instructions) ? string.Empty : $" {instructions.Trim().TrimEnd('.')}."), mapUrl);
 
     /// <summary>Шаблон HR «Пригласить на собеседование» — без времени: время HR назначает сам или кандидат выбирает из вариантов.</summary>
     public static string InviteByHr(CandidateLang l, string? vacancy) => P(l,
@@ -194,6 +204,106 @@ public static class RecruiterTexts
         "Этот формат файла я не открою. Пришлите резюме в PDF, Word (DOC, DOCX) или фото (JPG, PNG).",
         "Bu fayl formatini ocha olmayman. Rezyumeni PDF, Word (DOC, DOCX) yoki rasm (JPG, PNG) ko'rinishida yuboring.",
         "Бу файл форматини оча олмайман. Резюмени PDF, Word (DOC, DOCX) ёки расм (JPG, PNG) кўринишида юборинг.");
+
+    // ---------- Новый день и возвращение ----------
+
+    /// <summary>Приветствие нового дня (new_day) или после перерыва в несколько дней (returning) — один раз за день.</summary>
+    public static string Greeting(CandidateLang l, string kind, string? name)
+    {
+        var to = name is null ? string.Empty : $", {name}";
+        return kind == "returning"
+            ? P(l, $"Здравствуйте{to}! Рад снова Вас видеть.", $"Assalomu alaykum{to}! Sizni yana ko'rganimdan xursandman.",
+                $"Ассалому алайкум{to}! Сизни яна кўрганимдан хурсандман.")
+            : P(l, $"Здравствуйте{to}!", $"Assalomu alaykum{to}!", $"Ассалому алайкум{to}!");
+    }
+
+    // ---------- Собеседование: время называет кандидат ----------
+
+    /// <summary>Приглашение без списка вариантов: кандидат сам называет удобный день и время, система сверяет с календарём.</summary>
+    public static string InviteAskTime(CandidateLang l) => P(l,
+        "Отлично! Мы хотели бы пригласить Вас на собеседование. Подскажите, пожалуйста, когда Вам будет удобно — например, завтра в какое время?",
+        "Ajoyib! Sizni suhbatga taklif qilmoqchimiz. Ayting-chi, qachon qulay — masalan, ertaga soat nechada?",
+        "Ажойиб! Сизни суҳбатга таклиф қилмоқчимиз. Айтинг-чи, қачон қулай — масалан, эртага соат нечада?");
+
+    public static string AskTime(CandidateLang l) => P(l,
+        "Подскажите, пожалуйста, в какой день и в какое время Вам удобно прийти на собеседование?",
+        "Ayting-chi, suhbatga qaysi kuni va soat nechada kelish qulay?",
+        "Айтинг-чи, суҳбатга қайси куни ва соат нечада келиш қулай?");
+
+    /// <summary>Время собеседования для кандидата: «пт 12.12 в 14:30».</summary>
+    public static string Moment(CandidateLang l, DateTimeOffset local) =>
+        P(l, $"{CandidateLanguages.Day(l, local.DayOfWeek)} {local:dd.MM} в {local:HH:mm}", $"{CandidateLanguages.Day(l, local.DayOfWeek)} {local:dd.MM} soat {local:HH:mm}",
+            $"{CandidateLanguages.Day(l, local.DayOfWeek)} {local:dd.MM} соат {local:HH:mm}");
+
+    /// <summary>
+    /// Названное время не подходит — почему (busy — занято другим собеседованием, hours — вне часов собеседований, day_off — нерабочий день,
+    /// soon — слишком скоро или уже прошло) и ближайшее свободное время с вопросом «удобно?».
+    /// </summary>
+    public static string SlotAlternative(CandidateLang l, string reason, string? asked, string alternative, TimeOnly dayStart, TimeOnly dayEnd)
+    {
+        var head = reason switch
+        {
+            "busy_interview" => P(l, $"К сожалению, на {asked ?? "это время"} уже запланировано собеседование.", $"Afsuski, {asked ?? "bu vaqt"}ga boshqa suhbat belgilangan.",
+                $"Афсуски, {asked ?? "бу вақт"}га бошқа суҳбат белгиланган."),
+            "busy" => P(l, $"К сожалению, {asked ?? "это время"} уже занято.", $"Afsuski, {asked ?? "bu vaqt"} band.", $"Афсуски, {asked ?? "бу вақт"} банд."),
+            "window" => string.Empty,
+            "hours" => P(l, $"Собеседования проходят с {dayStart:HH:mm} до {dayEnd:HH:mm}.", $"Suhbatlar soat {dayStart:HH:mm} dan {dayEnd:HH:mm} gacha o'tadi.",
+                $"Суҳбатлар соат {dayStart:HH:mm} дан {dayEnd:HH:mm} гача ўтади."),
+            "day_off" => P(l, "В этот день собеседований нет.", "Bu kuni suhbatlar o'tkazilmaydi.", "Бу куни суҳбатлар ўтказилмайди."),
+            _ => P(l, "На это время записаться уже не получится.", "Bu vaqtga yozilib bo'lmaydi.", "Бу вақтга ёзилиб бўлмайди."),
+        };
+        var offer = P(l, $"Могу предложить Вам {alternative}. Вам будет удобно?", $"Sizga {alternative} ni taklif qila olaman. Qulaymi?",
+            $"Сизга {alternative} ни таклиф қила оламан. Қулайми?");
+        return head.Length == 0 ? offer : head + " " + offer;
+    }
+
+    // ---------- Голосовые сообщения ----------
+
+    public static string VoiceFailed(CandidateLang l) => P(l,
+        "Не получилось прослушать голосовое сообщение. Напишите, пожалуйста, ответ текстом.",
+        "Ovozli xabarni tinglab bo'lmadi. Iltimos, javobni matn bilan yozing.",
+        "Овозли хабарни тинглаб бўлмади. Илтимос, жавобни матн билан ёзинг.");
+
+    public static string VoiceEmpty(CandidateLang l) => P(l,
+        "В голосовом сообщении ничего не слышно — напишите, пожалуйста, текстом или запишите ещё раз.",
+        "Ovozli xabarda hech narsa eshitilmadi — iltimos, matn bilan yozing yoki qayta yozib yuboring.",
+        "Овозли хабарда ҳеч нарса эшитилмади — илтимос, матн билан ёзинг ёки қайта ёзиб юборинг.");
+
+    // ---------- Квалификация: вопрос без модели ----------
+
+    /// <summary>
+    /// Следующий вопрос квалификации без модели (когда AI пытался пригласить раньше времени, а переписать ответ не смог): по ключу пункта.
+    /// Профильные вопросы агента и супервайзера — по подписи пункта.
+    /// </summary>
+    public static string QualificationAsk(CandidateLang l, string key, string? city, string label) => key switch
+    {
+        "interest" => P(l, "Подскажите, эта вакансия Вам интересна?", "Ayting-chi, bu vakansiya sizga qiziqmi?", "Айтинг-чи, бу вакансия сизга қизиқми?"),
+        "full_name" => P(l, "Подскажите, пожалуйста, как Вас зовут?", "Ismingiz nima?", "Исмингиз нима?"),
+        "city" => P(l, "В каком городе или районе Вы живёте?", "Qaysi shahar yoki tumanda yashaysiz?", "Қайси шаҳар ёки туманда яшайсиз?"),
+        "age" => P(l, "Сколько Вам лет?", "Yoshingiz nechada?", "Ёшингиз нечада?"),
+        "specialty_experience" => P(l, "Есть ли у Вас опыт работы по этой специальности? Сколько лет?", "Bu mutaxassislik bo'yicha ish tajribangiz bormi? Necha yil?",
+            "Бу мутахассислик бўйича иш тажрибангиз борми? Неча йил?"),
+        "work_history" => P(l, "Где Вы работали раньше и сколько времени?", "Avval qayerda va qancha vaqt ishlagansiz?", "Аввал қаерда ва қанча вақт ишлагансиз?"),
+        "duties" => P(l, "Какие обязанности Вы выполняли на прошлой работе?", "Oldingi ishingizda qanday vazifalarni bajargansiz?",
+            "Олдинги ишингизда қандай вазифаларни бажаргансиз?"),
+        "reason_for_leaving" => P(l, "Почему Вы ушли с прошлого места работы?", "Oldingi ish joyingizdan nima uchun ketgansiz?",
+            "Олдинги иш жойингиздан нима учун кетгансиз?"),
+        "region_ok" => P(l, $"Работа — в {city ?? "регионе вакансии"}. Вам там удобно работать?", $"Ish — {city ?? "vakansiya hududida"}. Sizga u yerda ishlash qulaymi?",
+            $"Иш — {city ?? "вакансия ҳудудида"}. Сизга у ерда ишлаш қулайми?"),
+        "commute" => P(l, "Есть ли у Вас возможность добираться до места работы?", "Ish joyiga borib kelish imkoniyatingiz bormi?",
+            "Иш жойига бориб келиш имкониятингиз борми?"),
+        "field_visits" => P(l, "Готовы ли Вы каждый день посещать торговые точки на своей территории?",
+            "Har kuni o'z hududingizdagi savdo nuqtalariga borishga tayyormisiz?", "Ҳар куни ўз ҳудудингиздаги савдо нуқталарига боришга тайёрмисиз?"),
+        "prev_region" => P(l, "В каких районах или регионах Вы работали раньше?", "Avval qaysi tuman yoki hududlarda ishlagansiz?",
+            "Аввал қайси туман ёки ҳудудларда ишлагансиз?"),
+        "salary_expectation" => P(l, "Какую зарплату Вы ожидаете?", "Qancha maosh kutyapsiz?", "Қанча маош кутяпсиз?"),
+        "start_date" => P(l, "Когда Вы готовы приступить к работе?", "Ishni qachondan boshlashga tayyorsiz?", "Ишни қачондан бошлашга тайёрсиз?"),
+        "resume" => P(l, "У Вас есть готовое резюме? Можете отправить его сюда в формате PDF или Word.",
+            "Tayyor rezyumeingiz bormi? Uni shu yerga PDF yoki Word formatida yuborishingiz mumkin.",
+            "Тайёр резюмейингиз борми? Уни шу ерга PDF ёки Word форматида юборишингиз мумкин."),
+        _ => P(l, $"Расскажите, пожалуйста, подробнее о Вашем опыте: {label.ToLowerInvariant()}?", "Tajribangiz haqida batafsilroq aytib bering.",
+            "Тажрибангиз ҳақида батафсилроқ айтиб беринг."),
+    };
 
     public static string FileTooBig(CandidateLang l, long maxMb) => P(l,
         $"Файл больше {maxMb} МБ — пришлите, пожалуйста, файл поменьше или PDF.",

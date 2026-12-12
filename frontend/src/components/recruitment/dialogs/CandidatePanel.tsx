@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowRightLeft, Briefcase, CalendarCheck, IdCard, Loader2, Phone, Send, UserX } from "lucide-react";
 import { useT } from "@/i18n/client";
-import type { DialogCandidate } from "@/lib/hr-dialogs";
+import { avatarUrl, type DialogCandidate } from "@/lib/hr-dialogs";
 import { STAGE_STEPS, scoreTone, stageIndex } from "@/lib/hr-dialogs-view";
 import { recruitmentApi, sourceLabel, stageLabel, STAGES, type Stage } from "@/lib/recruitment";
 import { Avatar } from "./parts";
@@ -78,7 +78,7 @@ export function CandidatePanel({ c, canManage, onChanged }: { c: DialogCandidate
   return (
     <div className="flex min-h-full flex-col">
       <div className="flex flex-col items-center border-b border-line p-[18px] text-center">
-        <Avatar id={c.id} name={c.name} size={64} />
+        <Avatar id={c.id} name={c.name} size={64} src={avatarUrl(c.id, c.avatarAt)} />
         <p className="mt-2.5 text-base font-bold text-ink">{c.name}</p>
         {c.city && <p className="mt-0.5 text-xs text-ink-3">{c.city}</p>}
         <div className="mt-2.5 flex flex-wrap justify-center gap-1.5">

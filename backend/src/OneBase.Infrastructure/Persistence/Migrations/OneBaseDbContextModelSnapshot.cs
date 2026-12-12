@@ -12177,6 +12177,19 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("AvatarCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AvatarKey")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<long?>("AvatarPhotoId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("AvatarUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("City")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -12197,6 +12210,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<string>("DesiredPosition")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("DialogResume")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("DialogResumeAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("DoNotContact")
                         .HasColumnType("boolean");
@@ -12535,6 +12554,55 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("CandidateDuplicates", "recruitment");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Recruitment.CandidateFact", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ApplicationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("MessageId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplicationId", "Key")
+                        .IsUnique()
+                        .HasFilter("\"ApplicationId\" IS NOT NULL");
+
+                    b.HasIndex("CandidateId", "Key")
+                        .IsUnique()
+                        .HasFilter("\"ApplicationId\" IS NULL");
+
+                    b.ToTable("CandidateFacts", "recruitment");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Recruitment.CandidateIntentEvent", b =>
@@ -12983,6 +13051,81 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasFilter("\"ExternalId\" IS NOT NULL");
 
                     b.ToTable("CandidateSources", "recruitment");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Recruitment.CandidateVoiceMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoReply")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("ConversationMessageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("DurationSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("MimeType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ObjectKey")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<long>("PeerId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("TelegramMessageId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Transcript")
+                        .HasMaxLength(8000)
+                        .HasColumnType("character varying(8000)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CandidateId");
+
+                    b.HasIndex("ConversationMessageId");
+
+                    b.HasIndex("AccountId", "PeerId", "TelegramMessageId")
+                        .IsUnique();
+
+                    b.ToTable("VoiceMessages", "recruitment");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Recruitment.ContactSuppression", b =>
@@ -14408,6 +14551,63 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("InterviewFeedback", "recruitment");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Recruitment.RecruiterDialogState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AskedTimeApplicationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("AskedTimeAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FocusApplicationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("FocusVacancyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("GapDays")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("GreetedOn")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("LastInboundAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SessionKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("SessionStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CandidateId");
+
+                    b.HasIndex("ConversationId")
+                        .IsUnique();
+
+                    b.ToTable("DialogStates", "recruitment");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Recruitment.RecruitmentConsentText", b =>
                 {
                     b.Property<int>("Version")
@@ -14609,6 +14809,20 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
+
+                    b.Property<string>("OfficeAddress")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<double?>("OfficeLatitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("OfficeLongitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("OfficeMapUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<bool>("ReadScans")
                         .HasColumnType("boolean");
@@ -14966,6 +15180,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
                     b.Property<int?>("InviteMinScore")
                         .HasColumnType("integer");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
 
                     b.Property<int?>("MaxAdvanceDays")
                         .HasColumnType("integer");
@@ -17979,6 +18199,20 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<string>("LocationAddress")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<double?>("LocationLatitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("LocationLongitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("LocationTitle")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("MessageIds")
                         .HasMaxLength(500)
@@ -21185,6 +21419,20 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Recruitment.CandidateFact", b =>
+                {
+                    b.HasOne("OneBase.Domain.Recruitment.CandidateApplication", null)
+                        .WithMany()
+                        .HasForeignKey("ApplicationId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("OneBase.Domain.Recruitment.Candidate", null)
+                        .WithMany()
+                        .HasForeignKey("CandidateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OneBase.Domain.Recruitment.CandidateIntentEvent", b =>
                 {
                     b.HasOne("OneBase.Domain.Recruitment.Candidate", null)
@@ -21243,6 +21491,15 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("OneBase.Domain.Recruitment.Candidate", null)
                         .WithMany("Sources")
+                        .HasForeignKey("CandidateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Recruitment.CandidateVoiceMessage", b =>
+                {
+                    b.HasOne("OneBase.Domain.Recruitment.Candidate", null)
+                        .WithMany()
                         .HasForeignKey("CandidateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -21365,6 +21622,15 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.HasOne("OneBase.Domain.Recruitment.Interview", null)
                         .WithMany()
                         .HasForeignKey("InterviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Recruitment.RecruiterDialogState", b =>
+                {
+                    b.HasOne("OneBase.Domain.Recruitment.Candidate", null)
+                        .WithMany()
+                        .HasForeignKey("CandidateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

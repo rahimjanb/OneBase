@@ -81,13 +81,14 @@ public sealed class InterviewNotificationsJob(IAppDbContext db, UserNotifier not
         {
             var lang = CandidateLanguages.Of(candidate.Language, candidate.PreferredScript) ?? CandidateLang.Ru;
             var where = RecruiterTexts.Where(lang, interview.Format, interview.Location, interview.MeetingUrl);
-            var text = kind switch
+            var map = kind == "cancelled" ? null : (await interviews.PlaceAsync(interview, ct))?.MapUrl;
+            var text = RecruiterTexts.WithMap(lang, kind switch
             {
                 "awaiting" => RecruiterTexts.ConfirmTime(lang, at, where),
                 "rescheduled" => RecruiterTexts.Rescheduled(lang, at, where),
                 "confirmed" => RecruiterTexts.Booked(lang, at, where),
                 _ => RecruiterTexts.Cancelled(lang, at),
-            };
+            }, map);
             await outbox.EnqueueAsync(new OutboxRequest(conversation.AccountId, conversation.PeerId, conversation.Id, TelegramDepartments.Hr, "interview", text,
                 $"interview:{interview.Id:N}:{kind}:{interview.StartsAt:yyyyMMddHHmm}", "system"), ct);
         }
@@ -155,7 +156,8 @@ public sealed class InterviewSweeper(IAppDbContext db, InterviewService intervie
 /// которому можно назначать собеседования, — задание пригласить (варианты времени из календаря). Ниже порога — кандидат не приглашается
 /// автоматически (решает HR по оценке в карточке).
 /// </summary>
-public sealed class InterviewInviter(IAppDbContext db, InterviewService interviews, Agents.DialogAgentService agents, RecruitmentJobQueue jobs) : IInterviewInviter
+public sealed class InterviewInviter(IAppDbContext db, InterviewService interviews, Agents.DialogAgentService agents, RecruitmentJobQueue jobs,
+    Qualification.QualificationService qualification) : IInterviewInviter
 {
     public async Task AfterScoringAsync(Guid applicationId, CancellationToken ct)
     {
@@ -176,6 +178,13 @@ public sealed class InterviewInviter(IAppDbContext db, InterviewService intervie
 
         var conversation = await interviews.ConversationAsync(application.CandidateId, ct);
         if (conversation is not { Mode: TelegramConversationMode.Ai })
+        {
+            return;
+        }
+
+        // Высокая оценка резюме — ещё не квалификация: пока AI-рекрутер не выяснил обязательное (опыт, регион, зарплата, срок выхода…),
+        // варианты времени автоматически не отправляются — пригласит сам рекрутер, когда квалификация будет пройдена.
+        if (!(await qualification.CheckAsync(application.Id, ct)).Complete)
         {
             return;
         }

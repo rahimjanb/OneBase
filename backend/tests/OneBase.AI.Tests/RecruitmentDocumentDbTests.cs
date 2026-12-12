@@ -156,7 +156,9 @@ public class RecruitmentDocumentDbTests(DataManagerDb fixture) : IClassFixture<D
         var document = (await HrHarness.CandidateAsync(db, chat)).Resumes.Single();
         Assert.Equal(DocumentStatus.Received, document.Status); // оригинал ещё скачивается, разбор — в очереди
         // В очереди — только скачивание резюме (и, с открытия вакансии, автоматическая генерация её AI-вопросов).
-        Assert.Equal(1, await db.RecruitmentJobs.CountAsync(j => j.Status == RecruitmentJobStatus.Pending && j.Queue != RecruitmentQueues.Questions));
+        // (Фото профиля для аватара — своя очередь, к резюме не относится.)
+        Assert.Equal(1, await db.RecruitmentJobs.CountAsync(j => j.Status == RecruitmentJobStatus.Pending && j.Queue != RecruitmentQueues.Questions
+                                                              && j.Queue != RecruitmentQueues.Avatar));
         Assert.Equal(1, await db.RecruitmentJobs.CountAsync(j => j.Status == RecruitmentJobStatus.Pending && j.Queue == RecruitmentQueues.Questions && j.RelatedId == vacancy));
     }
 

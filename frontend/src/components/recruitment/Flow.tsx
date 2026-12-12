@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { CheckCircle2, Sparkles } from "lucide-react";
+import { CheckCircle2, MapPin, Sparkles } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { InterviewSettingsCard } from "@/components/recruitment/Interviews";
 import { CandidateScreening } from "@/components/recruitment/screening/CandidateScreening";
@@ -26,6 +26,7 @@ import {
   type RecruiterBrief,
   type Slot,
 } from "@/lib/recruitment-flow";
+import { mapLink } from "@/lib/recruitment-view";
 
 // ---------- Исключения ----------
 
@@ -240,6 +241,34 @@ export function AiSettingsCard({ ctx }: { ctx: RecruitmentContext }) {
             ))}
           </div>
         </div>
+        <Label label="Адрес офиса" hint="Собеседования в офисе, если у вакансии не указан свой адрес." className="sm:col-span-2">
+          <input className={field} disabled={!ctx.canManage} value={s.officeAddress ?? ""} maxLength={300} placeholder="г. Ташкент, ул. Олтинсой, 72"
+            onChange={(e) => setS({ ...s, officeAddress: e.target.value })} />
+        </Label>
+        <div className="sm:col-span-2">
+          <Label label="Точка офиса на карте" hint="Координаты «41.311081, 69.240562» или полная ссылка из Google Карт, Яндекс Карт или 2ГИС. Кандидат спросит, где офис, — AI-рекрутер отправит эту точку в Telegram.">
+            <input className={field} disabled={!ctx.canManage} value={s.officeLocation ?? ""} placeholder="41.311081, 69.240562"
+              onChange={(e) => setS({ ...s, officeLocation: e.target.value })} />
+          </Label>
+          {mapLink(s.officeLocation) && (
+            <a className="mt-1 inline-flex items-center gap-1 text-xs text-accent-strong hover:underline" href={mapLink(s.officeLocation)!} target="_blank" rel="noreferrer">
+              <MapPin className="size-3.5" />
+              {t("Проверить точку на карте")}
+            </a>
+          )}
+        </div>
+        <div className="sm:col-span-2">
+          <Label label="Ссылка на офис в картах" hint="Ссылка «Поделиться» из Яндекс Карт, Google Карт или 2ГИС (короткая тоже). AI-рекрутер присылает её, когда спрашивают, где офис, и в приглашении на собеседование в офис.">
+            <input className={field} disabled={!ctx.canManage} value={s.officeMapUrl ?? ""} maxLength={500} placeholder="https://yandex.uz/maps/-/…" inputMode="url"
+              onChange={(e) => setS({ ...s, officeMapUrl: e.target.value })} />
+          </Label>
+          {/^https:\/\/\S+$/.test(s.officeMapUrl?.trim() ?? "") && (
+            <a className="mt-1 inline-flex items-center gap-1 text-xs text-accent-strong hover:underline" href={s.officeMapUrl!.trim()} target="_blank" rel="noreferrer">
+              <MapPin className="size-3.5" />
+              {t("Открыть ссылку")}
+            </a>
+          )}
+        </div>
         <label className="flex items-start gap-2 text-sm sm:col-span-2">
           <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-accent)]" disabled={!ctx.canManage} checked={s.autoScore} onChange={(e) => setS({ ...s, autoScore: e.target.checked })} />
           <span>
@@ -268,7 +297,8 @@ export function AiSettingsCard({ ctx }: { ctx: RecruitmentContext }) {
         {ctx.canManage && (
           <div className="flex items-center gap-3 sm:col-span-2">
             <button className={primary} disabled={!!busy} onClick={() => run("save", async () => {
-              setS(await flowApi.saveAiSettings(s));
+              // Пустые поля — «убрать» (null на сервере значит «не менять»).
+              setS(await flowApi.saveAiSettings({ ...s, officeAddress: s.officeAddress ?? "", officeLocation: s.officeLocation ?? "", officeMapUrl: s.officeMapUrl ?? "" }));
               setSaved(true);
             })}>
               {t("Сохранить")}

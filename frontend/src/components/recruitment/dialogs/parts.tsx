@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { Hand, Settings, Sparkles, UserRound } from "lucide-react";
 import { useT } from "@/i18n/client";
 import type { DialogSummary } from "@/lib/hr-dialogs";
-import { avatarTone, initials, type DialogMode, type Tone } from "@/lib/hr-dialogs-view";
+import { avatarTone, initials, markupSegments, type DialogMode, type Tone } from "@/lib/hr-dialogs-view";
 import { when } from "@/lib/recruitment";
 
 /** Общие детали «Диалогов Telegram»: аватар, чип режима, плашка номера HR, скелетоны. Цвета — токены палитры макета. */
@@ -17,7 +18,29 @@ const toneClass: Record<Tone, string> = {
   bad: "bg-bad-soft text-bad",
 };
 
-export function Avatar({ id, name, size = 42, className = "" }: { id: string; name: string; size?: number; className?: string }) {
+/**
+ * Аватар кандидата: фото профиля Telegram (src), иначе — инициалы на цветном круге. Фото не загрузилось (удалили, нет доступа) — тоже
+ * инициалы.
+ */
+export function Avatar({ id, name, size = 42, className = "", src = null }: { id: string; name: string; size?: number; className?: string; src?: string | null }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  if (src && broken !== src) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- аватар через BFF (cookie-авторизация), оптимизатор Next не нужен
+      <img
+        src={src}
+        alt=""
+        aria-hidden
+        width={size}
+        height={size}
+        loading="lazy"
+        onError={() => setBroken(src)}
+        className={`shrink-0 rounded-full object-cover ${className}`}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+
   return (
     <span
       aria-hidden
@@ -126,5 +149,21 @@ export function FeedSkeleton() {
         <Pulse key={i} className={`h-12 rounded-2xl ${w}`} />
       ))}
     </div>
+  );
+}
+
+/** Текст сообщения с разметкой Telegram (жирный, курсив, код, ссылки), переносами строк и emoji — без HTML. */
+export function RichText({ text, className = "" }: { text: string; className?: string }) {
+  return (
+    <p className={`whitespace-pre-wrap ${className}`}>
+      {markupSegments(text).map((s, i) =>
+        s.kind === "bold" ? <strong key={i}>{s.text}</strong>
+        : s.kind === "italic" ? <em key={i}>{s.text}</em>
+        : s.kind === "strike" ? <s key={i}>{s.text}</s>
+        : s.kind === "code" ? <code key={i} className="rounded bg-black/5 px-1 font-mono text-[0.92em]">{s.text}</code>
+        : s.kind === "link" ? <a key={i} href={s.url} target="_blank" rel="noreferrer noopener" className="underline">{s.text}</a>
+        : <span key={i}>{s.text}</span>,
+      )}
+    </p>
   );
 }

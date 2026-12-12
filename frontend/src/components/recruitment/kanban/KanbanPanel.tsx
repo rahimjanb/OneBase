@@ -1,5 +1,8 @@
 "use client";
 
+import { avatarUrl } from "@/lib/hr-dialogs";
+import { Avatar } from "../dialogs/parts";
+import { QualificationCard } from "../QualificationCard";
 import { useCallback, useEffect, useState } from "react";
 import { Bot, ExternalLink, History, Info, ListChecks, MessageSquare, MessagesSquare, Pencil, Trash2, UserRound, X } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
@@ -91,7 +94,7 @@ export function KanbanPanel({
     <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <aside className="flex h-full w-full flex-col bg-page shadow-2xl sm:w-[760px]" role="dialog" aria-label={card?.name ?? t("Карточка кандидата")}>
         <header className="flex items-start gap-3 border-b border-line bg-surface px-4 py-3">
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent-strong">{initials(card?.name ?? "")}</div>
+          <Avatar id={card?.candidateId ?? "x"} name={card?.name ?? ""} size={44} src={avatarUrl(card?.candidateId, card?.avatarAt)} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-base font-semibold text-ink">{card?.name ?? t("Загружаю…")}</div>
             {card && (
@@ -141,11 +144,6 @@ export function KanbanPanel({
       </aside>
     </div>
   );
-}
-
-export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter((w) => /\p{L}/u.test(w));
-  return words.slice(0, 2).map((w) => w.match(/\p{L}/u)![0].toUpperCase()).join("") || "?";
 }
 
 export const scoreTone = (score: number) => (score >= 70 ? "bg-ok-soft text-ok" : score >= 40 ? "bg-warn-soft text-warn" : "bg-bad-soft text-bad");
@@ -222,6 +220,9 @@ function InfoTab({ detail, board, onOpen }: { detail: KanbanDetail; board: Kanba
           ) : t("анализа ещё не было")}
         </Row>
         {c.reason && <Row label="Причина отказа">{c.reason}{detail.rejectReasonText && detail.rejectReasonText !== c.reason ? ` — ${detail.rejectReasonText}` : ""}{c.reasonSource === "ai" ? ` (${t("AI")})` : ""}</Row>}
+      </Section>
+      <Section title="Квалификация AI-рекрутера">
+        <QualificationCard candidateId={c.candidateId} applicationId={c.applicationId} />
       </Section>
       {detail.interviews.length > 0 && (
         <Section title="Собеседования">

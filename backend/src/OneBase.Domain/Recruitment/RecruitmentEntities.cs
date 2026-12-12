@@ -261,6 +261,30 @@ public class Candidate : Entity
     /// </summary>
     public DateTimeOffset? InquiryClosedAt { get; set; }
 
+    // ---------- Фото профиля Telegram (аватар) ----------
+
+    /// <summary>Ключ файла аватара в хранилище (JPEG из профиля Telegram); null — фото нет, показываются инициалы.</summary>
+    public string? AvatarKey { get; set; }
+
+    /// <summary>ID фото профиля в Telegram: то же — не скачивается заново; другое — фото сменилось.</summary>
+    public long? AvatarPhotoId { get; set; }
+
+    /// <summary>Когда аватар обновлён (для сброса кэша картинки в браузере).</summary>
+    public DateTimeOffset? AvatarUpdatedAt { get; set; }
+
+    /// <summary>Когда фото профиля проверялось в последний раз (не чаще раза в сутки).</summary>
+    public DateTimeOffset? AvatarCheckedAt { get; set; }
+
+    // ---------- Резюме, собранное из переписки (CandidateFacts) ----------
+
+    /// <summary>
+    /// Структурированное резюме из ответов кандидата в переписке (JSON <c>DialogResume</c>): только то, что кандидат сказал сам, — без
+    /// домыслов. Пересобирается, когда в переписке появились новые факты.
+    /// </summary>
+    public string? DialogResume { get; set; }
+
+    public DateTimeOffset? DialogResumeAt { get; set; }
+
     public List<CandidateContact> Contacts { get; set; } = [];
     public List<CandidateSource> Sources { get; set; } = [];
     public List<CandidateResume> Resumes { get; set; } = [];
@@ -585,6 +609,18 @@ public class RecruitmentSettings
 
     /// <summary>Принятый оффер ведёт на стажировку (иначе — сразу «Закрыто»).</summary>
     public bool InternshipAfterOffer { get; set; } = true;
+
+    /// <summary>
+    /// Офис компании: адрес (собеседование в офисе, если у вакансии своего адреса нет) и точка на карте — AI-рекрутер отправляет её в Telegram,
+    /// когда кандидат спрашивает, где офис. Без точки — только адрес текстом.
+    /// </summary>
+    public string? OfficeAddress { get; set; }
+
+    public double? OfficeLatitude { get; set; }
+    public double? OfficeLongitude { get; set; }
+
+    /// <summary>Ссылка на офис в картах (Яндекс, Google, 2ГИС — как есть, короткая тоже): AI-рекрутер прикладывает её, когда спрашивают, где офис, и в приглашении на собеседование.</summary>
+    public string? OfficeMapUrl { get; set; }
 
     public DateTimeOffset? UpdatedAt { get; set; }
     public Guid? UpdatedById { get; set; }
@@ -1019,6 +1055,11 @@ public class VacancyInterviewSettings
     public string? Format { get; set; }
 
     public string? Address { get; set; }
+
+    /// <summary>Точка на карте места собеседования вакансии (свой адрес — своя точка); пусто — точка офиса из общих настроек, если адрес тот же.</summary>
+    public double? Latitude { get; set; }
+
+    public double? Longitude { get; set; }
     public string? MeetingUrl { get; set; }
     public string? TimeZone { get; set; }
 

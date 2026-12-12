@@ -98,7 +98,11 @@ public sealed class VoiceService(
     }
 
     /// <summary>Текст вопроса из записи. Пустая запись или тишина — пустая строка.</summary>
-    public async Task<string> TranscribeAsync(AiCallContext context, byte[] audio, string? contentType, CancellationToken ct = default)
+    public async Task<string> TranscribeAsync(AiCallContext context, byte[] audio, string? contentType, CancellationToken ct = default) =>
+        await TranscribeAsync(context, audio, contentType, options.TranscribePrompt, null, ct);
+
+    /// <summary>Распознавание с другой подсказкой (термины раздела) и языком записи (ru, uz; null — модель определит сама).</summary>
+    public async Task<string> TranscribeAsync(AiCallContext context, byte[] audio, string? contentType, string prompt, string? language, CancellationToken ct = default)
     {
         if (audio.Length == 0)
         {
@@ -123,12 +127,16 @@ public sealed class VoiceService(
         form.Add(file, "file", $"question.{extension}");
         form.Add(new StringContent(options.TranscribeModel), "model");
         form.Add(new StringContent("json"), "response_format");
-        form.Add(new StringContent(options.TranscribePrompt), "prompt");
+        form.Add(new StringContent(prompt), "prompt");
+        if (!string.IsNullOrEmpty(language))
+        {
+            form.Add(new StringContent(language), "language");
+        }
 
         var body = await SendAsync(context, options.TranscribeModel, credentials, "/audio/transcriptions", form, ct);
         using var json = JsonDocument.Parse(body);
         var result = json.RootElement.TryGetProperty("text", out var text) ? (text.GetString() ?? "").Trim() : "";
-        return IsPromptEcho(result, options.TranscribePrompt) ? "" : result;
+        return IsPromptEcho(result, prompt) ? "" : result;
     }
 
     /// <summary>На записи без речи модель распознавания иногда возвращает саму подсказку — это не вопрос.</summary>

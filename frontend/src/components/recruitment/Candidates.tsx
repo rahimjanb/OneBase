@@ -1,5 +1,8 @@
 "use client";
 
+import { avatarUrl } from "@/lib/hr-dialogs";
+import { Avatar } from "./dialogs/parts";
+import { QualificationCard } from "./QualificationCard";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -434,7 +437,9 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
             </div>
           </div>
         ) : (
-          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+          <div className="flex items-start gap-4">
+          <Avatar id={c.id} name={c.fullName} size={56} src={avatarUrl(c.id, c.avatarAt)} />
+          <dl className="grid flex-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
             <dt className="text-ink-3">{t("Город")}</dt>
             <dd>{c.city ?? "—"}</dd>
             <dt className="text-ink-3">{t("Язык переписки")}</dt>
@@ -456,11 +461,16 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
               </>
             )}
           </dl>
+          </div>
         )}
         <ErrorText error={error} />
       </Card>
 
       <ContactControlCard card={c} manage={manage} busy={busy} act={act} />
+
+      <Card title="Квалификация AI-рекрутера">
+        <QualificationCard candidateId={c.id} />
+      </Card>
 
       {c.duplicates.length > 0 && (
         <Card title="Возможные дубли">

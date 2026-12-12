@@ -94,6 +94,8 @@ internal static class RecruitmentModel
             e.Property(x => x.DoNotContactReason).HasMaxLength(1000);
             e.Property(x => x.DoNotContactSource).HasMaxLength(16);
             e.Property(x => x.ContactPauseReason).HasMaxLength(1000);
+            e.Property(x => x.AvatarKey).HasMaxLength(300);
+            e.Property(x => x.DialogResume).HasColumnType("jsonb");
             e.HasIndex(x => x.LastActivityAt);
             e.HasIndex(x => x.RetentionFrom);
         });
@@ -235,6 +237,42 @@ internal static class RecruitmentModel
             e.Property(x => x.SupervisorComment).HasMaxLength(2000);
             e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => x.ApplicationId);
+        });
+
+        b.Entity<CandidateFact>(e =>
+        {
+            e.ToTable("CandidateFacts", Schema);
+            e.Property(x => x.Key).HasMaxLength(64);
+            e.Property(x => x.Value).HasMaxLength(4000);
+            e.Property(x => x.Source).HasMaxLength(16);
+            e.HasOne<Candidate>().WithMany().HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            // Один факт на ключ: о человеке — на кандидата, по вакансии — на заявку.
+            e.HasIndex(x => new { x.CandidateId, x.Key }).IsUnique().HasFilter("\"ApplicationId\" IS NULL");
+            e.HasIndex(x => new { x.ApplicationId, x.Key }).IsUnique().HasFilter("\"ApplicationId\" IS NOT NULL");
+        });
+
+        b.Entity<RecruiterDialogState>(e =>
+        {
+            e.ToTable("DialogStates", Schema);
+            e.Property(x => x.SessionKind).HasMaxLength(16);
+            e.HasOne<Candidate>().WithMany().HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.ConversationId).IsUnique();
+            e.HasIndex(x => x.CandidateId);
+        });
+
+        b.Entity<CandidateVoiceMessage>(e =>
+        {
+            e.ToTable("VoiceMessages", Schema);
+            e.Property(x => x.MimeType).HasMaxLength(100);
+            e.Property(x => x.ObjectKey).HasMaxLength(300);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Transcript).HasMaxLength(8000);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasOne<Candidate>().WithMany().HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.AccountId, x.PeerId, x.TelegramMessageId }).IsUnique();
+            e.HasIndex(x => x.ConversationMessageId);
+            e.HasIndex(x => x.CandidateId);
         });
 
         b.Entity<CandidateConsent>(e =>
@@ -701,6 +739,8 @@ internal static class RecruitmentModel
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.AssistantName).HasMaxLength(200);
+            e.Property(x => x.OfficeAddress).HasMaxLength(300);
+            e.Property(x => x.OfficeMapUrl).HasMaxLength(500);
             e.Property(x => x.InterviewDays).HasMaxLength(20);
             e.Property(x => x.InterviewSlotMinutes).HasDefaultValue(45);
             e.Property(x => x.InterviewDays).HasDefaultValue("1,2,3,4,5,6");

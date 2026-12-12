@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  avatarTone, hhImportLines, hiredProgress, initials, matchesQuery, matchesSource, matchesStatus, navBadge, navCaption, parseSource, parseStatus, salaryFull, salaryShort,
+  avatarTone, hhImportLines, mapLink, hiredProgress, initials, matchesQuery, matchesSource, matchesStatus, navBadge, navCaption, parseSource, parseStatus, salaryFull, salaryShort,
   shortName, sortVacancies, statusCounts,
 } from "./recruitment-view.ts";
 
@@ -111,3 +111,11 @@ test("итог «Обновить из HH»: новые, закрытые, св�
   assert.equal(failed.lines[1].text, "Новых: {n}.");
 });
 
+test("ссылка проверки точки офиса: сохранённые координаты — Google Карты, остальное — без ссылки", () => {
+  assert.equal(mapLink("41.354745, 69.238811"), "https://maps.google.com/?q=41.354745,69.238811");
+  assert.equal(mapLink(" -33.8688,151.2093 "), "https://maps.google.com/?q=-33.8688,151.2093");
+  assert.equal(mapLink("https://yandex.uz/maps/?ll=69.23,41.35"), null);
+  assert.equal(mapLink("Олтинсой 72"), null);
+  assert.equal(mapLink(""), null);
+  assert.equal(mapLink(null), null);
+});

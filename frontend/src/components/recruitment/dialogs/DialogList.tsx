@@ -3,9 +3,9 @@
 import { useRef } from "react";
 import { ChevronRight, Hand, MessagesSquare, RefreshCw, Search } from "lucide-react";
 import { useT } from "@/i18n/client";
-import type { DialogRow } from "@/lib/hr-dialogs";
+import { avatarUrl, type DialogRow } from "@/lib/hr-dialogs";
 import { plural } from "@/lib/format";
-import { authorPrefix, listTime, type DialogFilter } from "@/lib/hr-dialogs-view";
+import { authorPrefix, listTime, plainText, type DialogFilter } from "@/lib/hr-dialogs-view";
 import { Avatar, ListSkeleton, ModeChip } from "./parts";
 
 const filters: { key: DialogFilter; label: string; dot?: string }[] = [
@@ -173,7 +173,7 @@ export function DialogList({ rows, selectedId, onOpen, loading, mobile = false, 
               mobile ? "px-3.5 py-3" : `rounded-xl border p-2.5 ${selected ? "border-line-strong bg-muted" : "border-transparent hover:bg-muted"}`
             }`}
           >
-            <Avatar id={r.candidateId ?? r.id} name={r.name} size={mobile ? 46 : 42} />
+            <Avatar id={r.candidateId ?? r.id} name={r.name} size={mobile ? 46 : 42} src={avatarUrl(r.candidateId, r.avatarAt)} />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2">
                 <span className={`truncate font-semibold text-ink ${mobile ? "text-sm" : "text-[13px]"}`}>{r.name}</span>
@@ -181,7 +181,7 @@ export function DialogList({ rows, selectedId, onOpen, loading, mobile = false, 
               </div>
               <div className="mt-0.5 flex h-[18px] items-center justify-between gap-2">
                 <span className={`truncate ${mobile ? "text-[13px]" : "text-xs"} ${unread ? "font-medium text-ink-2" : "text-ink-3"}`}>
-                  {r.lastText ? `${t(authorPrefix(r.lastAuthor))}${r.lastText}` : "—"}
+                  {r.lastText ? `${t(authorPrefix(r.lastAuthor))}${plainText(r.lastText)}` : "—"}
                 </span>
                 {unread && (
                   <span className="grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full bg-accent px-1.5 text-[10px] font-bold text-white tabular-nums">

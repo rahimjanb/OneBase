@@ -12,10 +12,11 @@ namespace OneBase.Application.Recruitment.Telegram;
 
 /// <summary>
 /// Ход AI-рекрутера: новое сообщение кандидата в диалоге HR (агент — OneBase.AI). FileOutcome — что с вложением: Accepted (принято, обрабатывается),
-/// Unsupported, TooBig, Limit; null — вложения нет или оно не документ.
+/// Unsupported, TooBig, Limit, VoiceFailed и VoiceEmpty (голосовое не расшифровано); null — вложения нет или оно не документ. Voice — текст хода
+/// это расшифровка голосового сообщения (полноценный ответ кандидата).
 /// </summary>
 public sealed record RecruiterTurn(Guid AccountId, long PeerId, Guid ConversationId, Guid CandidateId, int MessageId, string Text, DateTimeOffset At,
-    string? FileName = null, Guid? ResumeId = null, string? FileOutcome = null);
+    string? FileName = null, Guid? ResumeId = null, string? FileOutcome = null, bool Voice = false);
 
 /// <summary>AI-рекрутер: отвечает кандидату через очередь исходящих или передаёт диалог человеку. Без регистрации — HR отвечает сам.</summary>
 public interface IRecruiterAgent
@@ -114,7 +115,8 @@ public sealed class RecruitmentTelegramHandler(
     RecruitmentExceptions exceptions,
     LanguageDetectionService languages,
     TimeProvider clock,
-    ILogger<RecruitmentTelegramHandler> logger) : ITelegramDepartmentHandler
+    ILogger<RecruitmentTelegramHandler> logger,
+    Jobs.RecruitmentJobQueue jobs) : ITelegramDepartmentHandler
 {
     public string Department => TelegramDepartments.Hr;
 
@@ -141,6 +143,12 @@ public sealed class RecruitmentTelegramHandler(
             return; // свои исходящие в ещё не открытом диалоге — нечего сохранять
         }
 
+        // Точка на карте (кандидат прислал геопозицию; наша локация офиса вернулась эхом) — строкой «📍 … · на карте», как пишет очередь исходящих.
+        if (string.IsNullOrEmpty(m.Text) && m.Location is { } location)
+        {
+            m = m with { Text = MapPoints.Describe(location), Styles = null };
+        }
+
         await EnsureChatAsync(m, ct);
         if (m.Outgoing)
         {
@@ -163,6 +171,44 @@ public sealed class RecruitmentTelegramHandler(
             {
                 await recruitment.AttachVacancyAsync(candidateId, vid, "telegram", null, ct);
             }
+        }
+
+        // Фото профиля — для аватара в HR (не чаще раза в сутки).
+        await CandidateAvatarJob.EnqueueIfStaleAsync(db, jobs, candidateId, clock.GetUtcNow(), ct);
+
+        // Голосовое: не резюме — расшифровка в фоне; ответит AI-рекрутер по расшифровке (задание hr.telegram.voice).
+        if (m.File is { Voice: true } voiceFile)
+        {
+            var messageId = await SaveMessageAsync(conversationId, m, TelegramMessageDirection.In, "candidate", voiceFile.FileName, null, ct);
+            await recruitment.TouchCandidateAsync(candidateId, ct);
+            await db.TelegramIncomingMessages.Where(x => x.AccountId == m.AccountId && x.PeerId == m.Chat.PeerId && x.MessageId == m.MessageId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, "processed").SetProperty(x => x.Reason, "hr"), ct);
+            var blocked = await ContactControlAsync(conversationId, candidateId, m, route.AutoReply, ct);
+            var voice = new CandidateVoiceMessage
+            {
+                CandidateId = candidateId,
+                ConversationId = conversationId,
+                ConversationMessageId = messageId,
+                AccountId = m.AccountId,
+                PeerId = m.Chat.PeerId,
+                TelegramMessageId = m.MessageId,
+                DurationSeconds = voiceFile.DurationSeconds,
+                MimeType = voiceFile.MimeType ?? "audio/ogg",
+                SizeBytes = voiceFile.Size,
+                AutoReply = route.AutoReply && !blocked,
+            };
+            db.CandidateVoiceMessages.Add(voice);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                await jobs.EnqueueAsync(Jobs.RecruitmentQueues.Voice, $"voice:{voice.Id:N}", voice.Id, ct: ct);
+            }
+            catch (DbUpdateException)
+            {
+                db.CandidateVoiceMessages.Remove(voice); // повторная доставка того же голосового
+            }
+
+            return;
         }
 
         // Вложение — только запись «получен» и задание скачать: ответ кандидату не ждёт ни скачивания, ни распознавания.
@@ -347,9 +393,14 @@ public sealed class RecruitmentTelegramHandler(
         return match is null ? ("phone", null) : (match.Author, match.CreatedById);
     }
 
-    private async Task SaveMessageAsync(Guid conversationId, TelegramIncoming m, TelegramMessageDirection direction, string author, string? fileName, Guid? resumeId,
+    /// <summary>
+    /// Сообщение в переписку: текст с форматированием Telegram в виде разметки (**жирный**, __курсив__…), emoji и переносы — как есть, длинное —
+    /// обрезается, не разрывая emoji. Возвращает ID строки (null — то же сообщение уже сохранено).
+    /// </summary>
+    private async Task<long?> SaveMessageAsync(Guid conversationId, TelegramIncoming m, TelegramMessageDirection direction, string author, string? fileName, Guid? resumeId,
         CancellationToken ct, Guid? authorUserId = null)
     {
+        var text = m.Styles is { Count: > 0 } styles ? TelegramMarkup.FromStyles(m.Text, styles) : m.Text;
         var row = new TelegramConversationMessage
         {
             ConversationId = conversationId,
@@ -357,7 +408,7 @@ public sealed class RecruitmentTelegramHandler(
             PeerId = m.Chat.PeerId,
             MessageId = m.MessageId,
             Direction = direction,
-            Text = string.IsNullOrEmpty(m.Text) ? null : m.Text.Length <= 8000 ? m.Text : m.Text[..8000],
+            Text = string.IsNullOrEmpty(text) ? null : SafeText.Cut(SafeText.Clean(text), 8000),
             FileName = fileName,
             ResumeId = resumeId,
             Author = author,
@@ -368,10 +419,12 @@ public sealed class RecruitmentTelegramHandler(
         try
         {
             await db.SaveChangesAsync(ct);
+            return row.Id;
         }
         catch (DbUpdateException)
         {
             db.TelegramConversationMessages.Remove(row); // то же сообщение уже сохранено
+            return null;
         }
     }
 

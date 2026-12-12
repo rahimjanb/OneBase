@@ -22,7 +22,8 @@ public sealed class ResumeAnalysisJob(
     RecruitmentJobQueue jobs,
     IAuditLogger audit,
     TimeProvider clock,
-    ILogger<ResumeAnalysisJob> logger) : IRecruitmentJobHandler
+    ILogger<ResumeAnalysisJob> logger,
+    Qualification.QualificationService qualification) : IRecruitmentJobHandler
 {
     public string Queue => RecruitmentQueues.Analysis;
 
@@ -81,6 +82,12 @@ public sealed class ResumeAnalysisJob(
         await db.SaveChangesAsync(ct);
 
         var changes = await recruitment.EnrichFromResumeAsync(resume.CandidateId, profile, ct);
+        // Квалификация: прошлые места работы, обязанности, город, образование из резюме — AI-рекрутер не переспрашивает то, что в резюме есть.
+        if (resume.DocumentType is null or "resume")
+        {
+            await qualification.FromResumeAsync(resume.CandidateId, profile, ct);
+        }
+
         await audit.LogAsync(ActorType.System, "recruitment", "recruitment.document.analyzed", nameof(Candidate), resume.CandidateId.ToString(),
             new { document = resume.Id, status = resume.AnalysisStatus.ToString(), quality, changes }, ct);
 

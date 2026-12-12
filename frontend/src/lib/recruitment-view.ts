@@ -227,3 +227,12 @@ export function hhImportLines(r: HhImportResult): { tone: "ok" | "warn" | "bad";
   }
   return { tone: r.errors > 0 ? "bad" : r.skipped > 0 ? "warn" : "ok", lines };
 }
+
+/**
+ * Ссылка на точку офиса в Google Картах — проверить, что точка стоит верно. Только сохранённые координаты «41.311081, 69.240562» (так их
+ * возвращает сервер); введённая, но ещё не сохранённая ссылка из карт — без проверки (её разберёт сервер при сохранении).
+ */
+export function mapLink(location: string | null | undefined): string | null {
+  const m = location?.match(/^\s*(-?\d{1,2}(?:\.\d+)?),\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+  return m ? `https://maps.google.com/?q=${m[1]},${m[2]}` : null;
+}

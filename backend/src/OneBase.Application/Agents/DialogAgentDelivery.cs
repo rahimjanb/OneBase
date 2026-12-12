@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Security;
+using OneBase.Application.Telegram;
 using OneBase.Application.Telegram.Outbox;
 using OneBase.Application.Work;
 using OneBase.Domain.AI;
@@ -185,6 +186,23 @@ public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox,
             await outbox.EnqueueAsync(new OutboxRequest(reply.AccountId, reply.PeerId, reply.ConversationId, agent.Department, "reply", parts[i],
                 $"{RelatedType}:{reply.Id:N}:{reply.Status}:{i}", "ai", RelatedType: RelatedType, RelatedId: reply.Id, NotBefore: now.AddMilliseconds(i)), ct);
         }
+    }
+
+    /// <summary>
+    /// Точка на карте вслед за отправленным ответом агента (кандидат спросил, где офис): та же связка с ответом — очередь отправит её сразу за
+    /// текстом, без паузы номера; новое сообщение собеседника отменяет её вместе с неушедшим ответом. Ответ не ушёл (черновик, остановлен) — нет.
+    /// </summary>
+    public async Task<bool> SendLocationAsync(DeliveryResult reply, AgentReplyDraft d, TelegramLocation location, CancellationToken ct)
+    {
+        if (reply.Status != DialogReplyStatus.Sent)
+        {
+            return false;
+        }
+
+        var row = await outbox.EnqueueAsync(new OutboxRequest(d.AccountId, d.PeerId, d.ConversationId, d.Agent.Department, "reply", string.Empty,
+            $"{RelatedType}:{reply.ReplyId:N}:location", "ai", RelatedType: RelatedType, RelatedId: reply.ReplyId,
+            NotBefore: clock.GetUtcNow().AddMilliseconds(reply.Parts.Count + 1), Location: location), ct);
+        return row.Status != TelegramOutboxStatus.Cancelled;
     }
 
     /// <summary>Уведомление тем, кто управляет агентами отдела: черновик ждёт проверки, ответ остановлен, собеседник просит человека.</summary>

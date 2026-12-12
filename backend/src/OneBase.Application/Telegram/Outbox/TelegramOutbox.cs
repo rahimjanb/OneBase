@@ -7,7 +7,10 @@ using OneBase.Domain.Telegram;
 
 namespace OneBase.Application.Telegram.Outbox;
 
-/// <summary>Что отправить: аккаунт, чат, подразделение, вид, текст, ключ идемпотентности (одно действие — одна отправка), автор, связанная запись.</summary>
+/// <summary>
+/// Что отправить: аккаунт, чат, подразделение, вид, текст, ключ идемпотентности (одно действие — одна отправка), автор, связанная запись.
+/// Location — точка на карте: уходит карточкой места, а Text — строка для истории переписки (не отправляется).
+/// </summary>
 public sealed record OutboxRequest(
     Guid AccountId,
     long PeerId,
@@ -22,7 +25,8 @@ public sealed record OutboxRequest(
     string? RelatedType = null,
     Guid? RelatedId = null,
     DateTimeOffset? NotBefore = null,
-    OutboxFile? File = null);
+    OutboxFile? File = null,
+    TelegramLocation? Location = null);
 
 /// <summary>Файл к сообщению: уже в хранилище (ключ), имя, тип, размер; текст сообщения — подпись к нему.</summary>
 public sealed record OutboxFile(string Key, string FileName, string ContentType, long Size);
@@ -103,6 +107,11 @@ public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, Telegra
         }
 
         var text = r.Text.Trim();
+        if (r.Location is { } point && text.Length == 0)
+        {
+            text = MapPoints.Describe(point);
+        }
+
         if (text.Length == 0 && r.File is null)
         {
             throw new FieldValidationException("Пустое сообщение.");
@@ -134,6 +143,10 @@ public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, Telegra
             FileName = r.File?.FileName,
             FileContentType = r.File?.ContentType,
             FileSize = r.File?.Size,
+            LocationLatitude = r.Location?.Latitude,
+            LocationLongitude = r.Location?.Longitude,
+            LocationTitle = Cut(r.Location?.Title, 100),
+            LocationAddress = Cut(r.Location?.Address, 300),
         };
         db.TelegramOutgoingMessages.Add(row);
         try
@@ -152,6 +165,9 @@ public sealed class TelegramOutbox(IAppDbContext db, TimeProvider clock, Telegra
             return await db.TelegramOutgoingMessages.FirstAsync(m => m.IdempotencyKey == r.IdempotencyKey, ct);
         }
     }
+
+    private static string? Cut(string? text, int max) =>
+        string.IsNullOrWhiteSpace(text) ? null : SafeText.Cut(text.Trim(), max);
 }
 
 /// <summary>
@@ -319,7 +335,13 @@ public sealed class TelegramOutboxRunner(
                 files = [new TelegramFile(row.FileName ?? "file", type, buffer.ToArray(), type is "image/jpeg" or "image/png")];
             }
 
-            var result = await telegram.SendAsync(row.AccountId, peer, new TelegramOutgoing(row.Text.Length == 0 ? null : row.Text, false, files, row.ReplyToMessageId), ct);
+            // Разметка HR (**жирный**, __курсив__, ссылки) — форматированным сообщением Telegram; без разметки — обычный текст (emoji и переносы как есть).
+            // Точка на карте — карточкой места; текст такой строки — для истории переписки, не отправляется.
+            var html = TelegramMarkup.ToHtml(row.Text);
+            var outgoing = row is { LocationLatitude: { } lat, LocationLongitude: { } lon }
+                ? new TelegramOutgoing(null, false, files, row.ReplyToMessageId, new TelegramLocation(lat, lon, row.LocationTitle, row.LocationAddress))
+                : new TelegramOutgoing(html ?? (row.Text.Length == 0 ? null : row.Text), html is not null, files, row.ReplyToMessageId);
+            var result = await telegram.SendAsync(row.AccountId, peer, outgoing, ct);
             row.Status = TelegramOutboxStatus.Sent;
             row.SentAt = clock.GetUtcNow();
             row.UpdatedAt = row.SentAt;

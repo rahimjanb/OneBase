@@ -28,7 +28,10 @@ public sealed record HrDialogSummary(HrNumberView? Number, bool CanConfigure, Hr
 /// его написал (candidate, ai, hr); непрочитанные входящие — у этого сотрудника.
 /// </summary>
 public sealed record HrDialogRow(Guid Id, Guid? CandidateId, string Name, string? Username, string? VacancyTitle, string Mode, string? LastText, string? LastAuthor,
-    DateTimeOffset? LastAt, int Unread, string? HandoffReason);
+    DateTimeOffset? LastAt, int Unread, string? HandoffReason, DateTimeOffset? AvatarAt = null);
+
+/// <summary>Голосовое сообщение в ленте: запись (прослушать), длительность, статус расшифровки (Pending, Done, Empty, Failed) и причина ошибки.</summary>
+public sealed record HrDialogVoice(Guid Id, int? Duration, string Status, bool HasAudio, string? Error);
 
 public sealed record HrDialogAttachment(string FileName, long? Size, Guid? ResumeId, bool Image, bool CanPreview);
 
@@ -37,7 +40,7 @@ public sealed record HrDialogAttachment(string FileName, long? Size, Guid? Resum
 /// неотправленного HR — OutgoingId для «Повторить»; у системного — Event: handoff_to_hr, hr_took_over, returned_to_ai, interview_scheduled.
 /// </summary>
 public sealed record HrDialogItem(string Kind, string? Text, DateTimeOffset At, string? Author, bool Self, string Status, string? Error, Guid? OutgoingId,
-    HrDialogAttachment? Attachment, string? Event);
+    HrDialogAttachment? Attachment, string? Event, HrDialogVoice? Voice = null);
 
 public sealed record HrDialogScoreItem(string Label, int Value);
 
@@ -48,7 +51,7 @@ public sealed record HrDialogField(string Label, string Value);
 /// <summary>Карточка кандидата в диалоге: контакты, вакансия и этап, собеседование, оценка AI, анкета (ответы на вопросы отбора, собрал AI).</summary>
 public sealed record HrDialogCandidate(Guid Id, string Name, string? City, string? Username, string? Phone, Guid? ApplicationId, Guid? VacancyId, string? VacancyTitle,
     string? VacancyPlace, string? Source, string? Stage, DateTimeOffset? InterviewAt, string? InterviewTimeZone, HrDialogScore? Score, IReadOnlyList<HrDialogField> Form,
-    string? Language, bool DoNotContact = false, DateTimeOffset? PausedUntil = null);
+    string? Language, bool DoNotContact = false, DateTimeOffset? PausedUntil = null, DateTimeOffset? AvatarAt = null);
 
 public sealed record HrDialogTemplate(string Key, string Label, string Text);
 
@@ -140,6 +143,7 @@ public sealed class HrDialogService(
                           {
                               c.Id, c.Mode, c.LastMessageAt, CandidateId = candidate != null ? (Guid?)candidate.Id : null,
                               Name = candidate != null ? candidate.FullName : chat != null ? chat.Title : null, Username = chat != null ? chat.Username : null,
+                              AvatarAt = candidate != null && candidate.AvatarKey != null ? candidate.AvatarUpdatedAt ?? candidate.CreatedAt : (DateTimeOffset?)null,
                           })
             .Take(300).ToListAsync(ct);
         if (!string.IsNullOrWhiteSpace(search))
@@ -163,8 +167,9 @@ public sealed class HrDialogService(
             var m = last.FirstOrDefault(x => x.ConversationId == r.Id);
             var mode = Mode(r.Mode, handoffs.ContainsKey(r.Id));
             return new HrDialogRow(r.Id, r.CandidateId, r.Name ?? "Кандидат", r.Username, vacancies.FirstOrDefault(v => v.CandidateId == r.CandidateId)?.Title, mode,
-                m is null ? null : m.Text ?? (m.FileName is { } f ? $"📎 {f}" : null), m is null ? null : AuthorKind(m.Direction, m.Author), m?.SentAt ?? r.LastMessageAt,
-                unread.GetValueOrDefault(r.Id), handoffs.GetValueOrDefault(r.Id));
+                m is null ? null : m.Text ?? (m.FileName is { } f ? (f.StartsWith("voice_", StringComparison.Ordinal) ? "🎤 Голосовое сообщение" : $"📎 {f}") : null),
+                m is null ? null : AuthorKind(m.Direction, m.Author), m?.SentAt ?? r.LastMessageAt,
+                unread.GetValueOrDefault(r.Id), handoffs.GetValueOrDefault(r.Id), r.AvatarAt);
         });
         return list.OrderByDescending(r => r.Mode == "need_hr").ThenByDescending(r => r.LastAt).ToList();
     }
@@ -241,11 +246,16 @@ public sealed class HrDialogService(
         var names = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
         string? Name(Guid? user) => user is { } u && names.TryGetValue(u, out var n) ? n : null;
 
+        var voices = await db.CandidateVoiceMessages.AsNoTracking().Where(v => v.ConversationId == id && v.ConversationMessageId != null)
+            .ToDictionaryAsync(v => v.ConversationMessageId!.Value, ct);
         var items = new List<HrDialogItem>();
         foreach (var m in messages)
         {
             HrDialogAttachment? attachment = null;
-            if (m.FileName is { } file)
+            var voice = voices.TryGetValue(m.Id, out var v)
+                ? new HrDialogVoice(v.Id, v.DurationSeconds, v.Status.ToString(), v.ObjectKey is not null, v.Error)
+                : null;
+            if (m.FileName is { } file && voice is null)
             {
                 var r = m.ResumeId is { } rid && resumes.TryGetValue(rid, out var x) ? x : null;
                 var type = r?.ContentType ?? string.Empty;
@@ -255,7 +265,7 @@ public sealed class HrDialogService(
 
             var kind = AuthorKind(m.Direction, m.Author);
             items.Add(new HrDialogItem(kind, m.Text, m.SentAt, kind == "hr" ? Name(m.AuthorUserId) ?? (m.Author == "phone" ? "с телефона" : null) : null,
-                m.AuthorUserId == ctx.UserId, "sent", null, null, attachment, null));
+                m.AuthorUserId == ctx.UserId, "sent", null, null, attachment, null, voice));
         }
 
         foreach (var p in pending)
@@ -375,7 +385,8 @@ public sealed class HrDialogService(
             candidate.Contacts.Where(x => x.Kind == CandidateContactKind.Phone).OrderByDescending(x => x.Verified).Select(x => x.Value).FirstOrDefault(),
             application?.Id, application?.VacancyId, vacancy?.Title, string.IsNullOrEmpty(place) ? null : place, application?.Source, application?.Stage.ToString(),
             interview?.StartsAt, interview?.TimeZone, score, form, lang is { } l ? CandidateLanguages.Code(l) : null, candidate.DoNotContact,
-            candidate.ContactPausedUntil > clock.GetUtcNow() ? candidate.ContactPausedUntil : null);
+            candidate.ContactPausedUntil > clock.GetUtcNow() ? candidate.ContactPausedUntil : null,
+            candidate.AvatarKey is null ? null : candidate.AvatarUpdatedAt ?? candidate.CreatedAt);
     }
 
     /// <summary>Шаблоны ответа на языке и графике кандидата: адрес офиса (если указан у вакансии), приглашение на собеседование, вежливый отказ.</summary>
@@ -385,13 +396,15 @@ public sealed class HrDialogService(
         var application = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy).Where(a => a.CandidateId == candidate.Id && a.ClosedAt == null)
             .OrderByDescending(a => a.StageChangedAt).FirstOrDefaultAsync(ct);
         var list = new List<HrDialogTemplate>();
-        if (application?.Vacancy is { } vacancy && (await interviews.ConfigAsync(vacancy.Id, ct)) is { Address: { Length: > 0 } address } cfg)
+        var cfg = application?.Vacancy is { } vacancy ? await interviews.ConfigAsync(vacancy.Id, ct) : null;
+        if (cfg is { Address: { Length: > 0 } address })
         {
-            list.Add(new HrDialogTemplate("address", "Адрес офиса", RecruiterTexts.OfficeAddress(lang, address, cfg.Instructions)));
+            list.Add(new HrDialogTemplate("address", "Адрес офиса", RecruiterTexts.OfficeAddress(lang, address, cfg.Instructions, cfg.MapUrl)));
         }
 
         var title = application?.Vacancy?.Title;
-        list.Add(new HrDialogTemplate("invite", "Пригласить на собеседование", RecruiterTexts.InviteByHr(lang, title)));
+        list.Add(new HrDialogTemplate("invite", "Пригласить на собеседование",
+            RecruiterTexts.WithMap(lang, RecruiterTexts.InviteByHr(lang, title), cfg?.Format == "office" ? cfg.MapUrl : null)));
         list.Add(new HrDialogTemplate("reject", "Отказ — вежливо", RecruiterTexts.PoliteRejection(lang, CandidateNames.Address(candidate.FullName))));
         return list;
     }
