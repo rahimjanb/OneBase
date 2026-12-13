@@ -44,9 +44,37 @@ public static class DataSourceRegisters
         return Summary.Any(s => name == s || name.StartsWith(s + " ", StringComparison.Ordinal) || name.StartsWith(s + ":", StringComparison.Ordinal));
     }
 
+    /// <summary>Столбец по заголовку в строке заголовков — или null, если такого заголовка в листе нет (столбцы отгрузок ГП по умолчанию).</summary>
+    private static int? HeaderColumn(ReportSheet sheet, int headerRow, string header)
+    {
+        if (headerRow < 1 || headerRow > sheet.Rows.Count)
+        {
+            return null;
+        }
+
+        var wanted = DataValues.Normalize(header);
+        var row = sheet.Rows[headerRow - 1];
+        for (var i = 0; i < row.Count; i++)
+        {
+            if (DataValues.Normalize(row[i]) == wanted)
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Столбец сопоставления; у отгрузок ГП без сопоставления — столбец с заголовком по умолчанию (LedgerColumns), если он есть.</summary>
+    private static int? Optional(ReportSheet sheet, int headerRow, string? column, string? fallbackHeader) =>
+        !string.IsNullOrWhiteSpace(column) ? ReportExtraction.Column(sheet, headerRow, column)
+        : fallbackHeader is null ? null
+        : HeaderColumn(sheet, headerRow, fallbackHeader);
+
     /// <summary>
     /// Строки реестра со всех листов привязки: без контрагента, даты или суммы, раньше DateFrom и строки «Итого» пропускаются; Categories —
-    /// отбор по началу категории («101» — «101-Махаллий сотувдан тушум»).
+    /// отбор по началу категории («101» — «101-Махаллий сотувдан тушум»). У отгрузок ГП ещё вес, артикул, товар и тип продажи (для сверки
+    /// первички с Linko): строка с весом, но без суммы, остаётся — сверка идёт по весу; возврат — со знаком минус и у веса.
     /// </summary>
     public static List<SalesDealerLedgerEntry> Ledger(DataSourceField field, Guid bindingId, int headerRow, LedgerFieldMapping m, ReportDocument document,
         IReadOnlyList<string> sheets)
@@ -61,6 +89,11 @@ public static class DataSourceRegisters
             int? kind = string.IsNullOrWhiteSpace(m.KindColumn) ? null : ReportExtraction.Column(sheet, headerRow, m.KindColumn);
             int? category = string.IsNullOrWhiteSpace(m.CategoryColumn) ? null : ReportExtraction.Column(sheet, headerRow, m.CategoryColumn);
             int? comment = string.IsNullOrWhiteSpace(m.CommentColumn) ? null : ReportExtraction.Column(sheet, headerRow, m.CommentColumn);
+            var shipments = field.Key == DataSourceCatalog.DealerShipments;
+            var kgColumn = Optional(sheet, headerRow, m.KgColumn, shipments ? LedgerColumns.Kg : null);
+            var productColumn = Optional(sheet, headerRow, m.ProductColumn, shipments ? LedgerColumns.Product : null);
+            var nameColumn = Optional(sheet, headerRow, m.ProductNameColumn, shipments ? LedgerColumns.ProductName : null);
+            var saleColumn = Optional(sheet, headerRow, m.SaleTypeColumn, shipments ? LedgerColumns.SaleType : null);
             var filters = (m.Categories ?? []).Select(c => c.Trim()).Where(c => c.Length > 0).ToList();
 
             for (var r = Math.Max(headerRow, 0); r < sheet.Rows.Count; r++)
@@ -80,16 +113,23 @@ public static class DataSourceRegisters
 
                 var day = ParseDate(ReportExtraction.Cell(row, date));
                 var value = DataValues.ParseNumber(ReportExtraction.Cell(row, amount), out var ok);
-                if (day is null || day < m.DateFrom || !ok || value is null or 0)
+                decimal? kg = kgColumn is { } kgc && DataValues.ParseNumber(ReportExtraction.Cell(row, kgc), out var kgOk) is { } w && kgOk ? w : null;
+                var hasSum = ok && value is not null and not 0;
+                var hasKg = kg is not null and not 0;
+                if (day is null || day < m.DateFrom || (!hasSum && !hasKg))
                 {
                     continue;
                 }
 
-                // Отгрузки ГП: сумма в листе всегда положительная, возврат — по виду строки («П/В» = «Возврат»).
-                if (field.Key == DataSourceCatalog.DealerShipments)
+                var sum = hasSum ? value!.Value : 0m;
+
+                // Отгрузки ГП: сумма и вес в листе всегда положительные, возврат — по виду строки («П/В» = «Возврат»).
+                if (shipments)
                 {
                     var operation = kind is { } kc ? ReportExtraction.Cell(row, kc) : "";
-                    value = IsReturn(operation) ? -Math.Abs(value.Value) : Math.Abs(value.Value);
+                    var back = IsReturn(operation);
+                    sum = back ? -Math.Abs(sum) : Math.Abs(sum);
+                    kg = kg is { } weight ? back ? -Math.Abs(weight) : Math.Abs(weight) : null;
                 }
 
                 list.Add(new SalesDealerLedgerEntry
@@ -99,11 +139,15 @@ public static class DataSourceRegisters
                     Date = day.Value,
                     Dealer = Clip(PnlMath.DealerName(who), 200),
                     DealerKey = Clip(PnlMath.DealerKey(who), 200),
-                    Amount = value.Value,
+                    Amount = sum,
                     Kind = kind is { } k ? Clip(ReportExtraction.Cell(row, k), 64) is { Length: > 0 } x ? x : null : null,
                     Category = cat is { Length: > 0 } ? Clip(cat, 200) : null,
                     Comment = comment is { } cm ? Clip(ReportExtraction.Cell(row, cm), 500) is { Length: > 0 } y ? y : null : null,
                     SourceRef = Clip($"{sheet.Name}!{DataValues.ColumnLetter(amount)}{r + 1}", 120),
+                    Kg = kg,
+                    ProductCode = productColumn is { } pc ? Clip(ReportExtraction.Cell(row, pc), 64) is { Length: > 0 } code ? code : null : null,
+                    ProductName = nameColumn is { } nc ? Clip(ReportExtraction.Cell(row, nc), 300) is { Length: > 0 } pn ? pn : null : null,
+                    SaleType = saleColumn is { } sc ? Clip(ReportExtraction.Cell(row, sc), 64) is { Length: > 0 } st ? st : null : null,
                 });
             }
         }

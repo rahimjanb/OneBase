@@ -11,13 +11,19 @@ public sealed record SalaryCeiling(decimal? Min, decimal? Max, string VacancyTex
         new(v.SalaryFrom, v.SalaryTo, $"{v.Title}\n{v.Description}\n{v.Requirements}\n{v.Conditions}", canDiscuss, v.Title);
 }
 
-/// <summary>Нарушение: above_max — сумма выше вакансии, no_salary — у вакансии нет зарплаты, foreign — валюта, bonus — выплата не из вакансии, not_allowed — суммы называть нельзя.</summary>
+/// <summary>
+/// Нарушение: above_max — сумма выше вакансии, no_salary — у вакансии нет зарплаты, foreign — валюта, bonus — выплата не из вакансии,
+/// not_allowed — суммы называть нельзя, promise_max — максимум вилки обещан сразу или как гарантированный, raise — обещано повышение или
+/// пересмотр зарплаты, agree_above — согласие на ожидания кандидата выше вакансии.
+/// </summary>
 public sealed record SalaryViolation(string Kind, string Detail);
 
 /// <summary>
 /// Жёсткий контроль зарплаты в ответах AI-рекрутера — правилом, до отправки, независимо от промпта: сумма выше максимума вакансии (у вилки
 /// «от X» без «до» — выше X), сумма при вакансии без зарплаты, другая валюта, бонусы, премии, KPI и «гарантированный доход», которых нет в
-/// тексте вакансии, — ответ не уходит. Отрицание («бонусы не предусмотрены») и вопросы кандидату («какие KPI Вы использовали?») — не обещание.
+/// тексте вакансии, максимум вилки «сразу» или «гарантированно» (итоговая сумма — по опыту и итогам собеседования в пределах вилки), обещание
+/// повысить или пересмотреть зарплату, согласие на ожидания выше вакансии — ответ не уходит. Отрицание («бонусы не предусмотрены») и вопросы
+/// кандидату («какие KPI Вы использовали?») — не обещание.
 /// </summary>
 public static partial class SalaryGuard
 {
@@ -28,6 +34,32 @@ public static partial class SalaryGuard
     [
         "бонус", "преми", "kpi", "кпи", "надбав", "доплат", "процент от продаж", "% от продаж", "13-я зарплат", "тринадцат", "гарантир",
         "bonus", "mukofot", "мукофот", "premiya", "премия", "foiz", "фоиз", "kafolat", "кафолат",
+    ];
+
+    /// <summary>Обещание: «сразу», «гарантированно», «точно», «будете получать», «дадим», «с первого месяца».</summary>
+    private static readonly string[] PromiseStems =
+    [
+        "сразу", "гарантир", "получите", "будете получать", "получать будете", "платим", "заплатим", "дадим", "с первого", "обеща",
+        "darhol", "olasiz", "beramiz", "to'laymiz", "kafolat", "birinchi oydan", "дарҳол", "оласиз", "берамиз", "тўлаймиз", "кафолат",
+        "биринчи ойдан",
+    ];
+
+    /// <summary>Повышение или пересмотр зарплаты (в предложении о деньгах).</summary>
+    private static readonly string[] RaiseStems =
+    [
+        "повыс", "повышени", "подним", "увелич", "пересмотр", "индексац", "oshir", "ko'tar", "qayta ko'rib", "ошир", "кўтар", "қайта кўриб",
+    ];
+
+    private static readonly string[] MoneyStems =
+    [
+        "зарплат", "заработн", "оклад", "доход", "сумм", "ish haqi", "maosh", "oylik", "иш ҳақи", "маош", "ойлик",
+    ];
+
+    /// <summary>Согласие на ожидания выше вакансии: «договоримся», «без проблем», «реально».</summary>
+    private static readonly string[] AgreeStems =
+    [
+        "договоримся", "согласуем", "без проблем", "реально", "сможем предложить", "сможем платить", "kelishamiz", "kelishib olamiz", "muammo yo'q",
+        "келишамиз", "келишиб оламиз", "муаммо йўқ",
     ];
 
     private static readonly string[] Negations =
@@ -101,9 +133,11 @@ public static partial class SalaryGuard
     /// Нарушение в сообщениях AI (null — можно отправлять). Проверка по каждому предложению: вопросы кандидату не проверяются на бонусы
     /// (спросить «какие KPI Вы использовали?» — не обещать KPI), отрицание в предложении — не обещание.
     /// </summary>
-    public static SalaryViolation? Check(IReadOnlyList<string> messages, SalaryCeiling ceiling)
+    public static SalaryViolation? Check(IReadOnlyList<string> messages, SalaryCeiling ceiling, string? candidateText = null)
     {
         var allowedText = Fold(ceiling.VacancyText);
+        var cap0 = ceiling.Max ?? ceiling.Min;
+        var candidateAbove = cap0 is { } c0 && Amounts(candidateText).Any(a => a > c0);
         foreach (var message in messages)
         {
             foreach (var sentence in SentencePattern().Split(message.Replace(' ', ' ')).Where(x => !string.IsNullOrWhiteSpace(x)))
@@ -132,10 +166,31 @@ public static partial class SalaryGuard
 
                 var question = sentence.TrimEnd().EndsWith('?');
                 var folded = Fold(sentence);
+                var negated = Negations.Any(n => folded.Contains(n, StringComparison.Ordinal));
                 if (!question && BonusStems.FirstOrDefault(b => folded.Contains(b, StringComparison.Ordinal) && !allowedText.Contains(b, StringComparison.Ordinal)) is { } bonus
-                    && !Negations.Any(n => folded.Contains(n, StringComparison.Ordinal)))
+                    && !negated)
                 {
                     return new SalaryViolation("bonus", $"«{bonus}» нет в условиях вакансии — обещать нельзя.");
+                }
+
+                // Максимум вилки — не обещание: «сразу 6 млн», «гарантированно до 6 млн», «будете получать 6 млн» (без нижней границы).
+                var promise = PromiseStems.Any(p => folded.Contains(p, StringComparison.Ordinal));
+                var onlyMax = ceiling is { Max: { } max, Min: { } min } && min < max && amounts.Contains(max) && !amounts.Contains(min);
+                if (!question && !negated && promise && (onlyMax || folded.Contains("максим", StringComparison.Ordinal) || folded.Contains("maksimal", StringComparison.Ordinal)
+                                                         || folded.Contains("максимал", StringComparison.Ordinal)))
+                {
+                    return new SalaryViolation("promise_max", "Максимум вилки обещан сразу или как гарантированный — итоговая сумма зависит от опыта и собеседования.");
+                }
+
+                var money = amounts.Count > 0 || MoneyStems.Any(m => folded.Contains(m, StringComparison.Ordinal));
+                if (!question && !negated && money && RaiseStems.FirstOrDefault(r => folded.Contains(r, StringComparison.Ordinal) && !allowedText.Contains(r, StringComparison.Ordinal)) is { } raise)
+                {
+                    return new SalaryViolation("raise", $"Обещание повысить или пересмотреть зарплату («{raise}…») — в условиях вакансии этого нет.");
+                }
+
+                if (!question && !negated && candidateAbove && AgreeStems.FirstOrDefault(a => folded.Contains(a, StringComparison.Ordinal)) is { } agree)
+                {
+                    return new SalaryViolation("agree_above", $"Согласие («{agree}») на ожидания кандидата выше максимума вакансии.");
                 }
             }
         }
@@ -166,8 +221,8 @@ public static partial class SalaryGuard
     }
 
     /// <summary>
-    /// Ответ вместо нарушения: условия вакансии без лишних обещаний. Ожидания кандидата выше — «готовы ли рассмотреть»; у вакансии нет суммы
-    /// или называть нельзя — null (передать HR).
+    /// Ответ вместо нарушения: вилка вакансии, итоговая сумма — по опыту и собеседованию, без лишних обещаний. Ожидания кандидата выше —
+    /// «Понимаю Ваши ожидания … Рассматриваете такие условия?»; у вакансии нет суммы или называть нельзя — null (передать HR).
     /// </summary>
     public static string? SafeAnswer(CandidateLang lang, SalaryCeiling ceiling, bool askToConsider)
     {
@@ -177,12 +232,14 @@ public static partial class SalaryGuard
         }
 
         string P(string ru, string uzLatn, string uzCyrl) => CandidateLanguages.Pick(lang, ru, uzLatn, uzCyrl);
-        var head = P($"На данный момент в вакансии предусмотрена заработная плата {range}.", $"Hozircha vakansiyada ish haqi {range} qilib belgilangan.",
-            $"Ҳозирча вакансияда иш ҳақи {range} қилиб белгиланган.");
+        var head = P($"Сейчас по этой вакансии предусмотрена зарплата {range}.", $"Hozircha bu vakansiya bo'yicha ish haqi {range} qilib belgilangan.",
+            $"Ҳозирча бу вакансия бўйича иш ҳақи {range} қилиб белгиланган.");
+        var final = P("Итоговая сумма зависит от опыта и результатов собеседования.", "Yakuniy summa tajriba va suhbat natijalariga bog'liq.",
+            "Якуний сумма тажриба ва суҳбат натижаларига боғлиқ.");
         return askToConsider
-            ? head + " " + P("Подскажите, готовы ли Вы рассмотреть такие условия?", "Ayting-chi, bunday shartlarni ko'rib chiqishga tayyormisiz?",
-                "Айтинг-чи, бундай шартларни кўриб чиқишга тайёрмисиз?")
-            : head + " " + P("Других выплат в условиях вакансии не указано.", "Vakansiya shartlarida boshqa to'lovlar ko'rsatilmagan.",
+            ? P("Понимаю Ваши ожидания.", "Kutishlaringizni tushunaman.", "Кутишларингизни тушунаман.") + $" {head} {final} " +
+              P("Рассматриваете такие условия?", "Bunday shartlarni ko'rib chiqasizmi?", "Бундай шартларни кўриб чиқасизми?")
+            : $"{head} {final} " + P("Других выплат в условиях вакансии не указано.", "Vakansiya shartlarida boshqa to'lovlar ko'rsatilmagan.",
                 "Вакансия шартларида бошқа тўловлар кўрсатилмаган.");
     }
 

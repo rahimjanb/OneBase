@@ -69,6 +69,7 @@ public class RecruitmentTelegramTests(DataManagerDb fixture) : IClassFixture<Dat
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         var handler = scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == route.Department);
         await handler.HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     private async Task<int> RunOutboxAsync()

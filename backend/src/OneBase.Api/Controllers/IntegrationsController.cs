@@ -132,6 +132,15 @@ public sealed class IntegrationsController(
         return Accepted();
     }
 
+    /// <summary>
+    /// Ошибки сопоставления Linko ↔ OneBase: визиты и заказы сотрудников и точек, которых нет в справочниках копии, точки с визитами без координат,
+    /// пользователи OneBase, привязанные к несуществующему ТП, визиты без точки или сотрудника. Только чтение нашей БД, в Linko не ходит.
+    /// </summary>
+    [HttpGet("linko/mapping")]
+    public Task<OneBase.Application.Sales.Visits.LinkoMappingReport> LinkoMapping(
+        [FromServices] OneBase.Application.Sales.Visits.LinkoMappingService mapping,
+        CancellationToken ct) => mapping.CheckAsync(ct);
+
     /// <summary>Сверка полноты загрузки: количество записей в Linko и в OneBase.</summary>
     [HttpPost("linko/verify")]
     public async Task<ActionResult<LinkoVerifyResult>> VerifyLinko(CancellationToken ct)

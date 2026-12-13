@@ -455,7 +455,11 @@ public sealed record MonthCalendarRow(string Id, string Name, IReadOnlyList<deci
 
 public sealed record MonthCalendar(string Metric, long? CategoryId, IReadOnlyList<bool> Sundays, IReadOnlyList<MonthCalendarRow> Rows, IReadOnlyList<decimal?> TotalDays, decimal Total);
 
-/// <summary>ТП в команде региона. Akb — ТТ, где у агента за месяц чистая покупка больше нуля (каналы не входят), как АКБ подразделения.</summary>
+/// <summary>
+/// ТП в команде региона. Akb — ТТ, где у агента за месяц чистая покупка больше нуля (каналы не входят), как АКБ подразделения.
+/// RevenuePlan — план ТП по выручке из Linko (sales_sum), RevenueExecution — выручка в регионе к нему, RevenueLevel — цвет (идущий месяц —
+/// по прогнозу, в начале месяца без цвета; закрытый — по факту): у ТП Ташкента план в Linko бывает только в сумах.
+/// </summary>
 public sealed record TeamRow(
     long AgentId,
     string Name,
@@ -479,7 +483,10 @@ public sealed record TeamRow(
     TargetLevel? ForecastExecutionLevel = null,
     int Akb = 0,
     decimal? AkbPlan = null,
-    decimal? AkbExecution = null);
+    decimal? AkbExecution = null,
+    decimal? RevenuePlan = null,
+    decimal? RevenueExecution = null,
+    TargetLevel? RevenueLevel = null);
 
 /// <summary>Выполнение плана ТП за месяц (SalesAnalytics.AgentExecutions): план Linko и факт в кг, выполнение (null — плана нет), визиты, заказы, выручка.</summary>
 public sealed record AgentExecutionRow(

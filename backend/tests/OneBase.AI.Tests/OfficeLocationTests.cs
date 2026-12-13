@@ -271,7 +271,7 @@ public class OfficeLocationTests(DataManagerDb fixture) : IClassFixture<DataMana
     }
 
     [PostgresFact]
-    public async Task The_ai_invitation_to_an_office_interview_carries_the_map_link_and_the_location_and_the_booking_repeats_the_link()
+    public async Task The_ai_invitation_has_no_address_and_the_booking_brings_the_address_the_map_link_and_the_location()
     {
         var (scope, db) = await StartAsync();
         using var _ = scope;
@@ -279,28 +279,28 @@ public class OfficeLocationTests(DataManagerDb fixture) : IClassFixture<DataMana
         var (_, number) = await OfficeInterviewsAsync(sp);
         var chat = await ApplyAsync(number);
 
-        // Квалификация пройдена — модель приглашает (без ссылки и без флага локации): ссылку и точку добавляет система.
+        // Квалификация пройдена — модель приглашает: время ещё не согласовано — ни адреса, ни ссылки, ни точки офиса.
         fixture.Gateway.Script.Enqueue(m =>
         {
-            Assert.Contains(m, x => x.Content.Contains("Приглашаешь на собеседование в офис — ссылку и локацию система тоже добавит сама", StringComparison.Ordinal));
+            Assert.Contains(m, x => x.Content.Contains("адрес и карту сам не присылай: их система отправит в подтверждении записи", StringComparison.Ordinal));
             return "{\"action\":\"propose_interview\",\"messages\":[\"Вы нам подходите!\"]," + HrHarness.QualifiedFacts + "}";
         });
         await _hr.SayAsync(chat, "Всё рассказал");
         await FlushAsync();
         var sent = Sent(chat);
-        Assert.Equal($"Вы нам подходите! {RecruiterTexts.AskTime(CandidateLang.Ru)}\n{Link}", sent[^2].Text);
-        Assert.Equal(new TelegramLocation(OfficeLat, OfficeLon, "Офис", Office), sent[^1].Location);
+        Assert.Equal($"Вы нам подходите! {RecruiterTexts.AskTime(CandidateLang.Ru)}", sent[^1].Text);
+        Assert.DoesNotContain(sent, m => m.Location is not null || m.Text.Contains(MapUrl, StringComparison.Ordinal) || m.Text.Contains(Office, StringComparison.Ordinal));
 
-        // Кандидат называет время — запись (без модели); в подтверждении адрес и ссылка, второй точки нет.
+        // Кандидат называет время — запись (без модели); только теперь — дата, время, адрес, ссылка и следом точка офиса.
         var before = Sent(chat).Count;
         await _hr.SayAsync(chat, "Завтра в 10:00 удобно");
         await FlushAsync();
         sent = Sent(chat);
-        Assert.Equal(1, sent.Count - before);
-        Assert.Contains("собеседование назначено на 17.11 10:00", sent[^1].Text);
-        Assert.Contains($"адрес: {Office}", sent[^1].Text);
-        Assert.EndsWith($"\n\n{Link}", sent[^1].Text);
-        Assert.Null(sent[^1].Location);
+        Assert.Equal(2, sent.Count - before);
+        Assert.Contains("собеседование назначено на 17.11 10:00", sent[^2].Text);
+        Assert.Contains($"адрес: {Office}", sent[^2].Text);
+        Assert.EndsWith($"\n\n{Link}", sent[^2].Text);
+        Assert.Equal(new TelegramLocation(OfficeLat, OfficeLon, "Офис", Office), sent[^1].Location);
 
         // Напоминание за сутки — тоже со ссылкой.
         fixture.Clock.Now = new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
@@ -348,6 +348,7 @@ public class OfficeLocationTests(DataManagerDb fixture) : IClassFixture<DataMana
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     // ---------- Правила ----------

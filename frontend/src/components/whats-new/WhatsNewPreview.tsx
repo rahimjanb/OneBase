@@ -54,6 +54,19 @@ import {
   FileText,
   Network,
   UserRoundX,
+  ArrowLeftRight,
+  Coins,
+  Columns3,
+  Hourglass,
+  Languages,
+  MapPinned,
+  MessageSquareText,
+  Mic,
+  Navigation,
+  Scale,
+  Sheet,
+  UserCheck,
+  Weight,
   type LucideIcon,
 } from "lucide-react";
 import { useT } from "@/i18n/client";
@@ -89,6 +102,15 @@ export const STEP_ICON: Record<WhatsNewIcon, LucideIcon> = {
   freshness: CalendarClock,
   telegramHr: Bot,
   weeklyPdf: FileText,
+  gpsRoute: MapPinned,
+  reconcile: Scale,
+  monthPace: Hourglass,
+  planSources: Sheet,
+  planUnits: Weight,
+  kanban: Columns3,
+  qualification: UserCheck,
+  recruiterTalk: MessageSquareText,
+  officeLocation: MapPin,
 };
 
 /** Кольцо процента без числа — форма, а не данные. */
@@ -778,6 +800,221 @@ export function WhatsNewPreview({ icon, color }: { icon: WhatsNewIcon; color: Wh
           <div className="flex flex-wrap items-center gap-1.5">
             <Chip icon={RefreshCw} tone={c.text}>{t("Без повторов")}</Chip>
             <Chip icon={ListChecks} tone={c.text}>{t("План на день")}</Chip>
+          </div>
+        </Card>
+      );
+    case "gpsRoute":
+      // Карта дня: улицы-линии, пронумерованные визиты, серая пропущенная точка и оранжевый заказ «далеко от точки»; у меток — время (полоски).
+      return (
+        <Card icon={MapPinned} color={color} title={t("Карта дня")} badge="GPS">
+          <div aria-hidden className="relative h-[112px] overflow-hidden rounded-[10px] bg-muted max-md:h-[96px]">
+            <svg viewBox="0 0 300 112" preserveAspectRatio="none" className="absolute inset-0 size-full">
+              <path d="M0 30 L300 44 M0 84 L300 70 M70 0 L90 112 M200 0 L184 112" stroke="var(--color-line-strong)" strokeWidth="5" fill="none" opacity="0.55" />
+            </svg>
+            {[
+              { left: "14%", top: "18%", no: 1 },
+              { left: "40%", top: "52%", no: 2 },
+              { left: "66%", top: "26%", no: 3 },
+            ].map((p) => (
+              <span key={p.no} className="absolute flex items-center gap-1" style={{ left: p.left, top: p.top }}>
+                <span className={`grid size-5 place-items-center rounded-full text-[10px] font-semibold text-white ${c.dot}`}>{p.no}</span>
+                <span className="h-1.5 w-7 rounded-full bg-line-strong" />
+              </span>
+            ))}
+            <span className="absolute size-4 rounded-full border-2 border-surface-solid bg-ink-3/60" style={{ left: "84%", top: "62%" }} />
+            <span className="absolute size-3 rotate-45 rounded-[2px] bg-warn" style={{ left: "22%", top: "70%" }} />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Clock} tone={c.text}>{t("Время у меток")}</Chip>
+            <Chip icon={ArrowLeftRight} tone={c.text}>{t("Сравнить с днём")}</Chip>
+          </div>
+        </Card>
+      );
+    case "reconcile":
+      // Таблица сверки: подписи столбцов, строки-полоски, в последнем столбце — «Совпало» или разница.
+      return (
+        <Card icon={Scale} color={color} title={t("Сверка с Linko")} badge="Linko · ГП">
+          <div className="grid grid-cols-[1.2fr_1fr_1fr_1fr] items-center gap-x-2 gap-y-2 text-[11px] font-medium text-ink-3">
+            <span className="truncate">{t("Регион")}</span>
+            <span className="truncate text-right">{t("Linko, кг")}</span>
+            <span className="truncate text-right">{t("Первичка, кг")}</span>
+            <span className="truncate text-right">{t("Разница, кг")}</span>
+            {[
+              { w: "70%", same: true },
+              { w: "56%", same: false },
+              { w: "64%", same: true },
+            ].map((row, i) => (
+              <span key={i} className="contents">
+                <Line w={row.w} />
+                <Line w="60%" className="ml-auto" />
+                <Line w="60%" className="ml-auto" />
+                {row.same ? (
+                  <span className="ml-auto rounded-full bg-ok/15 px-2 py-0.5 text-[10px] font-semibold text-ok">{t("Совпало")}</span>
+                ) : (
+                  <span aria-hidden className="ml-auto h-3.5 w-10 rounded-full bg-bad/25" />
+                )}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={CalendarDays} tone={c.text}>{t("Дни Linko")}</Chip>
+            <Chip icon={Truck} tone={c.text}>{t("В пути")}</Chip>
+          </div>
+        </Card>
+      );
+    case "monthPace": {
+      // Полоса плана: факт, отметка «должно быть к дате», прогноз диапазоном; под ней этапы месяца — идёт начало.
+      const stages = [t("начало месяца"), t("середина месяца"), t("конец месяца")];
+      return (
+        <Card icon={Hourglass} color={color} title={t("Выполнение плана")}>
+          <span aria-hidden className="relative mt-1 block h-2.5 rounded-full bg-line-strong">
+            <span className={`absolute inset-y-0 left-0 rounded-full ${c.dot}`} style={{ width: "16%" }} />
+            <span className={`absolute -inset-y-1 rounded-full border ${c.border} ${c.soft}`} style={{ left: "52%", width: "24%" }} />
+            <span className="absolute -top-1.5 h-[22px] w-0.5 rounded-full bg-ink-2" style={{ left: "20%" }} />
+          </span>
+          <div className="flex gap-1.5">
+            {stages.map((label, i) => (
+              <span key={label} className="flex min-w-0 flex-1 flex-col gap-1">
+                <span aria-hidden className={`h-1 rounded-full ${i === 0 ? c.dot : "bg-line-strong"}`} />
+                <span className={`truncate text-[11px] ${i === 0 ? `font-semibold ${c.text}` : "text-ink-3"}`}>{label}</span>
+              </span>
+            ))}
+          </div>
+          <span className="self-start rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold text-ink-2">{t("Начало месяца — рано судить")}</span>
+        </Card>
+      );
+    }
+    case "planSources":
+      // Два листа Google-таблиц → OneBase, переключатель планов: выбран «Завод».
+      return (
+        <Card icon={Sheet} color={color} title={t("Источники данных")}>
+          {[t("План РОП"), t("План «Завод»")].map((name) => (
+            <div key={name} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <FileSpreadsheet aria-hidden className="size-4 shrink-0 text-ok" />
+              <Line w="38%" />
+              <span aria-hidden className="h-px flex-1 border-t border-dashed border-line-strong" />
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${c.soft} ${c.text}`}>{name}</span>
+            </div>
+          ))}
+          <div className="flex w-fit rounded-lg border border-line bg-muted p-0.5 text-[11px] font-medium">
+            <span className="rounded-md px-2.5 py-1 text-ink-3">{t("План РОП")}</span>
+            <span className={`rounded-md px-2.5 py-1 ${c.soft} ${c.text}`}>{t("План «Завод»")}</span>
+          </div>
+        </Card>
+      );
+    case "planUnits":
+      // Две строки плана: кг и под ней сумы; оранжевая пометка — сумма, попавшая в весовой план, в кг не входит.
+      return (
+        <Card icon={Weight} color={color} title={t("Выполнение плана")}>
+          {[
+            { icon: Weight, unit: t("кг"), w: "58%" },
+            { icon: Coins, unit: t("сум"), w: "64%" },
+          ].map((row) => (
+            <div key={row.unit} className="flex items-center gap-3">
+              <row.icon aria-hidden className={`size-4 shrink-0 ${c.text}`} />
+              <span className="w-8 shrink-0 text-[12px] font-medium text-ink-2">{row.unit}</span>
+              <span className="relative h-1.5 flex-1 rounded-full bg-line-strong">
+                <span aria-hidden className={`absolute inset-y-0 left-0 rounded-full ${c.dot}`} style={{ width: row.w }} />
+              </span>
+            </div>
+          ))}
+          <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-warn/15 px-2.5 py-1 text-[11px] font-semibold text-warn">
+            <TriangleAlert aria-hidden className="size-3" />
+            {t("сумма вместо кг")}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Coins} tone={c.text}>{t("Выручка / план")}</Chip>
+          </div>
+        </Card>
+      );
+    case "kanban":
+      // Четыре колонки доски с карточками-полосками: где кандидатов больше, где меньше.
+      return (
+        <Card icon={Columns3} color={color} title="Kanban">
+          <div className="grid grid-cols-4 gap-2">
+            {[
+              { title: t("Кандидаты"), cards: 3 },
+              { title: t("Собеседование"), cards: 2 },
+              { title: t("Оффер"), cards: 1 },
+              { title: t("Закрыто"), cards: 1 },
+            ].map((col, i) => (
+              <span key={col.title} className="flex min-w-0 flex-col gap-1.5 rounded-[10px] bg-muted p-1.5">
+                <span className={`truncate text-[10px] font-semibold ${i === 3 ? "text-ok" : "text-ink-2"}`}>{col.title}</span>
+                {Array.from({ length: col.cards }, (_, k) => (
+                  <span key={k} aria-hidden className="flex items-center gap-1 rounded-md border border-line bg-surface-solid p-1">
+                    <span className={`size-3 shrink-0 rounded-full ${k === 0 ? c.soft : "bg-line-strong"}`} />
+                    <span className="h-1.5 flex-1 rounded-full bg-line-strong" />
+                  </span>
+                ))}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Bot} tone={c.text}>{t("Ведёт AI-рекрутер")}</Chip>
+            <Chip icon={UserCheck} tone={c.text}>{t("Ведёт HR")}</Chip>
+          </div>
+        </Card>
+      );
+    case "qualification":
+      // Квалификация: два ответа получены, зарплата ещё не выяснена — приглашения пока нет.
+      return (
+        <Card icon={UserCheck} color={color} title={t("Квалификация")}>
+          {[
+            { name: t("Опыт по роли"), met: true },
+            { name: t("Регион"), met: true },
+            { name: t("Зарплата"), met: false },
+          ].map((row) => (
+            <div key={row.name} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-1.5">
+              <span className="w-[112px] shrink-0 truncate text-[12px] text-ink-2 max-md:w-[96px] max-md:text-[11px]">{row.name}</span>
+              <Line w={row.met ? "54%" : "30%"} className={`flex-1 ${row.met ? "" : "opacity-50"}`} />
+              {row.met ? <CircleCheck aria-hidden className="size-4 shrink-0 text-ok" /> : <CircleDot aria-hidden className="size-4 shrink-0 text-warn" />}
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Mic} tone={c.text}>{t("Голосовые")}</Chip>
+            <Chip icon={CalendarClock} tone={c.text}>{t("Ближайшее время")}</Chip>
+          </div>
+        </Card>
+      );
+    case "recruiterTalk":
+      // Три сообщения кандидата подряд слева — один ответ рекрутера справа.
+      return (
+        <Card icon={MessageSquareText} color={color} title={t("Диалоги Telegram")}>
+          <div className="flex flex-col gap-1.5">
+            {["46%", "34%", "52%"].map((w, i) => (
+              <span key={i} aria-hidden className="flex self-start rounded-[10px] rounded-bl-[4px] bg-muted px-3 py-2" style={{ width: w }}>
+                <span className="h-1.5 w-full rounded-full bg-line-strong" />
+              </span>
+            ))}
+            <span className={`flex w-[62%] flex-col gap-1.5 self-end rounded-[10px] rounded-br-[4px] border px-3 py-2 ${c.border} ${c.soft}`}>
+              <Line w="90%" />
+              <Line w="64%" className="opacity-60" />
+            </span>
+            <span className={`self-end text-[11px] font-semibold ${c.text}`}>{t("один ответ")}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Languages} tone={c.text}>{t("Язык кандидата")}</Chip>
+            <Chip icon={Wallet} tone={c.text}>{t("Вилка из вакансии")}</Chip>
+          </div>
+        </Card>
+      );
+    case "officeLocation":
+      // Подтверждение записи: текст, ссылка на карту и точка Telegram под ним.
+      return (
+        <Card icon={MapPin} color={color} title={t("Подтверждение записи")}>
+          <span className={`flex w-[78%] flex-col gap-1.5 self-end rounded-[10px] rounded-br-[4px] border px-3 py-2 ${c.border} ${c.soft}`}>
+            <Line w="86%" />
+            <Line w="58%" className="opacity-60" />
+            <span aria-hidden className={`h-1.5 w-[48%] rounded-full ${c.dot} opacity-70`} />
+          </span>
+          <span aria-hidden className="relative flex h-[72px] w-[78%] items-center justify-center self-end overflow-hidden rounded-[10px] bg-muted max-md:h-[60px]">
+            <svg viewBox="0 0 200 72" preserveAspectRatio="none" className="absolute inset-0 size-full">
+              <path d="M0 24 L200 34 M0 58 L200 50 M60 0 L72 72 M150 0 L140 72" stroke="var(--color-line-strong)" strokeWidth="4" fill="none" opacity="0.55" />
+            </svg>
+            <MapPin className={`relative size-6 ${c.text}`} />
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Navigation} tone={c.text}>{t("Открыть в навигаторе")}</Chip>
           </div>
         </Card>
       );

@@ -34,7 +34,9 @@ public sealed class CandidateVoiceJob(
     RecruitmentService recruitment,
     RecruitmentExceptions exceptions,
     TimeProvider clock,
-    ILogger<CandidateVoiceJob> logger) : IRecruitmentJobHandler
+    ILogger<CandidateVoiceJob> logger,
+    RecruiterTurnQueue turns,
+    IConversationLocks locks) : IRecruitmentJobHandler
 {
     public string Queue => RecruitmentQueues.Voice;
 
@@ -155,7 +157,10 @@ public sealed class CandidateVoiceJob(
         }
     }
 
-    /// <summary>Ответ AI-рекрутера — только если диалог по-прежнему ведёт AI (HR мог взять его, пока шла расшифровка).</summary>
+    /// <summary>
+    /// Ответ AI-рекрутера — только если диалог по-прежнему ведёт AI (HR мог взять его, пока шла расшифровка): голосовое — в ход диалога вместе с
+    /// тем, что кандидат успел дописать (один ответ на всё).
+    /// </summary>
     private async Task ReplyAsync(CandidateVoiceMessage voice, string text, string? outcome, CancellationToken ct)
     {
         if (!voice.AutoReply || agents.FirstOrDefault() is not { } agent)
@@ -168,6 +173,16 @@ public sealed class CandidateVoiceJob(
         {
             return;
         }
+
+        if (voice.ConversationMessageId is { } messageId)
+        {
+            await turns.AddAsync(voice.ConversationId, new RecruiterTurnItem(messageId, outcome), text, false, ct);
+            return;
+        }
+
+        // Голосовое без строки переписки (так не бывает при обычном приёме) — ответ сразу, но не во время другого хода в диалоге.
+        await using var held = await locks.AcquireAsync(voice.ConversationId, TimeSpan.FromSeconds(90), ct)
+                               ?? throw new InvalidOperationException("В диалоге идёт другой ход AI — ответ на голосовое позже.");
 
         var at = voice.ConversationMessageId is { } id
             ? await db.TelegramConversationMessages.AsNoTracking().Where(m => m.Id == id).Select(m => (DateTimeOffset?)m.SentAt).FirstOrDefaultAsync(ct) ?? voice.CreatedAt

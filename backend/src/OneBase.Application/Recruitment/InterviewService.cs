@@ -32,7 +32,8 @@ public sealed record WishSlots(IReadOnlyList<SlotView> Slots, bool Exact);
 /// Ответ на названное кандидатом время: Exact — свободно (записываем); иначе Nearest — ближайшее свободное после названного (или null — нет
 /// свободного времени), Reason — почему не подошло (busy, hours, day_off, soon; free — свободно; window — по промежутку), рабочие часы.
 /// </summary>
-public sealed record SlotSuggestion(SlotView? Exact, SlotView? Nearest, string Reason, DateTimeOffset? Requested, TimeOnly DayStart, TimeOnly DayEnd, string TimeZone);
+public sealed record SlotSuggestion(SlotView? Exact, SlotView? Nearest, string Reason, DateTimeOffset? Requested, TimeOnly DayStart, TimeOnly DayEnd, string TimeZone,
+    SlotView? Next = null);
 
 /// <summary>
 /// Отклик, на который HR может назначить собеседование (окно «Новое собеседование» в «Собеседованиях» и в календаре): кандидат, телефон,
@@ -628,9 +629,10 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
     /// <summary>
     /// Время, которое назвал кандидат («завтра в 14:00»): свободно у интервьюера и участников вакансии — Exact. Нет — почему (busy — занято
     /// другим собеседованием или событием, hours — вне часов собеседований, day_off — нерабочий день, soon — прошло или раньше срока записи) и
-    /// ближайшее свободное время не раньше названного: сначала в тот же день после занятого интервала (шаг 30 минут, длительность целиком
-    /// помещается до следующего собеседования и до конца рабочего дня), потом в следующие рабочие дни. Только день или промежуток —
-    /// первое свободное в нём. notAt — текущее время собеседования (при переносе не предлагается).
+    /// ближайшее свободное время не раньше названного (Nearest) и следующее за ним (Next — второй вариант для кандидата): сначала в тот же день
+    /// после занятого интервала (шаг 30 минут, длительность целиком помещается до следующего собеседования и до конца рабочего дня), потом в
+    /// следующие рабочие дни. Только день или промежуток — первые свободные в нём. notAt — текущее время собеседования (при переносе не
+    /// предлагается).
     /// </summary>
     public async Task<SlotSuggestion> NearestAsync(Guid vacancyId, SlotWish wish, Guid? exceptInterview, CancellationToken ct, DateTimeOffset? notAt = null)
     {
@@ -673,26 +675,27 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
                     reason = "busy_interview";
                 }
             }
-            var next = await ScanAsync(cfg, 1, local.Date, horizon, requested, false, null, null, exceptInterview, skip, ct);
+            var next = await ScanAsync(cfg, 2, local.Date, horizon, requested, false, null, null, exceptInterview, skip, ct);
             if (next.Count == 0 && requested > now)
             {
                 // После названного времени свободного нет до горизонта — ближайшее вообще.
-                next = await ScanAsync(cfg, 1, today, horizon, null, false, null, null, exceptInterview, skip, ct);
+                next = await ScanAsync(cfg, 2, today, horizon, null, false, null, null, exceptInterview, skip, ct);
             }
 
-            return new SlotSuggestion(null, next.FirstOrDefault(), reason, requested.ToUniversalTime(), cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+            return new SlotSuggestion(null, next.FirstOrDefault(), reason, requested.ToUniversalTime(), cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId,
+                next.ElementAtOrDefault(1));
         }
 
         var last = wish.DateTo?.ToDateTime(TimeOnly.MinValue) ?? day;
-        var inWindow = await ScanAsync(cfg, 1, day, last < day ? day : last, null, false, wish.From, wish.To, exceptInterview, skip, ct);
+        var inWindow = await ScanAsync(cfg, 2, day, last < day ? day : last, null, false, wish.From, wish.To, exceptInterview, skip, ct);
         if (inWindow.Count > 0)
         {
-            return new SlotSuggestion(null, inWindow[0], "window", null, cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+            return new SlotSuggestion(null, inWindow[0], "window", null, cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId, inWindow.ElementAtOrDefault(1));
         }
 
-        var later = await ScanAsync(cfg, 1, day, horizon, null, false, null, null, exceptInterview, skip, ct);
+        var later = await ScanAsync(cfg, 2, day, horizon, null, false, null, null, exceptInterview, skip, ct);
         return new SlotSuggestion(null, later.FirstOrDefault(), wish.Date is { } d && !WorkDay(cfg, d.ToDateTime(TimeOnly.MinValue)) ? "day_off" : "busy", null,
-            cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId);
+            cfg.DayStart, cfg.DayEnd, cfg.TimeZoneId, later.ElementAtOrDefault(1));
     }
 
     // ---------- Приглашение ----------

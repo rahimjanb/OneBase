@@ -79,14 +79,21 @@ public sealed class HrHarness(DataManagerDb fixture, long firstPeer)
         return (scope, db);
     }
 
+    /// <summary>Ходы AI-рекрутера, которые ждут в очереди (сообщение кандидата не вызывает модель сразу — ход ждёт конца серии).</summary>
+    public static Task<int> TurnsAsync(DataManagerDb fixture) =>
+        fixture.Services.GetRequiredService<RecruitmentJobRunner>().DrainAsync([RecruitmentQueues.Turn], default);
+
     public Chat NewChat()
     {
         var peer = ++_peer;
         return new Chat(Account, new TelegramPeerRef(peer, TelegramChatType.Private, false, 81), peer);
     }
 
-    /// <summary>Сообщение кандидата (с файлом — документ или фото: байты «лежат» в подставном Telegram до скачивания).</summary>
-    public async Task SayAsync(Chat chat, string text, string? file = null, byte[]? bytes = null, string? mime = null, bool photo = false)
+    /// <summary>
+    /// Сообщение кандидата (с файлом — документ или фото: байты «лежат» в подставном Telegram до скачивания). drain: false — ход AI не
+    /// выполнять (сообщение пришло, пока идёт другой ход).
+    /// </summary>
+    public async Task SayAsync(Chat chat, string text, string? file = null, byte[]? bytes = null, string? mime = null, bool photo = false, bool drain = true)
     {
         var id = ++chat.Next;
         TelegramIncomingFile? document = null, picture = null;
@@ -109,6 +116,10 @@ public sealed class HrHarness(DataManagerDb fixture, long firstPeer)
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        if (drain)
+        {
+            await TurnsAsync(fixture);
+        }
     }
 
     /// <summary>Входящее с любым вложением (голосовое) и форматированием Telegram — как его передаёт клиент Telegram.</summary>
@@ -125,6 +136,7 @@ public sealed class HrHarness(DataManagerDb fixture, long firstPeer)
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await TurnsAsync(fixture);
     }
 
     /// <summary>Кандидат поздоровался, рекрутер сразу ответил (согласия не спрашивает) — тест идёт к документам.</summary>

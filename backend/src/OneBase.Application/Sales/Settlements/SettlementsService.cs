@@ -55,7 +55,8 @@ public sealed class SettlementsService(IAppDbContext db, PrimaryService primary,
         // Отгрузки ГП привязаны — акт и DSO считаются по ним, как у бухгалтерии; иначе — первичка Linko.
         var sheetShipments = ledger.Where(e => e.Field == DataSourceCatalog.DealerShipments).ToList();
         var fromSheets = sheetShipments.Count > 0;
-        var shipmentsAsOf = fromSheets ? sheetShipments.Max(e => e.Date) : primaryAsOf;
+        // Строки ГП только с весом (сумма 0 — для «Сверки с Linko») дату акта не двигают.
+        var shipmentsAsOf = fromSheets ? sheetShipments.Where(e => e.Amount != 0).Select(e => (DateOnly?)e.Date).Max() ?? primaryAsOf : primaryAsOf;
         var asOf = new[] { shipmentsAsOf, payments.Count > 0 ? payments.Max(p => p.Date) : null }.Where(d => d is not null).Select(d => d!.Value).DefaultIfEmpty(today).Max();
         if (asOf > today)
         {

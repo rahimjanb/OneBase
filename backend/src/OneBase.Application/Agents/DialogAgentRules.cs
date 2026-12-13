@@ -19,6 +19,15 @@ public static partial class DialogAgentRules
     /// <summary>Сообщений в одном ответе — не больше (люди пишут 1–3 коротких).</summary>
     public const int MaxMessages = 3;
 
+    /// <summary>
+    /// Отвечает одним сообщением всегда: AI-рекрутер (несколько сообщений подряд от AI кандидат читает как «бот пишет без остановки»).
+    /// Остальные агенты — по настройке «Делить ответ на сообщения».
+    /// </summary>
+    public static bool OneMessage(OneBase.Domain.AI.DialogAgent agent) => agent.Kind == OneBase.Domain.AI.DialogAgentKinds.Recruiter;
+
+    /// <summary>Делить ли ответ на несколько сообщений: настройка агента, у AI-рекрутера — нет.</summary>
+    public static bool Split(OneBase.Domain.AI.DialogAgent agent) => agent.SplitMessages && !OneMessage(agent);
+
     public const int MinReplyChars = 100;
     public const int MaxReplyCharsLimit = 3000;
 

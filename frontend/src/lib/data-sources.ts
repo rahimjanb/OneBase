@@ -77,6 +77,8 @@ export const periodText = (p: PeriodFilter | null | undefined, t: T = plain) =>
 /**
  * Реестр (оплаты, расходы): дата, контрагент, сумма; kind — кошелёк или статья; categories — отбор строк по началу категории («101»);
  * dateFrom — строки раньше этой даты не берутся (остатки на начало, записанные в реестр расходом). Лист копируется целиком.
+ * Отгрузки ГП для «Сверки с Linko»: kgColumn — вес («Вес всего»), productColumn — артикул («Артикул/Товар»), productNameColumn — товар,
+ * saleTypeColumn — тип продажи («Экс» — экспорт); не выбраны — сервер берёт столбцы с этими заголовками, если они есть.
  */
 export type LedgerMapping = {
   dateColumn: string;
@@ -87,6 +89,10 @@ export type LedgerMapping = {
   categories: string[] | null;
   commentColumn: string | null;
   dateFrom: string | null;
+  kgColumn?: string | null;
+  productColumn?: string | null;
+  productNameColumn?: string | null;
+  saleTypeColumn?: string | null;
 };
 
 /** Условия контрагента: срок оплаты в днях (пусто — без срока) и остаток долга на дату openingDate. */

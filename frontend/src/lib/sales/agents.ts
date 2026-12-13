@@ -38,6 +38,11 @@ export type AgentCardRow = {
   forecastExecutionLevel: TargetLevel | null;
   /** План АКБ ТП из Linko; null — плана нет, тогда АКБ сравнивается с целью компании «АКБ на агента». */
   akbPlan?: AkbPlanTile | null;
+  /** Прогноз выручки и его доля плана по выручке (только у идущего месяца и при плане в сумах). */
+  revenueForecast?: number | null;
+  revenueForecastExecution?: number | null;
+  /** Цвет плана по выручке: идущий месяц — по прогнозу (в начале месяца — без цвета), закрытый — по факту. */
+  revenueLevel?: TargetLevel | null;
 };
 
 export type AgentsView = {

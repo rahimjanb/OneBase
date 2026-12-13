@@ -56,7 +56,7 @@ public static class DialogAgentPrompt
             _ => "- Отвечай коротко: 1–2 предложения в сообщении, как в мессенджере.",
         });
         sb.AppendLine($"- Весь ответ — не длиннее {agent.MaxReplyChars} символов.");
-        sb.AppendLine(agent.SplitMessages
+        sb.AppendLine(DialogAgentRules.Split(agent)
             ? $"- Длинную мысль разбей на 2–{DialogAgentRules.MaxMessages} отдельных коротких сообщения (элементы массива messages), как пишут люди; короткий ответ — одно сообщение."
             : "- Отвечай одним сообщением (массив messages из одного элемента).");
         sb.AppendLine(agent.Emoji ? "- Можно уместный эмодзи — не больше одного на ответ." : "- Без эмодзи.");

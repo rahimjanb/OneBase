@@ -770,7 +770,8 @@ internal sealed class WTelegramGateway(
                     MessageMediaGeoLive { geo: GeoPoint g } => new TelegramLocation(g.lat, g.lon),
                     MessageMediaGeo { geo: GeoPoint g } => new TelegramLocation(g.lat, g.lon),
                     _ => null,
-                }));
+                },
+                m.fwd_from is not null));
             ScheduleStateSave(session);
             await TouchAsync(session);
         }

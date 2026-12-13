@@ -3,7 +3,8 @@
 // Sales Base (sales.* или /field): «сначала сеть, потом кэш» для страниц и данных — агент без связи откроет уже
 // загруженный маршрут, задачи и карточки точек. Кэш очищается при выходе (/logout), на странице входа, при ответе 401
 // или переадресации на вход и когда на устройстве сменился пользователь.
-const CACHE = "onebase-offline-v6";
+// v7: офлайн-страница сама проверяет связь и открывает страницу, когда сервер снова отвечает.
+const CACHE = "onebase-offline-v7";
 // v2: кэш v1 (до учёта пользователя) удаляется при активации.
 const FIELD_CACHE = "sales-base-v2";
 const USER_CACHE = "sales-base-user";
@@ -38,6 +39,28 @@ self.addEventListener("activate", (event) => {
 async function trim(cache) {
   const keys = await cache.keys();
   for (let i = 0; i < keys.length - FIELD_LIMIT; i++) await cache.delete(keys[i]);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Переход в OneBase: сеть; соединение сорвалось (телефон проснулся и взял оборванное соединение, сеть мигнула, Wi-Fi сменился на мобильную) —
+ * ещё две попытки через 0,6 и 1,5 с, и только потом «Нет соединения». Устройство без сети вовсе — заглушка сразу. Ответ сервера с любым
+ * статусом (502 при обновлении сервера, 404) — как есть: это не обрыв связи.
+ */
+async function navigateWithRetry(request) {
+  for (const wait of [0, 600, 1500]) {
+    if (wait) {
+      if (self.navigator && self.navigator.onLine === false) break;
+      await sleep(wait);
+    }
+    try {
+      return await fetch(request);
+    } catch {
+      // следующая попытка
+    }
+  }
+  return (await caches.match(OFFLINE_URL)) || Response.error();
 }
 
 const clearField = () => Promise.all([caches.delete(FIELD_CACHE), caches.delete(USER_CACHE)]);
@@ -95,15 +118,15 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     // Выход и страница входа — чистим кэш Sales Base: на устройстве не должно остаться чужих данных.
     if (url.origin === self.location.origin && isLogin(url)) {
-      event.respondWith(clearField().then(() => fetch(request)).catch(() => caches.match(OFFLINE_URL)));
+      event.respondWith(clearField().catch(() => undefined).then(() => navigateWithRetry(request)));
       return;
     }
     if (isFieldPage(url)) {
       event.respondWith(networkFirst(request, () => caches.match(OFFLINE_URL)));
       return;
     }
-    // Переход в OneBase: сеть, а если её нет — страница «Нет соединения». Перенаправления браузер выполняет сам.
-    event.respondWith(fetch(request).catch(() => caches.match(OFFLINE_URL)));
+    // Переход в OneBase: сеть с повтором при обрыве, а если связи так и нет — страница «Нет соединения». Перенаправления браузер выполняет сам.
+    event.respondWith(navigateWithRetry(request));
     return;
   }
 

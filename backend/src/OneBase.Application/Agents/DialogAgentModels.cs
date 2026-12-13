@@ -115,8 +115,10 @@ public sealed record AgentInput(
     string? ModelProvider,
     string? Model);
 
+/// <summary>Ответ агента в журнале; Phase, Reason, Basis — технический журнал AI-рекрутера (этап после ответа, почему, на каких данных).</summary>
 public sealed record AgentReplyView(Guid Id, Guid ConversationId, string? PeerName, string? Incoming, string Action, string Text, string Status, string? BlockReason,
-    string? Rating, string? Correction, string? Model, DateTimeOffset CreatedAt, string? ReviewedBy, DateTimeOffset? ReviewedAt);
+    string? Rating, string? Correction, string? Model, DateTimeOffset CreatedAt, string? ReviewedBy, DateTimeOffset? ReviewedAt, string? Phase = null,
+    string? Reason = null, string? Basis = null);
 
 public sealed record AgentRepliesPage(IReadOnlyList<AgentReplyView> Items, int Drafts, int Blocked, int Bad);
 

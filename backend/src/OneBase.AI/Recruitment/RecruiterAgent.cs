@@ -22,7 +22,7 @@ using OneBase.Domain.Telegram;
 namespace OneBase.AI.Recruitment;
 
 /// <summary>Правила AI-рекрутера без модели: просьба о человеке, выбор времени, язык.</summary>
-public static class RecruiterRules
+public static partial class RecruiterRules
 {
     /// <summary>Кандидат просит человека — передать HR, не спорить (список фраз — CandidateIntents, общий с распознаванием намерений).</summary>
     public static bool AsksForHuman(string text) => CandidateIntents.AsksForHuman(text);
@@ -125,6 +125,39 @@ public static class RecruiterRules
         return DeclinePhrases.Any(p => t.Contains(p, StringComparison.Ordinal)) ? InterviewIntent.Decline : InterviewIntent.None;
     }
 
+    private static readonly HashSet<string> AckWords = new(StringComparer.Ordinal)
+    {
+        "да", "ок", "окей", "ok", "okay", "okey", "хорошо", "ладно", "понял", "поняла", "понятно", "ясно", "спасибо", "спс", "благодарю", "большое",
+        "договорились", "отлично", "супер", "буду", "приду", "до", "свидания", "встречи", "увидимся", "принял", "приняла", "угу", "ага", "всё", "все",
+        "ha", "xa", "ҳа", "ха", "yaxshi", "яхши", "xo'p", "xop", "хўп", "хоп", "rahmat", "raxmat", "раҳмат", "рахмат", "katta", "катта", "tushundim",
+        "тушундим", "kelishdik", "келишдик", "mayli", "майли", "bo'pti", "бўпти", "bo'ldi", "бўлди", "xayr", "хайр", "ko'rishguncha", "кўришгунча",
+        "albatta", "албатта", "kelaman", "келаман", "zo'r", "зўр", "ajoyib", "ажойиб",
+    };
+
+    /// <summary>
+    /// Сообщение — только подтверждение или благодарность: «Хорошо», «Да, хорошо», «Ок, спасибо», «Понял», «Договорились», «Rahmat», «Xo'p», 👍.
+    /// Вопроса, отрицания, чисел и сведений в нём нет. На такое сообщение после ответа без вопроса AI не пишет — ждёт кандидата.
+    /// </summary>
+    public static bool Acknowledgement(string? text)
+    {
+        var t = (text ?? string.Empty).Trim().ToLowerInvariant().Replace('ʻ', '\'').Replace('’', '\'').Replace('‘', '\'').Replace('`', '\'');
+        if (t.Length == 0 || t.Length > 60 || t.Contains('?') || t.Any(char.IsAsciiDigit))
+        {
+            return false;
+        }
+
+        var words = AckWord().Matches(t).Select(m => m.Value.Trim('\'')).Where(w => w.Length > 0).ToList();
+        if (words.Count == 0)
+        {
+            return t.EnumerateRunes().Any(r => r.Value > 0x2000); // только эмодзи (👍, 🙏, 👌)
+        }
+
+        return words.Count <= 6 && words.All(AckWords.Contains);
+    }
+
+    [GeneratedRegex(@"[\p{L}']+")]
+    private static partial Regex AckWord();
+
     private static readonly string[] WhenWords =
     [
         "понедельник", "вторник", "сред", "четверг", "пятниц", "суббот", "воскрес", "завтра", "сегодня", "утр", "вечер", "обед", "после ", "недел",
@@ -168,6 +201,32 @@ public static class RecruiterRules
         var detected = languages.Detect(string.Join(' ', messages));
         return detected.Lang is { } got && got != expected && detected.Confidence >= LanguageDetectionService.SteadyConfidence;
     }
+}
+
+/// <summary>
+/// Этап диалога AI-рекрутера после хода (журнал ответов, <see cref="DialogAgentReply.Phase"/>). Пока ход идёт (очередь
+/// hr.recruiter.turn, блокировка диалога) — AIProcessing; после ответа AI ждёт кандидата и сам первым не пишет.
+/// </summary>
+public static class RecruiterPhases
+{
+    public const string AwaitingCandidate = "AwaitingCandidate";
+    public const string AIProcessing = "AIProcessing";
+    public const string AwaitingClarification = "AwaitingClarification";
+    public const string AwaitingInterviewChoice = "AwaitingInterviewChoice";
+    public const string InterviewConfirmed = "InterviewConfirmed";
+    public const string HumanHandoff = "HumanHandoff";
+    public const string ConversationClosed = "ConversationClosed";
+    public const string DoNotContact = "DoNotContact";
+
+    /// <summary>Этап после ответа: запись — собеседование подтверждено; приглашение или варианты — ждём выбора; вопрос — ждём уточнения.</summary>
+    public static string After(string action, IReadOnlyList<string> messages) => action switch
+    {
+        "booked" => InterviewConfirmed,
+        "propose_interview" => AwaitingInterviewChoice,
+        "handoff" or "declined" => HumanHandoff,
+        "intent" => ConversationClosed,
+        _ => messages.Count > 0 && messages[^1].Contains('?') ? AwaitingClarification : AwaitingCandidate,
+    };
 }
 
 /// <summary>Намерение кандидата о собеседовании.</summary>
@@ -214,8 +273,13 @@ public sealed partial class RecruiterAgent(
     TimeProvider clock,
     ILogger<RecruiterAgent> logger,
     QualificationService qualification,
-    RecruiterDialogStates states) : IRecruiterAgent
+    RecruiterDialogStates states,
+    IConversationLocks locks,
+    VacancyRegions vacancyRegions) : IRecruiterAgent
 {
+    /// <summary>Сколько ждать хода, который уже идёт в диалоге (продолжение после резюме, возврат от HR), прежде чем повторить позже.</summary>
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(90);
+
     /// <summary>Переписка в промпте — вся (с сообщениями HR), в пределах HistoryChars от последних; не вошедшее — пометкой «ранее ещё N».</summary>
     private const int HistoryMessages = 200;
 
@@ -233,7 +297,7 @@ public sealed partial class RecruiterAgent(
     /// <summary>
     /// Ход: сообщение, агент, кандидат, заявка по обсуждаемой вакансии (Application; null — заявки ещё нет), язык, состояние разговора (новый
     /// день, возвращение, приветствие), обсуждаемая вакансия без заявки (Focus) и все открытые заявки кандидата (Open). OfficeLocation — кандидат
-    /// спросил, где офис; InviteToOffice — приглашаем на собеседование в офис: под ответом ссылка на офис в картах, следом точка офиса.
+    /// спросил, где офис; InviteToOffice — запись на собеседование в офис подтверждена: под подтверждением ссылка на офис в картах, следом точка офиса.
     /// </summary>
     private sealed record Turn(RecruiterTurn Raw, DialogAgent Agent, Candidate Candidate, CandidateApplication? Application, CandidateLang Lang,
         DialogTurnState? Dialog = null, Vacancy? Focus = null, IReadOnlyList<CandidateApplication>? Open = null, bool OfficeLocation = false,
@@ -247,6 +311,9 @@ public sealed partial class RecruiterAgent(
 
     /// <summary>Точку офиса в этом ходе уже отправили (ответ из нескольких отправок — одна точка).</summary>
     private readonly HashSet<Guid> _located = [];
+
+    /// <summary>Почему модель так ответила (reason её ответа) — в журнал ответов хода.</summary>
+    private string? _why;
 
     /// <summary>
     /// Обсуждаемая вакансия и её заявка: код вакансии в сообщении (#V12) — она; иначе та, о которой шёл разговор (состояние диалога; вакансия без
@@ -302,6 +369,9 @@ public sealed partial class RecruiterAgent(
             return;
         }
 
+        // Один ход в диалоге за раз: идёт ответ на серию сообщений — подождать его (не дождались — HrWaiting повторит в следующий круг).
+        await using var held = await locks.AcquireAsync(conversationId, LockWait, ct)
+                               ?? throw new InvalidOperationException("В диалоге идёт другой ход AI-рекрутера — ответ после возврата диалога позже.");
         var last = await db.TelegramConversationMessages.AsNoTracking().Where(m => m.ConversationId == conversationId).OrderByDescending(m => m.SentAt)
             .FirstOrDefaultAsync(ct);
         if (last is not { Direction: TelegramMessageDirection.In })
@@ -343,8 +413,17 @@ public sealed partial class RecruiterAgent(
 
         var open = await OpenVacanciesAsync(db, ct);
 
+        // Кандидат только подтвердил или поблагодарил («Хорошо», «Да, хорошо», «Спасибо»), а прошлое сообщение компании — без вопроса (запись
+        // подтверждена, передано HR, «жду резюме»): отвечать нечего — AI промолчит (ниже, после правил собеседования), а ещё не ушедшее
+        // сообщение (подтверждение записи) не отменяется — оно должно дойти.
+        var said = await LastOutgoingAsync(raw.ConversationId, ct);
+        var acknowledged = raw.FileName is null && RecruiterRules.Acknowledgement(raw.Text) && said is not null && !said.Contains('?');
+
         // Кандидат написал ещё до того, как ушёл прошлый ответ, — ответим на всё сразу.
-        await delivery.SupersedeAsync(raw.ConversationId, "Кандидат написал ещё — ответ AI заменён новым", ct);
+        if (!acknowledged)
+        {
+            await delivery.SupersedeAsync(raw.ConversationId, "Кандидат написал ещё — ответ AI заменён новым", ct);
+        }
 
         var lang = RecruiterRules.Language(agent.Language, CandidateLanguages.Of(candidate.Language, candidate.PreferredScript), languages.Detect(raw.Text));
         var turn = new Turn(raw, agent, candidate, application, lang, dialog, focus, openApplications);
@@ -360,6 +439,7 @@ public sealed partial class RecruiterAgent(
         {
             await blocks.BlockAsync(candidate.Id, "candidate", $"Кандидат написал: «{RecruitmentTelegramRules.Excerpt(raw.Text, 300)}»", Source(raw, detection.Confidence, "rules"),
                 null, ct);
+            await SilentAsync(turn, "do_not_contact", "Кандидат просит больше не писать — связь закрыта (запрет связи), ответа нет.", RecruiterPhases.DoNotContact, ct);
             return;
         }
 
@@ -378,6 +458,12 @@ public sealed partial class RecruiterAgent(
         if (await FailedInterviewNoteAsync(candidate.Id, ct) is { } failed)
         {
             note = Join(note, failed);
+        }
+
+        if (raw.Messages > 1)
+        {
+            note = Join(note, $"Кандидат написал {raw.Messages} сообщ. подряд (последние в переписке) — это одна мысль: ответь один раз на всё сразу, " +
+                              "не на каждое по отдельности и не здороваясь заново.");
         }
 
         if (RecruiterRules.AsksForHuman(raw.Text) || DialogAgentRules.HandoffIn(raw.Text, agent.HandoffPhrases) is not null)
@@ -418,7 +504,69 @@ public sealed partial class RecruiterAgent(
             return;
         }
 
+        // Только подтверждение на сообщение без вопроса — AI молчит и ждёт кандидата, без вызова модели.
+        if (acknowledged)
+        {
+            await SilentAsync(turn, "wait", $"Кандидат только подтвердил («{RecruitmentTelegramRules.Excerpt(raw.Text, 60)}»), вопроса к нему не было — " +
+                                            "ответ не нужен, ждём следующего сообщения.", null, ct);
+            return;
+        }
+
         await ModelTurnAsync(turn, open, note, ct);
+    }
+
+    /// <summary>
+    /// Последнее сообщение компании кандидату (AI или сотрудник HR) с текстом: ушедшее в Telegram или ещё стоящее в очереди отправки (не
+    /// отменённое и не сорвавшееся); точка на карте — не в счёт.
+    /// </summary>
+    private async Task<string?> LastOutgoingAsync(Guid conversationId, CancellationToken ct)
+    {
+        var sent = await db.TelegramConversationMessages.AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.Direction == TelegramMessageDirection.Out && m.Text != null && m.Text != "")
+            .OrderByDescending(m => m.SentAt).Select(m => new { m.Text, At = m.SentAt }).FirstOrDefaultAsync(ct);
+        var queued = await db.TelegramOutgoingMessages.AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.Text != "" && m.Status != TelegramOutboxStatus.Cancelled && m.Status != TelegramOutboxStatus.Failed)
+            .OrderByDescending(m => m.CreatedAt).Select(m => new { m.Text, At = m.CreatedAt }).FirstOrDefaultAsync(ct);
+        return queued is not null && (sent is null || queued.At >= sent.At) ? queued.Text : sent?.Text;
+    }
+
+    /// <summary>
+    /// AI сознательно не отвечает — запись в журнал ответов (этап, причина, данные): сообщение обработано и повторно не разбирается. Этап без
+    /// phase — тот же, что после прошлого ответа.
+    /// </summary>
+    private async Task SilentAsync(Turn turn, string action, string reason, string? phase, CancellationToken ct, (string Model, int Input, int Output)? usage = null)
+    {
+        var raw = turn.Raw;
+        phase ??= await db.DialogAgentReplies.AsNoTracking().Where(r => r.ConversationId == raw.ConversationId && r.Phase != null)
+            .OrderByDescending(r => r.CreatedAt).Select(r => r.Phase).FirstOrDefaultAsync(ct) ?? RecruiterPhases.AwaitingCandidate;
+        await delivery.SilentAsync(new AgentReplyDraft(turn.Agent, raw.ConversationId, raw.AccountId, raw.PeerId, turn.Candidate.FullName, raw.MessageId,
+            raw.Text, action, [], true, usage?.Model, usage?.Input ?? 0, usage?.Output ?? 0, turn.Candidate.Id, null, phase, reason, await BasisAsync(turn, ct)), ct);
+        logger.LogInformation("AI-рекрутер: в диалоге {Conversation} ответа нет ({Action}) — {Reason}", raw.ConversationId, action, reason);
+    }
+
+    /// <summary>На чём основан ход — для журнала: язык, серия сообщений, вакансия, её регион и вилка зарплаты.</summary>
+    private async Task<string> BasisAsync(Turn turn, CancellationToken ct)
+    {
+        var parts = new List<string> { $"язык {CandidateLanguages.Code(turn.Lang)}" };
+        if (turn.Raw.Messages > 1)
+        {
+            parts.Add($"сообщений в серии: {turn.Raw.Messages}");
+        }
+
+        if (turn.Vacancy is { } v)
+        {
+            parts.Add($"вакансия {v.Code} «{v.Title}»");
+            if (await vacancyRegions.ForAsync(v, ct) is { } region)
+            {
+                parts.Add($"регион {region.Ru} ({RegionSource(region.Source)})");
+            }
+
+            parts.Add(v.SalaryFrom is null && v.SalaryTo is null
+                ? "зарплата в вакансии не указана"
+                : $"зарплата {v.SalaryFrom?.ToString("N0", CultureInfo.InvariantCulture) ?? "…"}–{v.SalaryTo?.ToString("N0", CultureInfo.InvariantCulture) ?? "…"}");
+        }
+
+        return string.Join("; ", parts);
     }
 
     /// <summary>
@@ -441,6 +589,9 @@ public sealed partial class RecruiterAgent(
             return;
         }
 
+        // Пока шёл ход по сообщениям кандидата — ждём его конца (не дождались — задание разбора повторится).
+        await using var held = await locks.AcquireAsync(conversation.Id, LockWait, ct)
+                               ?? throw new InvalidOperationException("В диалоге идёт другой ход AI-рекрутера — продолжение по резюме позже.");
         var saved = await states.GetAsync(conversation.Id, ct);
         var dialog = saved is null ? null : new DialogTurnState(saved.Id, DialogSessionRules.Continue, 0, saved.SessionStartedAt, false, saved.FocusVacancyId,
             saved.FocusApplicationId, saved.AskedTimeApplicationId, null);
@@ -495,8 +646,9 @@ public sealed partial class RecruiterAgent(
             return true;
         }
 
-        // Предложено одно время («Могу предложить 14:30. Вам будет удобно?») — «да»: запись (время перепроверяется под блокировкой).
-        if (slots.Count == 1 && intent == InterviewIntent.Yes && (current.Status == InterviewStatus.Proposed || active))
+        // Предложено одно или два времени («Могу предложить 14:30 или 15:00») — «да»: запись на первое, ближайшее к пожеланию (время
+        // перепроверяется под блокировкой).
+        if (slots.Count is 1 or 2 && intent == InterviewIntent.Yes && (current.Status == InterviewStatus.Proposed || active))
         {
             await (active ? MoveAsync(turn, application, current, slots[0], ct) : BookAsync(turn, application, slots[0], ct));
             return true;
@@ -508,7 +660,7 @@ public sealed partial class RecruiterAgent(
             try
             {
                 var confirmed = await interviews.ConfirmAsync(current.Id, null, ct);
-                await SendAsync(turn, "booked", [await BookedTextAsync(turn, confirmed, ct)], template: true, ct: ct);
+                await SendAsync(turn with { InviteToOffice = confirmed.Format == "office" }, "booked", [await BookedTextAsync(turn, confirmed, ct)], template: true, ct: ct);
             }
             catch (Exception ex) when (ex is Application.Field.FieldConflictException or Application.Field.FieldValidationException)
             {
@@ -556,10 +708,19 @@ public sealed partial class RecruiterAgent(
 
     private static string At(Interview interview) => interview.StartsAt is { } s ? RecruiterTexts.At(InterviewService.Local(s, interview.TimeZone)) : "—";
 
-    /// <summary>«Собеседование назначено на …, в офисе, адрес: …» и, в офисе, ссылка на офис в картах.</summary>
-    private async Task<string> BookedTextAsync(Turn turn, Interview interview, CancellationToken ct) => RecruiterTexts.WithMap(turn.Lang,
-        RecruiterTexts.Booked(turn.Lang, At(interview), RecruiterTexts.Where(turn.Lang, interview.Format, interview.Location, interview.MeetingUrl)),
-        (await interviews.PlaceAsync(interview, ct))?.MapUrl);
+    /// <summary>
+    /// Подтверждение записи — только когда запись создана: «Собеседование назначено на …, в офисе, адрес: …», кто проведёт (интервьюер), ссылка
+    /// на офис в картах; связь — этот чат («Если планы изменятся — напишите сюда»). Телефон сотрудника кандидату не отправляется.
+    /// </summary>
+    private async Task<string> BookedTextAsync(Turn turn, Interview interview, CancellationToken ct)
+    {
+        var interviewer = interview.InterviewerId is { } id
+            ? await db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => u.FullName).FirstOrDefaultAsync(ct)
+            : null;
+        return RecruiterTexts.WithMap(turn.Lang,
+            RecruiterTexts.Booked(turn.Lang, At(interview), RecruiterTexts.Where(turn.Lang, interview.Format, interview.Location, interview.MeetingUrl), interviewer),
+            (await interviews.PlaceAsync(interview, ct))?.MapUrl);
+    }
 
     /// <summary>
     /// Запись на выбранное время (под блокировкой участников время перепроверяется — двойной записи нет). Время только что заняли — ближайшее
@@ -571,7 +732,7 @@ public sealed partial class RecruiterAgent(
         {
             var interview = await interviews.BookAsync(application.Id, slot.StartsAt, null, null, null, ct);
             await states.AskedTimeAsync(turn.Raw.ConversationId, null, null, ct);
-            await SendAsync(turn, "booked", [await BookedTextAsync(turn, interview, ct)], template: true, ct: ct);
+            await SendAsync(turn with { InviteToOffice = interview.Format == "office" }, "booked", [await BookedTextAsync(turn, interview, ct)], template: true, ct: ct);
         }
         catch (Application.Field.FieldConflictException)
         {
@@ -585,7 +746,7 @@ public sealed partial class RecruiterAgent(
         try
         {
             var interview = await interviews.RescheduleAsync(current.Id, slot.StartsAt, null, ct);
-            await SendAsync(turn, "booked", [await BookedTextAsync(turn, interview, ct)], template: true, ct: ct);
+            await SendAsync(turn with { InviteToOffice = interview.Format == "office" }, "booked", [await BookedTextAsync(turn, interview, ct)], template: true, ct: ct);
         }
         catch (Application.Field.FieldConflictException)
         {
@@ -638,11 +799,14 @@ public sealed partial class RecruiterAgent(
             return;
         }
 
-        var (interview, _) = await interviews.ProposeAsync(application.Id, null, ct, offered: [nearest]);
+        // Два конкретных варианта по календарю («вт 17.11 в 14:30 или в 15:00»): «да» — первый (ближайший к пожеланию), время или «второй» — выбор.
+        var (interview, _) = await interviews.ProposeAsync(application.Id, null, ct, offered: found.Next is { } second ? [nearest, second] : [nearest]);
         var zone = interview.TimeZone ?? found.TimeZone;
         var asked = found.Requested is { } r ? InterviewService.Local(r, zone).ToString("HH:mm", CultureInfo.InvariantCulture) : null;
-        var offer = RecruiterTexts.Moment(turn.Lang, InterviewService.Local(nearest.StartsAt, zone));
-        var text = RecruiterTexts.SlotAlternative(turn.Lang, found.Reason, asked, offer, found.DayStart, found.DayEnd);
+        var offer = found.Next is { } next
+            ? RecruiterTexts.Moments(turn.Lang, InterviewService.Local(nearest.StartsAt, zone), InterviewService.Local(next.StartsAt, zone))
+            : RecruiterTexts.Moment(turn.Lang, InterviewService.Local(nearest.StartsAt, zone));
+        var text = RecruiterTexts.SlotAlternative(turn.Lang, found.Reason, asked, offer, found.DayStart, found.DayEnd, found.Next is not null);
         await SendAsync(turn, "propose_interview", intro is { Count: > 0 } ? [.. intro, text] : [text], template: intro is not { Count: > 0 }, usage, interview.Id, ct);
     }
 
@@ -698,6 +862,7 @@ public sealed partial class RecruiterAgent(
 
         // Зарплата — правилом, до отправки: суммы выше вакансии, бонусы не из вакансии — ответ переписывается; не вышло — условия вакансии шаблоном.
         (decision, result) = await SalaryCheckedAsync(turn, open, messages, options, decision, result, ct);
+        _why = decision.Reason;
 
         if (!string.IsNullOrWhiteSpace(decision.Notes))
         {
@@ -759,8 +924,7 @@ public sealed partial class RecruiterAgent(
                     return;
                 }
 
-                // Собеседование в офисе — приглашение со ссылкой на офис в картах и точкой офиса (локацией Telegram).
-                turn = turn with { InviteToOffice = cfg.Format == "office" };
+                // Адрес, карта и точка офиса — только после записи (подтверждение «booked»): в приглашении и при выборе времени их нет.
                 var existing = await interviews.CurrentAsync(application.Id, ct);
                 if (decision.Wish is { } inviteWish)
                 {
@@ -776,7 +940,7 @@ public sealed partial class RecruiterAgent(
                     return; // уже назначено — модель просто ответила
                 }
 
-                // Время называет кандидат: «Подскажите, завтра в какое время Вам удобно?» — дальше сверка с календарём.
+                // Время называет кандидат: «Когда Вам было бы удобно прийти?» — дальше сверка с календарём.
                 var asked = await interviews.AskTimeAsync(application.Id, ct);
                 if (asked is null)
                 {
@@ -831,11 +995,14 @@ public sealed partial class RecruiterAgent(
                 return;
 
             default:
-                if (decision.Messages.Count > 0)
+                if (decision.Action != "wait" && decision.Messages.Count > 0)
                 {
                     await SendAsync(turn, "reply", decision.Messages, template: false, usage, ct: ct);
+                    return;
                 }
 
+                // Модель решила, что отвечать не нужно (кандидат только подтвердил, вопрос уже задан), — молчим и ждём кандидата.
+                await SilentAsync(turn, "wait", decision.Reason is { Length: > 0 } why ? $"AI: {why}" : "AI решил, что ответ не нужен — ждём кандидата.", null, ct, usage);
                 return;
         }
     }
@@ -939,7 +1106,7 @@ public sealed partial class RecruiterAgent(
                                                     "Тот же JSON, action reply."));
             var result = await ai.CompleteAsync(prompt, [], options with { Context = options.Context with { Purpose = "hr.recruiter.qualification" } }, ct);
             if (Parse(result.Text) is { Action: "reply", Messages.Count: > 0 } again && !Invites(again.Messages)
-                && SalaryGuard.Check(again.Messages, Ceiling(turn, again, [])) is null && !RecruiterRules.WrongLanguage(languages, turn.Lang, again.Messages))
+                && SalaryGuard.Check(again.Messages, Ceiling(turn, again, []), turn.Raw.Text) is null && !RecruiterRules.WrongLanguage(languages, turn.Lang, again.Messages))
             {
                 await SaveFactsAsync(turn, again, ct);
                 await SendAsync(turn, "reply", again.Messages, template: false, (result.Model.ToString(), result.Usage.PromptTokens, result.Usage.OutputTokens), ct: ct);
@@ -951,7 +1118,9 @@ public sealed partial class RecruiterAgent(
             logger.LogInformation(ex, "AI-рекрутер: переписать преждевременное приглашение не вышло — вопрос квалификации шаблоном");
         }
 
-        await SendAsync(turn, "reply", [RecruiterTexts.QualificationAsk(turn.Lang, next.Key, turn.Vacancy?.City, next.Label)], template: true, ct: ct);
+        var region = await vacancyRegions.ForAsync(turn.Vacancy, ct);
+        await SendAsync(turn, "reply", [RecruiterTexts.QualificationAsk(turn.Lang, next.Key, region?.Name(turn.Lang) ?? turn.Vacancy?.City, next.Label)], template: true,
+            ct: ct);
     }
 
     /// <summary>Сообщение приглашает на собеседование (переписанный ответ всё равно зовёт — не отправляем).</summary>
@@ -983,7 +1152,7 @@ public sealed partial class RecruiterAgent(
         AiCallOptions options, RecruiterDecision decision, AiCallResult result, CancellationToken ct)
     {
         var ceiling = Ceiling(turn, decision, open);
-        if (decision.Messages.Count == 0 || SalaryGuard.Check(decision.Messages, ceiling) is not { } violation)
+        if (decision.Messages.Count == 0 || SalaryGuard.Check(decision.Messages, ceiling, turn.Raw.Text) is not { } violation)
         {
             return (decision, result);
         }
@@ -995,9 +1164,11 @@ public sealed partial class RecruiterAgent(
             var limit = SalaryGuard.Range(CandidateLang.Ru, ceiling.Min, ceiling.Max) is { } range ? $"По вакансии — {range}." : "Сумм зарплаты в вакансии нет.";
             prompt.Add(new LlmMessage(LlmRole.User, $"[Проверка системы, не сообщение кандидата] Ответ не отправлен: {violation.Detail} {limit} Перепиши ответ: " +
                                                     "называй только суммы в пределах вакансии (не выше максимума, даже повторяя ожидания кандидата — скажи, " +
-                                                    "что ожидания выше), не обещай бонусов, премий, KPI и гарантий, которых нет в условиях вакансии. Тот же JSON."));
+                                                    "что ожидания выше), максимум не обещай сразу и как гарантированный (итоговая сумма — по опыту и итогам " +
+                                                    "собеседования), не обещай повышения и пересмотра, не соглашайся на сумму выше вакансии, не обещай бонусов, " +
+                                                    "премий, KPI и гарантий, которых нет в условиях вакансии. Тот же JSON."));
             var again = await ai.CompleteAsync(prompt, [], options with { Context = options.Context with { Purpose = "hr.recruiter.salary" } }, ct);
-            if (Parse(again.Text) is { } fixedDecision && (fixedDecision.Messages.Count == 0 || SalaryGuard.Check(fixedDecision.Messages, Ceiling(turn, fixedDecision, open)) is null))
+            if (Parse(again.Text) is { } fixedDecision && (fixedDecision.Messages.Count == 0 || SalaryGuard.Check(fixedDecision.Messages, Ceiling(turn, fixedDecision, open), turn.Raw.Text) is null))
             {
                 return (fixedDecision, again);
             }
@@ -1116,7 +1287,8 @@ public sealed partial class RecruiterAgent(
         {
             new(LlmRole.System, SystemPrompt(turn.Agent, answers)),
             new(LlmRole.System, Context(turn.Agent, turn.Candidate, turn.Application, open, resume, now, turn.Lang,
-                turn.Application is { } a ? await interviews.CurrentAsync(a.Id, ct) : null, rejected, turn.Focus, await interviews.OfficeAsync(turn.Vacancy?.Id, ct))),
+                turn.Application is { } a ? await interviews.CurrentAsync(a.Id, ct) : null, rejected, turn.Focus, await interviews.OfficeAsync(turn.Vacancy?.Id, ct),
+                await vacancyRegions.ForAsync(open.Append(turn.Vacancy), ct))),
         };
 
         // Разговор (новый день, возвращение через несколько дней) и квалификация по обсуждаемой вакансии — отдельными разделами.
@@ -1227,7 +1399,7 @@ public sealed partial class RecruiterAgent(
         }
 
         var action = JsonText.Str(json, "action")?.Trim().ToLowerInvariant();
-        if (action is not ("reply" or "propose_interview" or "handoff" or "other_time" or "decline_interview" or "cancel_interview"))
+        if (action is not ("reply" or "propose_interview" or "handoff" or "other_time" or "decline_interview" or "cancel_interview" or "wait"))
         {
             return null;
         }
@@ -1459,12 +1631,21 @@ public sealed partial class RecruiterAgent(
         sb.AppendLine("3. Не спрашивай то, что уже известно (резюме, переписка, «Квалификация» с ✓, «Что уже известно»), не повторяй вопрос другими словами.");
         sb.AppendLine("4. Не приглашай на собеседование, пока в «Квалификации» есть недостающие пункты: система это проверяет и раньше времени приглашение не отправит.");
         sb.AppendLine("5. Не путай вакансии: квалификация у каждой вакансии своя.");
-        sb.AppendLine("6. Не придумывай фактов о компании и вакансиях — только данные OneBase ниже.");
+        sb.AppendLine("6. Не придумывай фактов о компании и вакансиях — только данные OneBase ниже. Источники по порядку: 1) данные вакансии; 2) настройки " +
+                      "компании и отдела (офис, собеседования); 3) инструкции и готовые ответы HR; 4) история переписки; 5) общие знания — только чтобы " +
+                      "пояснить, не как факт о вакансии. Нужных сведений нет (зарплата, график, место, условия) — не выдумывай: скажи, что уточнишь у " +
+                      "рекрутера, и передай вопрос (action handoff, handoff_kind conditions).");
         sb.AppendLine("7. Не обещай зарплату выше максимума вакансии и выплаты, которых нет в её условиях.");
         sb.AppendLine("8. Голосовое сообщение (пометка «[голосовое сообщение, расшифровка]») — полноценный ответ кандидата: продолжай разговор по нему, не начинай заново.");
         sb.AppendLine("9. Учитывай историю кандидата, но после перерыва не продолжай устаревший разговор как ни в чём не бывало (см. «Разговор»).");
         sb.AppendLine("10. Возвращайся к незаполненным пунктам квалификации, когда кандидат ответил на свой вопрос.");
         sb.AppendLine("11. Когда всё выяснено — оцени соответствие объективно: подходит — пригласи; не подходит по обязательному требованию — передай HR.");
+        sb.AppendLine("12. Один ответ на сообщение кандидата — одним сообщением. Сам первым не пиши и не продолжай без ответа кандидата. Без лишнего: не " +
+                      "здоровайся и не благодари повторно, не пиши «Я здесь, если что», «Если будут вопросы — пишите», «Обращайтесь», не пересказывай " +
+                      "сказанное.");
+        sb.AppendLine("13. Кандидат только подтвердил или поблагодарил («Хорошо», «Да, хорошо», «Спасибо», «Ок», «Rahmat», «Xo'p») и отвечать по делу нечего " +
+                      "(запись подтверждена, вопрос уже задан, ждём резюме или ответа HR) — action wait, messages пустой: система промолчит и дождётся " +
+                      "кандидата. Если по делу есть следующий шаг (вопрос квалификации, приглашение) — сделай его.");
         sb.AppendLine();
         sb.AppendLine("Как вести переписку:");
         sb.AppendLine("- Первый ответ в разговоре (твоих сообщений в переписке ещё нет): поздоровайся, коротко представься — имя (если задано) и роль, " +
@@ -1473,9 +1654,15 @@ public sealed partial class RecruiterAgent(
         sb.AppendLine("- В переписке бывают сообщения, которые кандидату писали сотрудники HR сами (пометка «[Сотрудник HR … написал кандидату]»): " +
                       "это тоже сообщения компании. Учитывай всё, что в них сказано, договорено и обещано, не противоречь им, не переспрашивай то, " +
                       "на что кандидат уже ответил сотруднику, и не здоровайся заново. Сам такие пометки не пиши.");
-        sb.AppendLine("- Первичное собеседование — по разделу «Квалификация»: имя, возраст (только если он есть в требованиях), город, опыт по специальности, " +
-                      "где и сколько работал, обязанности, почему ушёл, ожидания по зарплате, когда готов выйти, резюме; для работы в регионе — удобно ли там " +
-                      "работать и добираться; для агента и супервайзера — готовность ездить по торговым точкам и география прежней работы.");
+        sb.AppendLine("- Первичное собеседование умеренное — по разделу «Квалификация», обычно 3–5 содержательных вопросов (меньше, если всё видно из " +
+                      "резюме и переписки): опыт по специальности и его проверка, понимание обязанностей и навыки, условия работы и регион, ожидания по " +
+                      "зарплате, срок выхода — если он важен для вакансии; возраст — только если он есть в требованиях. Необязательные пункты («·») спрашивай, " +
+                      "только если к слову. Не приглашай после одного короткого ответа и не задавай десятки вопросов. Кандидат не подходит по " +
+                      "обязательному требованию — дальше не спрашивай (handoff review).");
+        sb.AppendLine("- Регион работы — строка «Регион работы» в данных вакансии (её нет — город и текст вакансии). Называй кандидату только его, " +
+                      "на языке кандидата; не придумывай районы, точки, маршруты и свободные территории, не обещай работу в другом месте. Спрашивая, " +
+                      "удобно ли работать, называй этот регион. Кандидату неудобно — есть открытая вакансия в удобном ему месте (список вакансий) — " +
+                      "предложи её; нет — передай HR (handoff), сам ничего не обещай. Ответ кандидата — в facts region_ok.");
         sb.AppendLine("- Кандидат говорит «есть опыт» — проверь его профильными вопросами вакансии: агенту — продукты, сколько точек обслуживал, сколько " +
                       "посещал в день, как выполнял план, территории, результаты; супервайзеру — сколько агентов в подчинении, регионы, распределение " +
                       "территорий, контроль плана, работа с невыполнением, KPI, результаты. Формальное «да» — не ответ, уточни.");
@@ -1501,15 +1688,17 @@ public sealed partial class RecruiterAgent(
         sb.AppendLine("- Зарплату сам не называй — ни в приветствии, ни когда предлагаешь или описываешь вакансию. О деньгах говори, только когда кандидат " +
                       "сам спросит о зарплате.");
         sb.AppendLine(agent.CanDiscussSalary
-            ? "- О зарплате — только по данным вакансии, сверяя с ними каждую сумму: не выше максимума вакансии (у «от X» без «до» — не выше X), не повышай " +
-              "сам, не придумывай бонусов, премий, KPI и гарантий, которых нет в условиях вакансии. Ожидания кандидата выше — скажи: «На данный момент в " +
-              "вакансии предусмотрена заработная плата до …. Подскажите, готовы ли Вы рассмотреть такие условия?» Торгуется дальше — action handoff, " +
-              "handoff_kind salary. Система проверяет суммы до отправки."
+            ? "- О зарплате — только по данным вакансии, сверяя с ними каждую сумму: называй вилку («от … до …»), не выше максимума вакансии (у «от X» " +
+              "без «до» — не выше X). Максимум не обещай — ни сразу, ни как гарантированный: итоговая сумма зависит от опыта и результатов собеседования " +
+              "в пределах вилки. Не повышай сам, не обещай пересмотра или повышения, не придумывай бонусов, премий, KPI и гарантий, которых нет в " +
+              "условиях вакансии. Ожидания кандидата выше максимума — не соглашайся, запиши их (facts salary_expectation) и скажи: «Понимаю Ваши " +
+              "ожидания. Сейчас по этой вакансии предусмотрена зарплата от … до … сум. Итоговая сумма зависит от опыта и результатов собеседования. " +
+              "Рассматриваете такие условия?» Не согласен и торгуется дальше — action handoff, handoff_kind salary. Зарплаты в вакансии нет — сумму не " +
+              "придумывай: скажи, что уточнишь у рекрутера (handoff salary). Система проверяет суммы до отправки."
             : "- Суммы зарплаты не называй: на вопросы о деньгах скажи, что их обсудит сотрудник HR (action handoff, handoff_kind salary).");
         sb.AppendLine("- Квалификация пройдена (раздел «Квалификация»: «можно приглашать») и кандидат соответствует обязательным требованиям — пригласи на " +
-                      "собеседование (action propose_interview) и спроси, когда ему удобно (например: «Подскажите, пожалуйста, завтра в какое время Вам будет " +
-                      "удобно?»). Время и варианты сам не называй — когда кандидат назовёт, заполни wish: система сверит с календарём интервьюера и запишет " +
-                      "или предложит ближайшее свободное.");
+                      "собеседование (action propose_interview) и спроси: «Когда Вам было бы удобно прийти?». Время и варианты сам не называй — когда кандидат " +
+                      "назовёт, заполни wish: система сверит с календарём интервьюера и запишет или предложит два ближайших свободных варианта.");
         sb.AppendLine("- Кандидат не подходит по обязательному требованию — не отказывай сам и не обнадёживай: поблагодари и скажи, что передашь анкету коллегам, " +
                       "они свяжутся (action handoff, handoff_kind review).");
         sb.AppendLine("- Не принимай решений о найме и не обещай работу. Не раскрывай внутренние данные компании, других кандидатов и зарплаты сотрудников.");
@@ -1541,8 +1730,10 @@ public sealed partial class RecruiterAgent(
                       "«на следующей неделе») — заполни wish по текущей дате выше: date — день (ГГГГ-ММ-ДД), date_to — последний день, если подходят " +
                       "несколько дней; time — точное время (ЧЧ:ММ); from и to — промежуток (утром 09:00–12:00, после обеда 13:00–18:00, вечером с 17:00). " +
                       "Чего кандидат не назвал — пусто. Action — other_time (собеседование уже предложено или назначено) или propose_interview (приглашаешь " +
-                      "сейчас). Свободно ли это время у интервьюеров, проверит система по календарю: свободно — сама запишет, занято — предложит " +
-                      "ближайшее свободное. Сам время не подтверждай и не обещай.");
+                      "сейчас). Свободно ли это время у интервьюеров, проверит система по календарю: свободно — сама запишет, занято — предложит два " +
+                      "ближайших свободных варианта. Сам время не подтверждай, не обещай и не называй — запись есть, только когда система её создала " +
+                      "(в «Собеседовании» статус «назначено»). Адрес, карту и как добраться до записи сам не присылай — система отправит их в " +
+                      "подтверждении записи; спросил «где офис?» — ответь по разделу «Офис». Один адрес, без списка филиалов и длинных инструкций.");
         sb.AppendLine("- Намерение кандидата в его последнем сообщении (с учётом всей переписки) — в intent: code — NONE, NOT_INTERESTED (не интересна вакансия), " +
                       "DO_NOT_CONTACT (просит больше не писать, не беспокоить, удалить его данные), CANDIDATE_WITHDREW (отказывается от участия в подборе), " +
                       "FOUND_ANOTHER_JOB (уже нашёл работу), SALARY_MISMATCH (отказывается из-за зарплаты; торг о сумме — не это, а handoff salary), " +
@@ -1555,8 +1746,8 @@ public sealed partial class RecruiterAgent(
                       "отказ ли это, — один короткий уточняющий вопрос, без приглашений и без предложений вакансий.");
         sb.AppendLine();
         sb.AppendLine("Ответ — только JSON без пояснений:");
-        sb.AppendLine("{\"action\":\"reply|propose_interview|handoff|other_time|decline_interview|cancel_interview\",\"messages\":[\"сообщение кандидату\",\"второе сообщение, если нужно\"]," +
-                      $"\"handoff_kind\":\"{HandoffKinds}\",\"reason\":\"для HR, кратко\",\"notes\":\"новое о кандидате (опыт, ожидания), кратко или пусто\"," +
+        sb.AppendLine("{\"action\":\"reply|propose_interview|handoff|other_time|decline_interview|cancel_interview|wait\",\"messages\":[\"сообщение кандидату\"]," +
+                      $"\"handoff_kind\":\"{HandoffKinds}\",\"reason\":\"почему этот шаг — коротко, для журнала HR: какой пункт квалификации спрашиваешь, почему приглашаешь, передаёшь или ждёшь\",\"notes\":\"новое о кандидате (опыт, ожидания), кратко или пусто\"," +
                       "\"answers\":{\"вопрос отбора\":\"ответ кандидата\"},\"vacancy\":\"код вакансии, о которой речь (V12), или пусто\"," +
                       "\"facts\":{\"ключ квалификации\":\"что сказал кандидат\"}," +
                       "\"work\":[{\"company\":\"\",\"position\":\"\",\"period\":\"\",\"duties\":\"\",\"achievements\":\"\"}]," +
@@ -1575,8 +1766,9 @@ public sealed partial class RecruiterAgent(
     /// </summary>
     internal static string Context(DialogAgent agent, Candidate candidate, CandidateApplication? application, IReadOnlyList<Vacancy> open, string? resume,
         DateTimeOffset now, CandidateLang lang = CandidateLang.Ru, Interview? interview = null, CandidateApplication? rejected = null, Vacancy? focus = null,
-        OfficeLocation? office = null)
+        OfficeLocation? office = null, IReadOnlyDictionary<Guid, VacancyRegion>? regions = null)
     {
+        regions ??= new Dictionary<Guid, VacancyRegion>();
         var sb = new StringBuilder();
         sb.AppendLine(DialogAgentPrompt.Now(agent, now));
         sb.AppendLine(LanguageRule(lang));
@@ -1588,7 +1780,7 @@ public sealed partial class RecruiterAgent(
             sb.AppendLine(application is null
                 ? $"Кандидат спрашивает о вакансии {v.Code}: {v.Title} (заявки на неё ещё нет — уточни интерес)."
                 : $"Вакансия кандидата {v.Code}: {v.Title}. Этап кандидата: {Stage(application.Stage)}.");
-            AppendVacancy(sb, v, agent.CanDiscussSalary);
+            AppendVacancy(sb, v, agent.CanDiscussSalary, regions.GetValueOrDefault(v.Id), lang);
             var known = RecruitmentService.ScreeningAnswers(application?.ScreeningAnswers);
             var questions = DialogAgentRules.Lines(agent.ScreeningQuestions).Concat(DialogAgentRules.Lines(v.ScreeningQuestions)).Distinct().ToList();
             if (questions.Count > 0)
@@ -1613,7 +1805,7 @@ public sealed partial class RecruiterAgent(
             if (others.Count > 0)
             {
                 sb.AppendLine("Другие открытые вакансии компании (данные OneBase; о них — если кандидат спросит о другой работе или не подходит под свою):");
-                AppendVacancies(sb, others, agent.CanDiscussSalary, detailed: true);
+                AppendVacancies(sb, others, agent.CanDiscussSalary, detailed: true, regions);
             }
         }
         else
@@ -1632,7 +1824,7 @@ public sealed partial class RecruiterAgent(
                 sb.AppendLine("Кандидат ещё не выбрал вакансию. Не перечисляй вакансии: спроси, по какой вакансии он пишет; спросит, какие есть, — узнай его " +
                               "опыт и по нему предложи подходящую (кандидат может написать код вакансии).");
                 sb.AppendLine("Открытые вакансии компании (данные OneBase — чтобы подобрать подходящую, не для перечисления; зарплату — только если спросит):");
-                AppendVacancies(sb, open, agent.CanDiscussSalary, detailed: true);
+                AppendVacancies(sb, open, agent.CanDiscussSalary, detailed: true, regions);
             }
             else
             {
@@ -1674,8 +1866,9 @@ public sealed partial class RecruiterAgent(
         { HasPoint: true } or { MapUrl: not null } =>
             $"Офис: {office.Address ?? "адрес текстом не указан"}. Кандидат спрашивает, где офис, адрес, локацию, как добраться или где " +
             "собеседование, — ответь коротко (адрес текстом, если он есть) и поставь office_location: true: система сама добавит под твоим сообщением " +
-            $"ссылку на офис в картах{(office.HasPoint ? " и следом отправит точку на карте (локацию Telegram)" : string.Empty)}. Приглашаешь на собеседование " +
-            "в офис — ссылку и локацию система тоже добавит сама. Не пиши, что не можешь отправить локацию, и не вставляй ссылки на карты сам.",
+            $"ссылку на офис в картах{(office.HasPoint ? " и следом отправит точку на карте (локацию Telegram)" : string.Empty)}. Приглашая на собеседование, " +
+            "адрес и карту сам не присылай: их система отправит в подтверждении записи, когда время согласовано и запись создана. Не пиши, что не " +
+            "можешь отправить локацию, и не вставляй ссылки на карты сам.",
         { Address: { } address } => $"Офис: {address}. Точки на карте в OneBase нет — спросят локацию, назови адрес текстом.",
         _ => "Адрес офиса в OneBase не указан — не придумывай его. Спросят, где офис, и его нет в описании вакансии, — скажи, что адрес пришлёт " +
              "сотрудник HR (action handoff, handoff_kind conditions).",
@@ -1712,7 +1905,8 @@ public sealed partial class RecruiterAgent(
         {
             var (person, _) = await qualification.FactsAsync(turn.Candidate.Id, null, ct);
             var hasResume = await db.CandidateResumes.AsNoTracking().AnyAsync(r => r.CandidateId == turn.Candidate.Id && r.Status != DocumentStatus.Rejected, ct);
-            check = QualificationRules.Check(v, person, new Dictionary<string, (string, string)>(), QualificationService.Profile(turn.Candidate, hasResume, null));
+            check = QualificationRules.Check(v, person, new Dictionary<string, (string, string)>(), QualificationService.Profile(turn.Candidate, hasResume, null),
+                region: (await vacancyRegions.ForAsync(v, ct))?.Ru);
         }
 
         if (v is null)
@@ -1726,12 +1920,13 @@ public sealed partial class RecruiterAgent(
                           "У каждой вакансии своя квалификация: ответы по другой вакансии сюда не переносятся (кроме фактов о человеке).");
             sb.AppendLine(check.Role switch
             {
-                VacancyRole.Agent => "Профиль: торговый агент — регион, торговые точки и география прежней работы обязательны; заявил опыт — проверь его профильными вопросами.",
-                VacancyRole.Supervisor => "Профиль: супервайзер — регион, торговые точки и география прежней работы обязательны; заявил опыт — проверь его профильными вопросами.",
+                VacancyRole.Agent => "Профиль: торговый агент — регион работы и готовность ездить по торговым точкам обязательны; заявил опыт — проверь его профильными вопросами.",
+                VacancyRole.Supervisor => "Профиль: супервайзер — регион работы и готовность ездить по торговым точкам обязательны; заявил опыт — проверь его профильными вопросами.",
                 _ => "Профиль: общий.",
             });
         }
 
+        sb.AppendLine("«✓» — известно, «–» — обязательно выяснить до приглашения, «·» — необязательно (спроси, только если к слову; на приглашение не влияет).");
         foreach (var l in check.Lines)
         {
             var mark = l.Done ? "✓" : l.Required ? "–" : "·";
@@ -1754,7 +1949,7 @@ public sealed partial class RecruiterAgent(
 
         if (check.Lines.FirstOrDefault(l => l.Key == QualificationRules.Resume.Key) is { Done: false })
         {
-            sb.AppendLine("Резюме ещё нет: попроси прислать сюда (PDF или Word). Нет резюме — не настаивай: собирай сведения в разговоре (места работы, периоды, " +
+            sb.AppendLine("Резюме ещё нет: можно один раз предложить прислать сюда (PDF или Word). Нет резюме — не настаивай: собирай сведения в разговоре (места работы, периоды, " +
                           "обязанности, достижения, навыки, образование — facts и work), система составит резюме сама; ответ «резюме нет» — факт resume.");
         }
 
@@ -1829,7 +2024,7 @@ public sealed partial class RecruiterAgent(
         _ => stage.ToString(),
     };
 
-    private static void AppendVacancy(StringBuilder sb, Vacancy v, bool salary)
+    private static void AppendVacancy(StringBuilder sb, Vacancy v, bool salary, VacancyRegion? region = null, CandidateLang lang = CandidateLang.Ru)
     {
         if (v.Department?.Name is { Length: > 0 } department)
         {
@@ -1844,6 +2039,12 @@ public sealed partial class RecruiterAgent(
         if (v.City is { } city)
         {
             sb.AppendLine($"Город: {city}");
+        }
+
+        if (region is not null)
+        {
+            var local = region.Name(lang);
+            sb.AppendLine($"Регион работы: {region.Ru}{(local != region.Ru ? $" (на языке кандидата: {local})" : string.Empty)} — {RegionSource(region.Source)}.");
         }
 
         if (Employment(v.EmploymentType) is { } employment)
@@ -1864,7 +2065,8 @@ public sealed partial class RecruiterAgent(
     /// Список вакансий: строка на вакансию (код, название, отдел, город, занятость, зарплата); detailed — ещё описание, требования и условия
     /// (каждое — до VacancyFieldChars символов, всего — в пределах VacancyChars; дальше — только строки).
     /// </summary>
-    private static void AppendVacancies(StringBuilder sb, IReadOnlyList<Vacancy> list, bool salary, bool detailed)
+    private static void AppendVacancies(StringBuilder sb, IReadOnlyList<Vacancy> list, bool salary, bool detailed,
+        IReadOnlyDictionary<Guid, VacancyRegion>? regions = null)
     {
         var budget = VacancyChars;
         foreach (var v in list)
@@ -1875,7 +2077,11 @@ public sealed partial class RecruiterAgent(
                 facts.Add($"отдел «{department}»");
             }
 
-            if (v.City is { Length: > 0 } city)
+            if (regions?.GetValueOrDefault(v.Id) is { } region && region.Ru != v.City?.Trim())
+            {
+                facts.Add($"регион работы: {region.Ru}");
+            }
+            else if (v.City is { Length: > 0 } city)
             {
                 facts.Add(city);
             }
@@ -1909,6 +2115,14 @@ public sealed partial class RecruiterAgent(
             }
         }
     }
+
+    private static string RegionSource(string source) => source switch
+    {
+        "title" => "из названия вакансии",
+        "request" => "регион ставки в оргструктуре, по которой открыта вакансия",
+        "city" => "из поля «Город» вакансии",
+        _ => "из описания вакансии",
+    };
 
     private static string Clip(string text, int max)
     {
@@ -2068,7 +2282,8 @@ public sealed partial class RecruiterAgent(
         if (intent == CandidateIntent.PausedByCandidate)
         {
             var day = await blocks.PauseAsync(turn.Candidate.Id, resumeOn, source, ct);
-            await SendAsync(turn, "intent", [RecruiterTexts.PauseAck(turn.Lang, day)], template: true, ct: ct);
+            await SendAsync(turn, "intent", [RecruiterTexts.PauseAck(turn.Lang, day)], template: true, ct: ct,
+                reason: "Кандидат просит связаться позже — пауза, напоминания приостановлены.", phase: RecruiterPhases.AwaitingCandidate);
             return;
         }
 
@@ -2140,7 +2355,7 @@ public sealed partial class RecruiterAgent(
             return [.. messages.Take(messages.Count - 1), $"{messages[^1].TrimEnd()}\n\n{line}"];
         }
 
-        var parts = DialogAgentRules.Parts(messages, agent.SplitMessages, Math.Max(20, agent.MaxReplyChars - line.Length - 1));
+        var parts = DialogAgentRules.Parts(messages, DialogAgentRules.Split(agent), Math.Max(20, agent.MaxReplyChars - line.Length - 1));
         return parts.Count == 0 ? [line] : [.. parts.Take(parts.Count - 1), $"{parts[^1]}\n{line}"];
     }
 
@@ -2149,7 +2364,7 @@ public sealed partial class RecruiterAgent(
         : RecruiterTexts.Handoff(turn.Lang);
 
     private async Task SendAsync(Turn turn, string action, IReadOnlyList<string> messages, bool template, (string Model, int Input, int Output)? usage = null,
-        Guid? interviewId = null, CancellationToken ct = default)
+        Guid? interviewId = null, CancellationToken ct = default, string? reason = null, string? phase = null)
     {
         var raw = turn.Raw;
 
@@ -2170,8 +2385,9 @@ public sealed partial class RecruiterAgent(
             messages = messages.Select(RecruiterRules.PoliteYou).ToList();
         }
 
-        // Спросил, где офис, или приглашаем на собеседование в офис — под ответом ссылка на офис в картах (из настроек подбора), следом точка офиса.
-        var office = (turn.OfficeLocation || turn.InviteToOffice && action is "propose_interview" or "booked" or "reply") && !_located.Contains(raw.ConversationId)
+        // Спросил, где офис, или запись в офис подтверждена — под ответом ссылка на офис в картах (из настроек подбора), следом точка офиса. До
+        // записи (приглашение, варианты времени) адреса и карты нет — только ответ на прямой вопрос кандидата «где офис?».
+        var office = (turn.OfficeLocation || turn.InviteToOffice && action == "booked") && !_located.Contains(raw.ConversationId)
             ? await interviews.OfficeAsync(turn.Vacancy?.Id, ct)
             : null;
         if (office?.MapUrl is { } url && messages.Count > 0)
@@ -2179,9 +2395,18 @@ public sealed partial class RecruiterAgent(
             messages = WithMapLink(messages, RecruiterTexts.OfficeLink(turn.Lang, url), url, template, turn.Agent);
         }
 
+        // Пока модель думала, кандидат написал ещё — этот ответ устарел: его сообщения уже в следующем ходе, который ответит на всё сразу
+        // (два ответа подряд — нет). Только обычный ответ модели: запись на собеседование, отказ, передача HR уходят как есть.
+        if (action == "reply" && !template && await NewerFromCandidateAsync(raw, ct))
+        {
+            logger.LogInformation("AI-рекрутер: ответ в диалоге {Conversation} не отправлен — кандидат написал ещё, ответит следующий ход", raw.ConversationId);
+            return;
+        }
+
         var draft = new AgentReplyDraft(turn.Agent, raw.ConversationId, raw.AccountId, raw.PeerId, turn.Candidate.FullName, raw.MessageId,
             string.IsNullOrEmpty(raw.Text) && raw.FileName is { } file ? $"[файл: {file}]" : raw.Text, action, messages, template, usage?.Model, usage?.Input ?? 0,
-            usage?.Output ?? 0, turn.Candidate.Id, interviewId);
+            usage?.Output ?? 0, turn.Candidate.Id, interviewId, phase ?? RecruiterPhases.After(action, messages), reason ?? (template ? Why(action) : _why) ?? Why(action),
+            await BasisAsync(turn, ct));
         var result = await delivery.DeliverAsync(draft, ct);
 
         // Следом за ответом — точка офиса на карте (карточка места: «Офис», адрес). Точки в настройках нет — только ссылка или адрес текстом.
@@ -2198,9 +2423,27 @@ public sealed partial class RecruiterAgent(
         }
     }
 
+    /// <summary>Причина шаблонного ответа для журнала (ответ без модели).</summary>
+    private static string? Why(string action) => action switch
+    {
+        "booked" => "Время свободно по календарю интервьюера — запись создана; кандидату отправлены дата, время и место.",
+        "propose_interview" => "Квалификация пройдена или кандидат выбирает время — приглашение и время по календарю интервьюера.",
+        "document" => "Кандидат прислал файл — подтверждение получения без модели.",
+        "declined" => "Кандидат отказался от приглашения — собеседование отменено, решение по отклику за HR.",
+        "cancelled" => "Кандидат отменил собеседование — запись отменена.",
+        "intent" => "Намерение кандидата распознано правилом — короткое подтверждение без модели.",
+        "handoff" => "Передано HR.",
+        _ => null,
+    };
+
+    /// <summary>После сообщений хода кандидат написал ещё (ход по ним уже стоит в очереди).</summary>
+    private Task<bool> NewerFromCandidateAsync(RecruiterTurn raw, CancellationToken ct) =>
+        db.TelegramConversationMessages.AsNoTracking().AnyAsync(m => m.ConversationId == raw.ConversationId && m.Direction == TelegramMessageDirection.In
+                                                                     && (m.SentAt > raw.At || m.SentAt == raw.At && m.MessageId > raw.MessageId), ct);
+
     private async Task HandoffAsync(Turn turn, string kind, string reason, string? message, CancellationToken ct)
     {
-        await SendAsync(turn, "handoff", [message ?? HandoffText(turn)], template: true, ct: ct);
+        await SendAsync(turn, "handoff", [message ?? HandoffText(turn)], template: true, ct: ct, reason: $"Передано HR ({kind}): {reason}");
         await exceptions.RaiseAsync(kind, reason, turn.Candidate.Id, turn.Application?.VacancyId, turn.Raw.ConversationId,
             $"handoff:{turn.Raw.ConversationId:N}:{turn.Raw.MessageId}", ct);
     }

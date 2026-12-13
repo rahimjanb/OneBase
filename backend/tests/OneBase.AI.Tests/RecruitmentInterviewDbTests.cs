@@ -327,7 +327,7 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         await _hr.SayAsync(chat, "А в четверг в 11 получится?");
         Assert.Equal(modelCalls, fixture.Gateway.Calls.Count);
         var offer = (await HrHarness.SentAsync(db, chat))[^1];
-        Assert.Equal("К сожалению, 11:00 уже занято. Могу предложить Вам пт 20.11 в 10:00. Вам будет удобно?", offer);
+        Assert.Equal("К сожалению, 11:00 уже занято. Могу предложить Вам пт 20.11 в 10:00 или в 10:30. Какое время Вам удобнее?", offer); // два варианта
         Assert.Equal(Local(19, 10), (await db.Interviews.AsNoTracking().SingleAsync()).StartsAt);
         await _hr.SayAsync(chat, "да");
         Assert.Equal(Local(20, 10), (await db.Interviews.AsNoTracking().SingleAsync()).StartsAt);

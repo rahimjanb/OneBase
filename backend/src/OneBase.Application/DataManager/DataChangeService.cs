@@ -50,10 +50,33 @@ public sealed class DataChangeService(
         var primaryOld = withPrimaryDealers
             ? infos.Where(r => current.All(c => c.Id != r.Id) && IsPrimaryDealerBranch(r.Name)).ToList()
             : [];
+        var former = await FormerBranchNamesAsync(ct);
         return current.Concat(primaryOld)
             .OrderBy(r => r.Name)
-            .Select(r => new DataRegionRef(r.Id, r.Name, r.Dealer, r.BranchId, r.Supervisor, aliases.GetValueOrDefault(r.Id)))
+            .Select(r => new DataRegionRef(r.Id, r.Name, r.Dealer, r.BranchId, r.Supervisor, aliases.GetValueOrDefault(r.Id), FormerNames(former, r)))
             .ToList();
+    }
+
+    /// <summary>
+    /// Названия филиалов Linko, под которыми они встречаются в заказах: филиал переименовывают (25 — «Олмалик» до октября 2026, потом «AAA»),
+    /// а старые заказы хранят прежнее название — по нему строки прошлых месяцев таблиц находят регион.
+    /// </summary>
+    private async Task<ILookup<long, string>> FormerBranchNamesAsync(CancellationToken ct) =>
+        (await db.LinkoOrders.AsNoTracking()
+            .Where(o => o.BranchId != null && o.BranchName != null && o.BranchName != "")
+            .Select(o => new { o.BranchId, o.BranchName })
+            .Distinct()
+            .ToListAsync(ct))
+        .ToLookup(o => o.BranchId!.Value, o => o.BranchName!.Trim());
+
+    private static IReadOnlyList<string>? FormerNames(ILookup<long, string> former, RegionInfo region)
+    {
+        var names = former[region.BranchId]
+            .Where(n => n.Length > 0 && DataValues.Normalize(n) != DataValues.Normalize(region.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        return names.Count > 0 ? names : null;
     }
 
     /// <summary>Старый филиал, который в первичке — отдельный дилер (значение Sales:PrimaryStockRegions).</summary>

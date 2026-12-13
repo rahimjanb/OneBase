@@ -107,9 +107,11 @@ public static class CandidateLanguages
 /// «Ассалому алайкум, хочу узнать про вакансию» — русский.
 /// </para>
 /// <para>
-/// Закрепление: короткое или неоднозначное сообщение («ok», «1», «да») язык не меняет. Меняют — явная просьба кандидата, длинное уверенное
-/// сообщение на другом языке или два уверенных сообщения подряд на одном и том же другом языке. Язык, выбранный HR или самим кандидатом,
-/// меняет только новая явная просьба.
+/// Язык переписки — язык последнего полноценного сообщения кандидата: короткое или неоднозначное сообщение («ok», «1», «да», имя, одно
+/// иностранное слово) язык не меняет; меняют — явная просьба кандидата, первое же полноценное сообщение на другом языке (уверенно, от двух
+/// слов и <see cref="SubstantiveLetters"/> букв) или два уверенных коротких подряд на одном и том же другом языке. Язык, выбранный HR,
+/// меняет только явная просьба кандидата; графику, которую кандидат попросил сам («пишите кириллицей»), не меняет его же язык другой
+/// графикой — меняет переход на другой язык.
 /// </para>
 /// </summary>
 public sealed partial class LanguageDetectionService
@@ -123,6 +125,9 @@ public sealed partial class LanguageDetectionService
     public const double SteadyConfidence = 0.6;
 
     public const double FirstConfidence = 0.5;
+
+    /// <summary>Полноценное сообщение: столько букв (и два слова) при уверенности SteadyConfidence — язык меняется сразу.</summary>
+    public const int SubstantiveLetters = 10;
 
     private static readonly HashSet<string> UzLatnWords = new(StringComparer.Ordinal)
     {
@@ -362,17 +367,22 @@ public sealed partial class LanguageDetectionService
                 : new LanguagePreference(null, "auto", detected, false);
         }
 
-        if (lang == current || source is "candidate" or "hr")
+        // Тот же язык; язык выбрал HR; кандидат сам выбрал графику и пишет на том же языке другой графикой — остаётся.
+        if (lang == current || source == "hr" || source == "candidate" && UzbekFamily(lang.Value) == UzbekFamily(current.Value))
         {
             return new LanguagePreference(current, source ?? "auto", detected, false);
         }
 
+        var words = (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Count(w => w.Any(char.IsLetter));
+        var substantive = detected.Confidence >= SteadyConfidence && detected.Letters >= SubstantiveLetters && words >= 2;
         var strong = detected.Confidence >= StrongConfidence && detected.Letters >= StrongLetters;
         var twice = detected.Confidence >= SteadyConfidence && previousCode == detected.Code && (previousConfidence ?? 0) >= SteadyConfidence;
-        return strong || twice
+        return substantive || strong || twice
             ? new LanguagePreference(lang, "auto", detected, true)
-            : new LanguagePreference(current, "auto", detected, false);
+            : new LanguagePreference(current, source ?? "auto", detected, false);
     }
+
+    private static bool UzbekFamily(CandidateLang lang) => lang is CandidateLang.UzLatn or CandidateLang.UzCyrl;
 
     /// <summary>
     /// Явная просьба писать на другом языке или другой графикой: «пишите кириллицей», «kirillda yozing», «lotincha», «ruscha yozing»,

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Eye, EyeOff, Loader2, PlugZap, RefreshCw, XCircle } from "lucide-react";
 import { Note, Section } from "@/components/sales/bits";
 import { CancelSyncButton } from "@/components/sales/CancelSyncButton";
+import { LinkoMappingCheck } from "./LinkoMappingCheck";
 import { SyncProgressBar } from "@/components/sales/SyncProgressBar";
 import { useT } from "@/i18n/client";
 import { makeT } from "@/i18n/core";
@@ -386,6 +387,7 @@ export function LinkoSettings({ initial }: { initial: LinkoDetails }) {
         </div>
         {data.sync.entities.length === 0 && <p className="py-4 text-center text-sm text-ink-3">{t("Синхронизаций ещё не было")}</p>}
       </Section>
+      {data.status !== "not_configured" && <LinkoMappingCheck />}
     </>
   );
 }

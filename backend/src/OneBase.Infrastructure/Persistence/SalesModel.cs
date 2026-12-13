@@ -324,6 +324,10 @@ internal static class SalesModel
             e.Property(x => x.Category).HasMaxLength(200);
             e.Property(x => x.Comment).HasMaxLength(500);
             e.Property(x => x.SourceRef).HasMaxLength(120);
+            e.Property(x => x.Kg).HasPrecision(18, 3);
+            e.Property(x => x.ProductCode).HasMaxLength(64);
+            e.Property(x => x.ProductName).HasMaxLength(300);
+            e.Property(x => x.SaleType).HasMaxLength(64);
             e.HasIndex(x => new { x.Field, x.DealerKey, x.Date });
         });
 

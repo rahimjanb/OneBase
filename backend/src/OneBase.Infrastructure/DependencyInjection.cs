@@ -113,6 +113,9 @@ public static class DependencyInjection
         // Визиты ТП: «на какой по счёту визит приходится заказ» и «День ТП» (куда ходил, что продал и что нет) — зеркало Linko, только чтение.
         services.AddScoped<OneBase.Application.Sales.Visits.VisitSequenceService>();
         services.AddScoped<OneBase.Application.Sales.Visits.AgentDayService>();
+        // «Маршрут ТП» за неделю и месяц и проверка сопоставления Linko ↔ OneBase (сотрудники, точки) — тоже только чтение.
+        services.AddScoped<OneBase.Application.Sales.Visits.AgentDaysService>();
+        services.AddScoped<OneBase.Application.Sales.Visits.LinkoMappingService>();
         // Охват пользователя в «Продажах» (РМ / СВР / ТП) и его назначение.
         services.AddScoped<OneBase.Application.Sales.Access.SalesAccess>();
         services.AddScoped<OneBase.Application.Sales.Access.SalesScopeAdmin>();
@@ -283,9 +286,20 @@ public static class DependencyInjection
         // AI-рекрутер: квалификация (факты по человеку и по вакансии, проверка перед приглашением), состояние разговора (новый день, обсуждаемая
         // вакансия), голосовые и фото профиля кандидатов.
         services.AddScoped<OneBase.Application.Recruitment.Qualification.QualificationService>();
+        services.AddScoped<OneBase.Application.Recruitment.VacancyRegions>();
         services.AddScoped<OneBase.Application.Recruitment.Qualification.RecruiterDialogStates>();
         services.AddScoped<OneBase.Application.Recruitment.Telegram.CandidateMediaService>();
         services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.Telegram.CandidateVoiceJob>();
+        // Ход AI-рекрутера: пауза до конца серии сообщений кандидата, один ход в диалоге за раз (блокировка PostgreSQL), сверка потерянных ходов.
+        services.AddSingleton(new OneBase.Application.Recruitment.Telegram.RecruiterTurnOptions
+        {
+            BatchSeconds = Math.Clamp(config.GetValue(OneBase.Application.Recruitment.Telegram.RecruiterTurnOptions.BatchKey, 4), 0, 10),
+            BatchMaxSeconds = Math.Clamp(config.GetValue(OneBase.Application.Recruitment.Telegram.RecruiterTurnOptions.BatchMaxKey, 12), 0, 60),
+        });
+        services.AddSingleton<OneBase.Application.Abstractions.IConversationLocks, Recruitment.ConversationLocks>();
+        services.AddScoped<OneBase.Application.Recruitment.Telegram.RecruiterTurnQueue>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.Telegram.RecruiterTurnJob>();
+        services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentSweeper, OneBase.Application.Recruitment.Telegram.RecruiterTurnSweeper>();
         services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, OneBase.Application.Recruitment.Telegram.CandidateAvatarJob>();
         // Документы кандидатов и фоновые очереди подбора (hr.resume.*, hr.candidate.scoring, hr.interview.*).
         services.AddScoped<OneBase.Application.Recruitment.Documents.ResumeDocumentProcessor>();

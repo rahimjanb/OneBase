@@ -213,9 +213,9 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
         Assert.False(await db.Interviews.AnyAsync());
 
         var check = await sp.GetRequiredService<QualificationService>().CheckAsync((await ApplicationAsync(db, chat, vacancy)).Id, default);
-        Assert.Equal((false, true, 0, 3), (check.Complete, check.ExperienceClaimed, check.ProbesDone, check.ProbesRequired));
-        Assert.Equal(["agent_products", "agent_outlets", "agent_daily_visits", "region_ok", "commute", "field_visits", "prev_region"],
-            check.Missing.Select(m => m.Key));
+        // Умеренный отбор: два профильных ответа, регион и готовность ездить по точкам; добираться и где работал раньше — по желанию.
+        Assert.Equal((false, true, 0, 2), (check.Complete, check.ExperienceClaimed, check.ProbesDone, check.ProbesRequired));
+        Assert.Equal(["agent_products", "agent_outlets", "region_ok", "field_visits"], check.Missing.Select(m => m.Key));
 
         // Профильные ответы есть, регион ещё не выяснен — всё ещё рано.
         fixture.Gateway.Script.Enqueue(_ => $"{{\"action\":\"propose_interview\",\"messages\":[\"Приглашаем!\"],{Facts(("agent_products", "кондитерка"),
@@ -234,14 +234,14 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
     }
 
     [Fact]
-    public void Supervisor_needs_four_role_answers_and_negative_experience_needs_none()
+    public void Supervisor_needs_two_role_answers_and_negative_experience_needs_none()
     {
         var supervisor = new Vacancy { Title = "Супервайзер отдела продаж", City = "Ташкент" };
         var person = new Dictionary<string, (string, string)>();
         var claimed = new Dictionary<string, (string, string)> { ["specialty_experience"] = ("да, 2 года", "candidate"), ["sup_team"] = ("8 агентов", "candidate") };
         var check = QualificationRules.Check(supervisor, person, claimed, new QualificationProfile("Азиз", null, null, null, null, null, false, true));
-        Assert.Equal((VacancyRole.Supervisor, 1, 4), (check.Role, check.ProbesDone, check.ProbesRequired));
-        Assert.Equal(["sup_regions", "sup_territory", "sup_plan_control"], check.Missing.Where(m => m.Group == QualificationRules.Experience).Select(m => m.Key));
+        Assert.Equal((VacancyRole.Supervisor, 1, 2), (check.Role, check.ProbesDone, check.ProbesRequired));
+        Assert.Equal(["sup_regions"], check.Missing.Where(m => m.Group == QualificationRules.Experience).Select(m => m.Key));
 
         var none = QualificationRules.Check(supervisor, person, new Dictionary<string, (string, string)> { ["specialty_experience"] = ("нет, не работал", "candidate") },
             new QualificationProfile("Азиз", null, null, null, null, null, false, true));
@@ -332,8 +332,8 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
             return Reply("Можем предложить 6 млн.");
         });
         await _hr.SayAsync(chat, "Сколько платят? Я хочу 7 млн");
-        Assert.Equal("На данный момент в вакансии предусмотрена заработная плата от 4 000 000 до 5 000 000 сум. Подскажите, готовы ли Вы рассмотреть такие условия?",
-            await LastAsync(db, chat));
+        Assert.Equal("Понимаю Ваши ожидания. Сейчас по этой вакансии предусмотрена зарплата от 4 000 000 до 5 000 000 сум. Итоговая сумма зависит от опыта " +
+                     "и результатов собеседования. Рассматриваете такие условия?", await LastAsync(db, chat));
         Assert.Equal(["hr.recruiter.reply", "hr.recruiter.salary"], fixture.Gateway.Calls.TakeLast(2).Select(c => c.Options.Context.Purpose));
         Assert.DoesNotContain(await HrHarness.SentAsync(db, chat), t => t.Contains("7 000 000") || t.Contains("6 млн"));
 
@@ -366,6 +366,14 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
     [InlineData("Позвоните: +998901234567", null)]
     [InlineData("Опыт от 2 лет, 120 точек, собеседование 14:30", null)]
     [InlineData("Гарантированный доход 5 млн", "bonus")]
+    [InlineData("Вы сразу будете получать 5 000 000 сум", "promise_max")]
+    [InlineData("С первого месяца получите 5 млн", "promise_max")]
+    [InlineData("Сразу будет максимальная зарплата", "promise_max")]
+    [InlineData("Зарплата от 4 000 000 до 5 000 000 сум, итоговая сумма — по опыту и итогам собеседования", null)]
+    [InlineData("Через три месяца повысим зарплату", "raise")]
+    [InlineData("Зарплату можно будет пересмотреть после испытательного срока", "raise")]
+    [InlineData("Вы будете увеличивать продажи в регионе", null)]
+    [InlineData("Darhol 5 000 000 so'm olasiz", "promise_max")]
     public void Salary_guard_reads_amounts_ranges_currencies_and_promises(string message, string? violation)
     {
         var ceiling = new SalaryCeiling(4_000_000, 5_000_000, "Торговый агент\nРабота с точками", true);
@@ -379,6 +387,16 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
         Assert.Equal("not_allowed", SalaryGuard.Check(["До 5 000 000 сум"], new SalaryCeiling(4_000_000, 5_000_000, "Агент", false))?.Kind);
         Assert.Equal("above_max", SalaryGuard.Check(["до 6 млн"], new SalaryCeiling(4_000_000, null, "Агент", true))?.Kind); // «от 4 млн» — выше нельзя
         Assert.Null(SalaryGuard.Check(["Премия 10% от продаж"], new SalaryCeiling(4_000_000, 5_000_000, "Условия: премия 10% от продаж", true)));
+
+        // Кандидат хочет больше максимума: «договоримся» — согласие, нельзя; вопрос «рассматриваете?» — можно. Пересмотр есть в условиях — можно.
+        var fork = new SalaryCeiling(4_000_000, 5_000_000, "Агент", true);
+        Assert.Equal("agree_above", SalaryGuard.Check(["Думаю, договоримся."], fork, "Хочу 8 млн")?.Kind);
+        Assert.Null(SalaryGuard.Check(["Думаю, договоримся о времени собеседования."], fork, "Когда можно прийти?"));
+        Assert.Null(SalaryGuard.Check(["Рассматриваете такие условия?"], fork, "Хочу 8 млн"));
+        Assert.Null(SalaryGuard.Check(["Через 3 месяца — пересмотр зарплаты по результатам."], new SalaryCeiling(4_000_000, 5_000_000,
+            "Условия: пересмотр зарплаты через 3 месяца", true)));
+        Assert.Equal("Понимаю Ваши ожидания. Сейчас по этой вакансии предусмотрена зарплата от 4 000 000 до 5 000 000 сум. Итоговая сумма зависит от опыта " +
+                     "и результатов собеседования. Рассматриваете такие условия?", SalaryGuard.SafeAnswer(CandidateLang.Ru, fork, true));
         Assert.Equal([4_000_000m, 5_000_000m], SalaryGuard.Amounts("4 000 000 – 5 000 000 сум"));
         Assert.Equal([6_000_000m, 7_000_000m], SalaryGuard.Amounts("6-7 млн"));
         Assert.Equal("5 000 000", SalaryGuard.Format(5_000_000));
@@ -567,19 +585,21 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
         var (second, secondApp) = await AskedAsync(db, sp, shortVacancy, shortNumber);
         var calls = fixture.Gateway.Calls.Count;
         await _hr.SayAsync(second, "Завтра в 14:00");
-        Assert.Equal("К сожалению, на 14:00 уже запланировано собеседование. Могу предложить Вам вт 17.11 в 14:30. Вам будет удобно?", await LastAsync(db, second));
+        Assert.Equal("К сожалению, на 14:00 уже запланировано собеседование. Могу предложить Вам вт 17.11 в 14:30 или в 15:00. Какое время Вам удобнее?",
+            await LastAsync(db, second));
         Assert.Equal(calls, fixture.Gateway.Calls.Count); // время разобрано без модели
 
         // Тест 14. Третьему кандидату тоже предложили 14:30; оба отвечают «да» одновременно — записан один, второму — ближайшее свободное.
         var (third, thirdApp) = await AskedAsync(db, sp, shortVacancy, shortNumber);
         await _hr.SayAsync(third, "Завтра в 14:00");
-        Assert.EndsWith("Могу предложить Вам вт 17.11 в 14:30. Вам будет удобно?", await LastAsync(db, third));
+        Assert.EndsWith("Могу предложить Вам вт 17.11 в 14:30 или в 15:00. Какое время Вам удобнее?", await LastAsync(db, third)); // «да» — первое
         await Task.WhenAll(_hr.SayAsync(second, "Да"), _hr.SayAsync(third, "Да"));
         var booked = await db.Interviews.AsNoTracking().Where(i => i.Status == InterviewStatus.Confirmed && i.StartsAt == Local(17, 14, 30)).ToListAsync();
         var winner = Assert.Single(booked).ApplicationId;
         var loser = winner == secondApp.Id ? third : second;
         Assert.Contains(winner, new[] { secondApp.Id, thirdApp.Id });
-        Assert.Equal("К сожалению, на 14:30 уже запланировано собеседование. Могу предложить Вам вт 17.11 в 15:00. Вам будет удобно?", await LastAsync(db, loser));
+        Assert.Equal("К сожалению, на 14:30 уже запланировано собеседование. Могу предложить Вам вт 17.11 в 15:00 или в 15:30. Какое время Вам удобнее?",
+            await LastAsync(db, loser));
         Assert.Equal(2, await db.CalendarEvents.CountAsync()); // 14:00 и 14:30 — по одному событию
 
         // Тест 13. Вакансия на час, тот же интервьюер: заняты 14:00–14:30 и 14:30–15:00 (кандидаты выше) и 15:30–16:00. Просят 14:00 —
@@ -590,13 +610,14 @@ public class RecruiterQualificationDbTests(DataManagerDb fixture) : IClassFixtur
         await interviews.BookAsync(fourthApp.Id, Local(17, 15, 30), null, null, null, default);
         var (fifth, _) = await AskedAsync(db, sp, longVacancy, longNumber);
         await _hr.SayAsync(fifth, "Завтра в 14:00");
-        Assert.Equal("К сожалению, на 14:00 уже запланировано собеседование. Могу предложить Вам вт 17.11 в 16:00. Вам будет удобно?", await LastAsync(db, fifth));
+        Assert.Equal("К сожалению, на 14:00 уже запланировано собеседование. Могу предложить Вам вт 17.11 в 16:00 или в 16:30. Какое время Вам удобнее?",
+            await LastAsync(db, fifth));
         var suggestion = await interviews.NearestAsync(longVacancy, new SlotWish(new DateOnly(2026, 11, 17), null, new TimeOnly(14, 0)), null, default);
         Assert.Equal(("busy_interview", Local(17, 16)), (suggestion.Reason, suggestion.Nearest!.StartsAt));
 
         // Вне часов собеседований и в выходной — понятная причина и ближайшее рабочее время.
         await _hr.SayAsync(fifth, "Завтра в 20:00");
-        Assert.StartsWith("Собеседования проходят с 09:00 до 18:00. Могу предложить Вам ср 18.11 в 09:00.", await LastAsync(db, fifth));
+        Assert.StartsWith("Собеседования проходят с 09:00 до 18:00. Могу предложить Вам ср 18.11 в 09:00 или в 09:30.", await LastAsync(db, fifth));
         var weekend = await interviews.NearestAsync(longVacancy, new SlotWish(new DateOnly(2026, 11, 21), null, new TimeOnly(11, 0)), null, default);
         Assert.Equal(("day_off", Local(23, 9)), (weekend.Reason, weekend.Nearest!.StartsAt));
         Assert.NotEqual(first.Peer.PeerId, fourth.Peer.PeerId);

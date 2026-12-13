@@ -290,6 +290,32 @@ public class DataManagerPlanningTests
         Assert.NotNull(matcher.Region("Қўқон").Error);
     }
 
+    /// <summary>
+    /// План РОП 10.2026: дилер региона AAA подписан «Улугбек Олмалик» — филиал 25 до октября назывался «Олмалик». Прежнее название филиала
+    /// находит регион (целиком и словом), но только когда по нынешним названиям, дилерам и словам ничего нет: регион с нынешним названием
+    /// важнее, а прежнее имя двух регионов не угадывается.
+    /// </summary>
+    [Fact]
+    public void FormerBranchNameFindsTheRegionOnlyWhenNothingCurrentMatches()
+    {
+        var aaa = new DataRegionRef(Guid.NewGuid(), "AAA", "Алламберди ААА", 25, FormerNames: ["Олмалик"]);
+        var matcher = new DataMatcher([.. Regions, aaa], Categories);
+
+        Assert.Equal(aaa.Id, matcher.Region("Улугбек Олмалик").Region?.Id);
+        Assert.Equal(aaa.Id, matcher.Region("ОЛМАЛИК").Region?.Id);
+        Assert.Equal(aaa.Id, matcher.Region("Алламберди ААА").Region?.Id);
+        Assert.Equal(Khorazm.Id, matcher.Region("Азизбек Хоразм").Region?.Id);
+
+        // Прежнее имя совпало с нынешним названием другого региона — берётся нынешний.
+        var renamed = new DataRegionRef(Guid.NewGuid(), "Хоразм 2", null, 30, FormerNames: ["Хоразм"]);
+        Assert.Equal(Khorazm.Id, new DataMatcher([.. Regions, renamed], Categories).Region("Азиз Хоразм").Region?.Id);
+
+        // Одно прежнее имя у двух регионов — не угадывается.
+        var twin = new DataRegionRef(Guid.NewGuid(), "BBB", null, 31, FormerNames: ["Олмалик"]);
+        Assert.NotNull(new DataMatcher([.. Regions, aaa, twin], Categories).Region("Улугбек Олмалик").Error);
+        Assert.NotNull(new DataMatcher(Regions, Categories).Region("Улугбек Олмалик").Error);
+    }
+
     [Fact]
     public void TargetsAreValidated()
     {

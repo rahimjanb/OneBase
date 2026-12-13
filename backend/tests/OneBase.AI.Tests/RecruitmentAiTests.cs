@@ -84,18 +84,29 @@ public class CandidateLanguageTests
             Assert.Equal((CandidateLang.UzCyrl, false), (d.Preferred, d.Changed));
         }
 
-        // Одно среднее сообщение на другом языке — не меняет; второе подряд на нём же — меняет.
+        // Короткое сообщение на другом языке — не меняет; второе подряд на нём же — меняет.
         var once = Languages.Decide(CandidateLang.Ru, "auto", "ru-Cyrl", 0.9, "Ha, bor");
         Assert.False(once.Changed);
         var twice = Languages.Decide(CandidateLang.Ru, "auto", once.Detected.Code, once.Detected.Confidence, "Ha, tajribam bor");
         Assert.Equal((CandidateLang.UzLatn, true), (twice.Preferred, twice.Changed));
 
+        // Полноценное сообщение (от двух слов и 10 букв) на другом языке — меняет сразу: язык последнего полноценного сообщения.
+        var full = Languages.Decide(CandidateLang.UzLatn, "auto", "uz-Latn", 0.9, "Хорошо, давайте на русском");
+        Assert.Equal((CandidateLang.Ru, true), (full.Preferred, full.Changed));
+        var substantive = Languages.Decide(CandidateLang.Ru, "auto", "ru-Cyrl", 0.9, "Ha, tajribam bor");
+        Assert.Equal((CandidateLang.UzLatn, true), (substantive.Preferred, substantive.Changed));
+        // Одно иностранное слово или имя в русском сообщении язык не меняет.
+        Assert.Equal(CandidateLang.Ru, Languages.Decide(CandidateLang.Ru, "auto", "ru-Cyrl", 0.9, "Работал в Coca-Cola торговым агентом два года").Preferred);
+
         // Длинное уверенное сообщение — меняет сразу.
         var strong = Languages.Decide(CandidateLang.Ru, "auto", "ru-Cyrl", 0.9, "Assalomu alaykum, ish haqida ma'lumot bersangiz, iltimos");
         Assert.Equal(CandidateLang.UzLatn, strong.Preferred);
 
-        // Язык выбрал HR или сам кандидат — меняет только явная просьба.
+        // Язык выбрал HR — меняет только явная просьба кандидата.
         Assert.Equal(CandidateLang.Ru, Languages.Decide(CandidateLang.Ru, "hr", "ru-Cyrl", 0.9, "Assalomu alaykum, ish haqida ma'lumot bersangiz, iltimos").Preferred);
+        // Кандидат сам попросил кириллицу и пишет по-узбекски латиницей — его графика остаётся; перешёл на русский — русский.
+        Assert.Equal(CandidateLang.UzCyrl, Languages.Decide(CandidateLang.UzCyrl, "candidate", "uz-Cyrl", 0.9, "Assalomu alaykum, ish haqida ma'lumot bersangiz, iltimos").Preferred);
+        Assert.Equal(CandidateLang.Ru, Languages.Decide(CandidateLang.UzCyrl, "candidate", "uz-Cyrl", 0.9, "Скажите, пожалуйста, какой график работы").Preferred);
         var asked = Languages.Decide(CandidateLang.UzLatn, "hr", "uz-Latn", 0.9, "Iltimos, kirillda yozing");
         Assert.Equal((CandidateLang.UzCyrl, "candidate", true), (asked.Preferred, asked.Source, asked.Changed));
 
@@ -192,6 +203,7 @@ public class RecruitmentLanguageDbTests(DataManagerDb fixture) : IClassFixture<D
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     /// <summary>Отправить очередь исходящих (в историю диалога сообщение попадает после отправки — рекрутер видит его в переписке).</summary>
@@ -265,7 +277,7 @@ public class RecruitmentLanguageDbTests(DataManagerDb fixture) : IClassFixture<D
         Assert.Equal(("ru", "Cyrl"), ((await CandidateAsync(db, russian)).Language, (await CandidateAsync(db, russian)).PreferredScript));
 
         // 4. Неоднозначные короткие сообщения не меняют язык: кириллица остаётся.
-        foreach (var text in new[] { "ok", "1", "да" })
+        foreach (var text in new[] { "ok", "1" })
         {
             fixture.Gateway.Script.Enqueue(m =>
             {
@@ -274,6 +286,11 @@ public class RecruitmentLanguageDbTests(DataManagerDb fixture) : IClassFixture<D
             });
             await SayAsync(cyrillic, text);
         }
+
+        // «да» после нашего сообщения без вопроса — подтверждение: AI молчит, модель не зовёт, язык тот же.
+        var beforeAck = fixture.Gateway.Calls.Count;
+        await SayAsync(cyrillic, "да");
+        Assert.Equal(beforeAck, fixture.Gateway.Calls.Count);
 
         var kept = await CandidateAsync(db, cyrillic);
         Assert.Equal(("uz", "Cyrl"), (kept.Language, kept.PreferredScript));

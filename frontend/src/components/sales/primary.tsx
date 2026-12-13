@@ -9,6 +9,8 @@ import { ExecutionBar, KpiTile, Note, Section, execClass } from "./bits";
 import { CopyButton, DataTable, NameCell, type Column } from "./DataTable";
 import { date, kg, money, monthGenitive, monthName, monthShort, num, ordersLabel, pct, plural, rowsLabel, tsvValue } from "@/lib/sales/format";
 import type { PrimaryAmounts, PrimaryRow, PrimaryView } from "@/lib/sales/types";
+import type { ReconcileView } from "@/lib/sales-reconcile";
+import { PrimaryReconcile } from "./primary/PrimaryReconcile";
 
 // «Первичка → Республика» как в «Полевом контроле»: плитки месяца, столбики по месяцам, план и факт по категориям, дилерам и прямым
 // клиентам завода, календарь отгрузок, «С начала года», клиенты по месяцам и товары. Все суммы, доли, выполнение и итоги — с сервера:
@@ -702,7 +704,8 @@ function ClientsChart({ clients }: { clients: NonNullable<PrimaryView["clients"]
 }
 
 /** Страница «Первичка → Республика». */
-export function PrimaryRepublic({ data }: { data: PrimaryView }) {
+/** reconcile — «Сверка с Linko» за тот же месяц (null — нет ответа: блок не показывается). */
+export function PrimaryRepublic({ data, reconcile = null }: { data: PrimaryView; reconcile?: ReconcileView | null }) {
   const t = useT();
   const [unit, setUnit] = useState<Unit>("kg");
   // Дилеры и прямые клиенты завода — одна таблица, как в таблице первички: итог — вся отгрузка республики.
@@ -717,6 +720,7 @@ export function PrimaryRepublic({ data }: { data: PrimaryView }) {
       <MonthsChart data={data} unit={unit} />
       <PlanFactTable title={t("План и факт по категориям")} nameLabel={t("Категория")} rows={data.categories} total={data.categoryTotal} data={data} />
       {parties && <PlanFactTable title={t("План и факт по дилерам")} nameLabel={t("Дилер")} rows={parties.rows} total={parties.total} data={data} />}
+      {reconcile && <PrimaryReconcile key={`reconcile-${reconcile.year}-${reconcile.month}`} data={reconcile} />}
       <ShipmentCalendar key={`${data.year}-${data.month}`} data={data} unit={unit} />
 
       <h2 className="mt-8 flex flex-wrap items-baseline gap-x-3 text-lg font-semibold text-ink">

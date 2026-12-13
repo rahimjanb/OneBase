@@ -265,6 +265,18 @@ public sealed class SalesOptions
     public string[] ShippedTransferStatuses { get; set; } = ["given", "accepted"];
 
     /// <summary>
+    /// «Сверка с Linko» (Первичка → Республика), как в «Полевом контроле»: Linko-сторона — перемещения в этих статусах (принятые складом
+    /// региона).
+    /// </summary>
+    public string[] ReconcileAcceptedStatuses { get; set; } = ["accepted"];
+
+    /// <summary>«Сверка с Linko»: «в пути» — перемещения с завода, ещё не принятые (отдан, подтверждён); в таблице ГП они уже есть.</summary>
+    public string[] ReconcileInTransitStatuses { get; set; } = ["given", "approved"];
+
+    /// <summary>«Сверка с Linko»: строки таблицы ГП с таким началом типа продажи («Экс») — экспорт, в сверку республики не входят.</summary>
+    public string[] ReconcileExportSaleTypes { get; set; } = ["Экс"];
+
+    /// <summary>
     /// Статусы заказов, которые держат бронь склада заказа. По умолчанию — ни один (решение 20.11.2026: бронь — только подтверждённые
     /// перемещения): у заказов Linko статуса «подтверждён» нет, а «не доставлен» (not_delivered) — это и экспортные заказы завода, и висящие
     /// с лета заказы — бронью они не считаются.

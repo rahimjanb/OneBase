@@ -124,7 +124,7 @@ public sealed class DialogAgentTester(IAppDbContext db, IAiGateway ai, TimeProvi
                 result.Model.ToString(), result.Usage.PromptTokens, result.Usage.OutputTokens);
         }
 
-        var parts = DialogAgentRules.Parts(raw, agent.SplitMessages, agent.MaxReplyChars);
+        var parts = DialogAgentRules.Parts(raw, DialogAgentRules.Split(agent), agent.MaxReplyChars);
         var blocked = DialogAgentRules.ForbiddenIn(string.Join("\n\n", parts), agent.ForbiddenPhrases) is { } bad
             ? $"В ответе запрещённая фраза «{bad}» — он не был бы отправлен."
             : null;

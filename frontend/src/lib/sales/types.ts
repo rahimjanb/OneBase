@@ -448,6 +448,13 @@ export type TeamRow = {
   /** План АКБ ТП из Linko и выполнение (akb ÷ план); null — плана нет. */
   akbPlan?: number | null;
   akbExecution?: number | null;
+  /**
+   * План ТП по выручке из Linko (сум) и выполнение — выручка ТП в регионе к нему; цвет: идущий месяц — по прогнозу (в начале месяца — без
+   * цвета), закрытый — по факту. null — плана в сумах нет. У ТП Ташкента план бывает только в сумах.
+   */
+  revenuePlan?: number | null;
+  revenueExecution?: number | null;
+  revenueLevel?: TargetLevel | null;
 };
 
 export type MonthCalendarRow = {

@@ -264,8 +264,7 @@ public sealed partial class SalesAnalytics
 
         var plans = _d.Plans.Where(p => p.AgentId == id).ToList();
         var plan = SalesMath.PlanTotal(plans);
-        var revenuePlans = _d.RevenuePlans.Where(p => p.AgentId == id).ToList();
-        decimal? revenuePlan = revenuePlans.Count == 0 ? null : revenuePlans.Sum(p => p.PlanKg);
+        var revenuePlan = AgentRevenuePlan(id);
         var indicators = _d.Indicators.Where(i => i.AgentId == id)
             .OrderBy(i => i.PlanType == "product_sales_weight" ? 0 : 1)
             .ThenByDescending(i => i.Plan)
@@ -610,6 +609,19 @@ public sealed partial class SalesAnalytics
     /// <summary>Цвет прогноза в таблицах (регионы, ТП, категории — пороги выполнения 90/60%); в начале месяца — нет цвета, судить рано.</summary>
     private TargetLevel? ForecastColor(decimal? forecastExecution) =>
         !_d.Closed && _share < MonthCurve.EarlyShare ? null : SalesMath.ExecutionLevelOf(forecastExecution);
+
+    /// <summary>Цвет выполнения плана в таблицах: закрытый месяц — по факту, идущий — по прогнозу (ForecastColor: в начале месяца без цвета).</summary>
+    private TargetLevel? PlanColor(decimal fact, decimal? plan) =>
+        plan is null ? null
+        : _d.Closed ? SalesMath.ExecutionLevelOf(SalesMath.Ratio(fact, plan))
+        : ForecastColor(ForecastOf(fact) is { } forecast ? SalesMath.Ratio(forecast, plan) : null);
+
+    /// <summary>План ТП по выручке из Linko (sales_sum: «Тотал» или сумма частей, как план в кг); null — плана в сумах нет.</summary>
+    private decimal? AgentRevenuePlan(long agent)
+    {
+        var plans = _d.RevenuePlans.Where(p => p.AgentId == agent).ToList();
+        return plans.Count == 0 ? null : plans.Sum(p => p.PlanKg);
+    }
 
     /// <summary>
     /// Прогноз АКБ на конец идущего месяца. АКБ растёт не по дням (новых точек к концу месяца всё меньше), поэтому не по темпу, а по
@@ -1405,13 +1417,16 @@ public sealed partial class SalesAnalytics
         var forecast = ForecastOf(fact);
         var execution = SalesMath.Ratio(fact, plan);
         var forecastExecution = forecast is null ? null : SalesMath.Ratio(forecast.Value, plan);
+        var revenue = lines.Sum(l => l.Revenue);
+        var revenuePlan = AgentRevenuePlan(agent);
 
-        return new TeamRow(agent, AgentName(agent), plan, fact, execution, forecast, forecastExecution, lines.Sum(l => l.Revenue),
+        return new TeamRow(agent, AgentName(agent), plan, fact, execution, forecast, forecastExecution, revenue,
             stats.Visits.Done, stats.Orders, stats.Conversion, stats.SumPerVisit, stats.Categories,
             IsVacancy(agent), _d.Agents.TryGetValue(agent, out var info) && info.InDirectory, FlagsOf(agent), IsSalesRep(agent), info?.Job,
             SalesMath.ExecutionLevelOf(execution), ForecastColor(forecastExecution), SalesMath.Akb(lines),
             _akbPlanByAgent.TryGetValue(agent, out var akbPlan) ? akbPlan : null,
-            _akbPlanByAgent.TryGetValue(agent, out var p) ? SalesMath.Ratio(SalesMath.Akb(lines), p) : null);
+            _akbPlanByAgent.TryGetValue(agent, out var p) ? SalesMath.Ratio(SalesMath.Akb(lines), p) : null,
+            revenuePlan, SalesMath.Ratio(revenue, revenuePlan), PlanColor(revenue, revenuePlan));
     };
 
     private List<NotInDirectoryRow> NotInDirectory(Guid region) =>

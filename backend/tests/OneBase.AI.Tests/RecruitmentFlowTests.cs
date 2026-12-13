@@ -565,6 +565,7 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     private async Task<List<string>> QueuedAsync(OneBaseDbContext db) =>

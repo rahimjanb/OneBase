@@ -53,6 +53,12 @@ public sealed class LinkoSyncService(
     /// </summary>
     public const string OrderDiscountsState = "order_discounts";
 
+    /// <summary>
+    /// Отметка разовой дозагрузки GPS заказов («Маршрут ТП», 12.12.2026): заказы, загруженные раньше, координат телефона не имеют — один раз
+    /// перечитываются свежее окно и история (тот же шаг, что у скидок), дальше координаты приходят с обычным обновлением.
+    /// </summary>
+    public const string OrderLocationsState = "order_locations";
+
     /// <summary>Самая ранняя дата (создания или приёмки, было и стало) среди заказов и возвратов, которые пришли в этой синхронизации.</summary>
     public DateOnly? EarliestChanged { get; private set; }
 
@@ -89,8 +95,12 @@ public sealed class LinkoSyncService(
             || !await db.LinkoSyncStates.AnyAsync(s => s.Entity == "orders" && s.LastSuccessAt != null, ct);
         // Ежедневная сверка — полная загрузка свежего окна, но без истории (её хватает раз при подключении и по кнопке).
         var history = full && mode != LinkoSyncMode.Reconcile;
-        var backfillDiscounts = (await db.LinkoSyncStates.AsNoTracking().FirstOrDefaultAsync(s => s.Entity == OrderDiscountsState, ct))?.LastSuccessAt is null;
-        progress.Plan(PlanOf(full, connection.HasPlanCredentials, history, backfillDiscounts && !history));
+        // Разовые дозагрузки заказов (скидки строк, GPS): пока хоть одна не отмечена — свежее окно и история заказов перечитываются целиком.
+        var backfillStates = await db.LinkoSyncStates.AsNoTracking()
+            .Where(s => (s.Entity == OrderDiscountsState || s.Entity == OrderLocationsState) && s.LastSuccessAt != null)
+            .Select(s => s.Entity).ToListAsync(ct);
+        var backfillOrders = !backfillStates.Contains(OrderDiscountsState) || !backfillStates.Contains(OrderLocationsState);
+        progress.Plan(PlanOf(full, connection.HasPlanCredentials, history, backfillOrders && !history));
 
         // 1. Справочники.
         foreach (var entity in Dictionaries)
@@ -119,7 +129,7 @@ public sealed class LinkoSyncService(
         var (recentFrom, recentTo) = RecentWindow();
         var phase = full ? "Текущий и прошлый месяц" : "Обновление";
         results.Add(await RunStepAsync("orders", phase, accumulate: false, state =>
-            SyncOrdersAsync(full || backfillDiscounts || state.LastTm is null ? Window(recentFrom, recentTo) : Since(state.LastTm), ct), ct));
+            SyncOrdersAsync(full || backfillOrders || state.LastTm is null ? Window(recentFrom, recentTo) : Since(state.LastTm), ct), ct));
         results.Add(await RunStepAsync("order_returns", phase, accumulate: false, state =>
             SyncReturnsAsync(full || state.LastTm is null ? Window(recentFrom, recentTo) : Since(state.LastTm), ct), ct));
         results.Add(await RunStepAsync("visits", phase, accumulate: false, _ => SyncVisitsAsync(full, recentFrom, recentTo, ct), ct));
@@ -161,9 +171,9 @@ public sealed class LinkoSyncService(
                 await EnsureRegionsAsync(ct);
             }
         }
-        else if (backfillDiscounts)
+        else if (backfillOrders)
         {
-            // Разовая дозагрузка скидок по строкам: только заказы истории (возвраты и визиты от этого не меняются).
+            // Разовая дозагрузка скидок по строкам и GPS: только заказы истории (возвраты и визиты от этого не меняются).
             var (historyFrom, _) = BackfillWindow();
             var historyTo = recentFrom.AddDays(-1);
             if (historyFrom <= historyTo)
@@ -172,14 +182,17 @@ public sealed class LinkoSyncService(
             }
         }
 
-        if (backfillDiscounts && results.Where(r => r.Entity == "orders").All(r => r.Error is null))
+        if (backfillOrders && results.Where(r => r.Entity == "orders").All(r => r.Error is null))
         {
-            var state = await ReloadStateAsync(OrderDiscountsState, ct);
-            state.LastRunAt = time.GetUtcNow();
-            state.LastSuccessAt = state.LastRunAt;
-            state.LastRows = results.Where(r => r.Entity == "orders").Sum(r => r.Rows);
-            state.LastError = null;
-            await db.SaveChangesAsync(ct);
+            foreach (var entity in new[] { OrderDiscountsState, OrderLocationsState }.Where(e => !backfillStates.Contains(e)))
+            {
+                var state = await ReloadStateAsync(entity, ct);
+                state.LastRunAt = time.GetUtcNow();
+                state.LastSuccessAt = state.LastRunAt;
+                state.LastRows = results.Where(r => r.Entity == "orders").Sum(r => r.Rows);
+                state.LastError = null;
+                await db.SaveChangesAsync(ct);
+            }
         }
 
         results.Add(await RunStepAsync("kpi_plans", "Планы Linko", accumulate: false, _ => SyncKpiPlansAsync(ct), ct));
@@ -200,7 +213,7 @@ public sealed class LinkoSyncService(
     /// План шагов для индикатора «сколько выполнено»: те же entity и phase, что у шагов ниже. Вес — примерная доля времени:
     /// при полной загрузке основное время уходит на историю заказов и визитов, справочники — быстрые.
     /// </summary>
-    private IReadOnlyList<LinkoSyncPlanStep> PlanOf(bool full, bool staffPlans, bool history, bool backfillDiscounts = false)
+    private IReadOnlyList<LinkoSyncPlanStep> PlanOf(bool full, bool staffPlans, bool history, bool backfillOrders = false)
     {
         var phase = full ? "Текущий и прошлый месяц" : "Обновление";
         var steps = Dictionaries
@@ -220,7 +233,7 @@ public sealed class LinkoSyncService(
         {
             steps.AddRange([new("orders", "История", 30), new("order_returns", "История", 6), new("visits", "История", 30)]);
         }
-        else if (backfillDiscounts && BackfillWindow().From <= RecentWindow().From.AddDays(-1))
+        else if (backfillOrders && BackfillWindow().From <= RecentWindow().From.AddDays(-1))
         {
             steps.Add(new("orders", "История", 30));
         }
@@ -932,6 +945,9 @@ public sealed class LinkoSyncService(
                     e.IsFullReturn = d.IsFullReturn ?? false;
                     e.Currency = d.Currency?.Name;
                     e.Tm = d.Tm ?? 0;
+                    var gps = d.Location?.Point; // GPS телефона ТП при оформлении — для «Маршрута ТП»
+                    e.Lat = gps?.Lat;
+                    e.Lon = gps?.Lon;
                 }, ct);
 
             db.LinkoOrderLines.AddRange(page.SelectMany(o => (o.Products ?? []).Select(l => new LinkoOrderLine

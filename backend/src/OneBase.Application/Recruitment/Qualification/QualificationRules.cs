@@ -114,12 +114,24 @@ public static partial class QualificationRules
         new("sup_results", "Результаты команды", "Каких результатов достигла Ваша команда?", FactScope.Application, Experience),
     ];
 
-    /// <summary>Сколько профильных вопросов должно быть отвечено, если кандидат заявил опыт: «да, есть опыт» — не ответ.</summary>
+    /// <summary>
+    /// Сколько профильных вопросов должно быть отвечено, если кандидат заявил опыт: «да, есть опыт» — не ответ, но и не допрос — двух
+    /// содержательных ответов хватает, чтобы понять, настоящий ли опыт.
+    /// </summary>
     public static int ProbesRequired(VacancyRole role) => role switch
     {
-        VacancyRole.Agent => 3,
-        VacancyRole.Supervisor => 4,
+        VacancyRole.Agent => 2,
+        VacancyRole.Supervisor => 2,
         _ => 0,
+    };
+
+    /// <summary>
+    /// Необязательные пункты: спрашиваются, только если к слову (или видны из резюме), на приглашение не влияют. Первичный отбор умеренный —
+    /// опыт и его проверка, регион и условия работы, зарплата, вопросы HR: обычно 3–5 содержательных вопросов.
+    /// </summary>
+    public static readonly IReadOnlySet<string> Optional = new HashSet<string>(StringComparer.Ordinal)
+    {
+        City.Key, WorkHistory.Key, Duties.Key, ReasonForLeaving.Key, Commute.Key, PrevRegion.Key, StartDate.Key, Resume.Key,
     };
 
     /// <summary>Дополнительные факты для резюме из переписки (не обязательны для приглашения).</summary>
@@ -171,10 +183,14 @@ public static partial class QualificationRules
         return t.Length > 0 && NegativePattern().IsMatch(t);
     }
 
-    /// <summary>Пункты квалификации вакансии по порядку разговора: интерес, имя и город, опыт и профильные вопросы, прошлая работа, регион, деньги, срок, резюме.</summary>
-    public static IReadOnlyList<QualificationItem> Items(Vacancy? v)
+    /// <summary>
+    /// Пункты квалификации вакансии по порядку разговора: интерес, имя и город, опыт и профильные вопросы, прошлая работа, регион, деньги, срок,
+    /// резюме. region — регион работы из данных вакансии (<see cref="VacancyRegions"/>); нет — поле «Город».
+    /// </summary>
+    public static IReadOnlyList<QualificationItem> Items(Vacancy? v, string? region = null)
     {
         var role = Role(v);
+        var place = string.IsNullOrWhiteSpace(region) ? v?.City : region;
         var list = new List<QualificationItem> { Interest, FullName, City, SpecialtyExperience };
         list.AddRange(role switch
         {
@@ -183,16 +199,16 @@ public static partial class QualificationRules
             _ => [],
         });
         list.AddRange([WorkHistory, Duties, ReasonForLeaving]);
-        if (!string.IsNullOrWhiteSpace(v?.City) || FieldWork(role))
+        if (!string.IsNullOrWhiteSpace(place) || FieldWork(role))
         {
-            list.Add(Personal(RegionOk, v?.City));
+            list.Add(Personal(RegionOk, place));
             list.Add(Commute);
         }
 
         if (FieldWork(role))
         {
             list.Add(FieldVisits);
-            list.Add(Personal(PrevRegion, v?.City));
+            list.Add(Personal(PrevRegion, place));
         }
 
         list.AddRange([SalaryExpectation, SalaryOk, StartDate, Resume]);
@@ -208,13 +224,15 @@ public static partial class QualificationRules
         item with { Ask = item.Ask.Replace("{city}", string.IsNullOrWhiteSpace(city) ? "регионе вакансии" : city!.Trim(), StringComparison.Ordinal) };
 
     /// <summary>
-    /// Проверка квалификации заявки. Известное — из фактов переписки (о человеке и по этой заявке), карточки, резюме и HH. Обязательное: всё по
-    /// списку <see cref="Items"/>, кроме профильных вопросов (их — не меньше <see cref="ProbesRequired"/>, если кандидат заявил опыт; без
-    /// опыта — не нужны) и согласия на зарплату (только когда ожидания выше максимума вакансии); вопросы отбора вакансии — тоже обязательны.
+    /// Проверка квалификации заявки. Известное — из фактов переписки (о человеке и по этой заявке), карточки, резюме и HH. Обязательное: интерес,
+    /// имя, опыт по специальности, профильные вопросы (не меньше <see cref="ProbesRequired"/>, если кандидат заявил опыт; без опыта — не нужны),
+    /// регион работы, готовность ездить по точкам (агент, супервайзер), ожидания по зарплате, согласие на зарплату (только когда ожидания выше
+    /// максимума вакансии), возраст (если он в требованиях) и вопросы отбора вакансии. Остальное (<see cref="Optional"/>) — по желанию.
     /// Кандидат отказался от вакансии или от её зарплаты — квалификация не пройдена.
     /// </summary>
     public static QualificationCheck Check(Vacancy? vacancy, IReadOnlyDictionary<string, (string Value, string Source)> personFacts,
-        IReadOnlyDictionary<string, (string Value, string Source)> applicationFacts, QualificationProfile profile, IReadOnlyDictionary<string, string>? screeningAnswers = null)
+        IReadOnlyDictionary<string, (string Value, string Source)> applicationFacts, QualificationProfile profile, IReadOnlyDictionary<string, string>? screeningAnswers = null,
+        string? region = null)
     {
         var role = Role(vacancy);
         (string Value, string Source)? Known(QualificationItem item)
@@ -243,10 +261,10 @@ public static partial class QualificationRules
         var max = vacancy?.SalaryTo ?? vacancy?.SalaryFrom;
         var aboveMax = max is { } cap && SalaryGuard.Amounts(Known(SalaryExpectation)?.Value).Any(a => a > cap);
         var lines = new List<QualificationLine>();
-        foreach (var item in Items(vacancy))
+        foreach (var item in Items(vacancy, region))
         {
             var known = Known(item);
-            var required = item.Group != Experience && (item.Key != SalaryOk.Key || aboveMax);
+            var required = item.Group != Experience && !Optional.Contains(item.Key) && (item.Key != SalaryOk.Key || aboveMax);
             lines.Add(new QualificationLine(item.Key, item.Label, item.Ask, item.Group, required, known?.Value, known?.Source));
         }
 

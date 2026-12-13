@@ -144,6 +144,22 @@ export function Feed({ dialog, loading, mobile = false, onRetry }: { dialog: Dia
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [count, id]);
+  // Низ ленты сдвигается и после открытия: поле ввода подстраивает высоту, догружаются картинки во вложениях. Пока читают последнее
+  // сообщение — держим его на виду; если пролистали вверх, не трогаем.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const keep = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    };
+    const observer = new ResizeObserver(keep);
+    observer.observe(el);
+    el.addEventListener("load", keep, true);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("load", keep, true);
+    };
+  }, [id]);
 
   if (!dialog) return loading ? <FeedSkeleton /> : <div className="flex-1" />;
   const onScroll = () => {

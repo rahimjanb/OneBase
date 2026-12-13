@@ -6,14 +6,29 @@ namespace OneBase.Application.Sales.Visits;
 /// <summary>Строка заказа: товар, количество, кг, сумма.</summary>
 public sealed record AgentDayLine(long? ProductId, string Product, decimal Qty, decimal Kg, decimal Sum);
 
-/// <summary>Заказ ТП в точке за день: время ввода, статус Linko, сумма, вес, строки.</summary>
-public sealed record AgentDayOrder(long Id, TimeOnly At, string Status, decimal Sum, decimal Kg, IReadOnlyList<AgentDayLine> Lines);
+/// <summary>
+/// Заказ ТП в точке за день: время ввода (до секунды), статус Linko, сумма, вес, строки. Lat/Lon — где был телефон ТП при оформлении (GPS Linko,
+/// не координаты точки); DistanceM — от него до точки; Far — дальше <see cref="AgentDayService.GpsCheckMeters"/>: «требует проверки» (заказ по
+/// телефону, из офиса или неточный GPS).
+/// </summary>
+public sealed record AgentDayOrder(
+    long Id,
+    TimeOnly At,
+    string Status,
+    decimal Sum,
+    decimal Kg,
+    IReadOnlyList<AgentDayLine> Lines,
+    double? Lat = null,
+    double? Lon = null,
+    int? DistanceM = null,
+    bool Far = false);
 
 /// <summary>
 /// Точка дня ТП. Status: done — визит выполнен; missed — точка маршрута прошедшего дня без визита; planned — точка маршрута сегодняшнего дня, визит
 /// ещё впереди; no_visit — заказ без выполненного визита (по телефону или другим путём). At — отметка визита Linko (момент закрытия визита или
 /// оформления заказа); GapMinutes — минут с прошлой отметки (время на прошлой точке плюс дорога). VisitNumber — какой по счёту это визит ТП в эту
-/// точку после её последнего заказа у него. Без заказа — когда точка заказывала в последний раз и что она обычно берёт.
+/// точку после её последнего заказа у него. Без заказа — когда точка заказывала в последний раз и что она обычно берёт. Marks — все отметки
+/// выполненных визитов в эту точку за день по порядку (повторный визит — вторая отметка; At — первая).
 /// </summary>
 public sealed record AgentDayStop(
     int No,
@@ -33,11 +48,13 @@ public sealed record AgentDayStop(
     decimal Kg,
     DateOnly? LastOrderDay,
     IReadOnlyList<string> Usual,
-    IReadOnlyList<string> UsualNotOrdered);
+    IReadOnlyList<string> UsualNotOrdered,
+    IReadOnlyList<TimeOnly>? Marks = null);
 
 /// <summary>
 /// Итог дня ТП: точки маршрута (план), выполнено (по маршруту и вне), пропущено, ещё впереди, визиты с заказом и страйк, заказы, сумма и кг,
-/// заказы без визита, отменённые, первая и последняя отметка, рабочее окно, медиана и самый долгий промежуток между отметками.
+/// заказы без визита, отменённые, первая и последняя отметка, рабочее окно, медиана и самый долгий промежуток между отметками. VisitMarks — все
+/// отметки выполненных визитов (с повторами в той же точке); OrdersWithGps — заказы с GPS телефона; OrdersFar — из них дальше порога от точки.
 /// </summary>
 public sealed record AgentDaySummary(
     int Planned,
@@ -58,9 +75,15 @@ public sealed record AgentDaySummary(
     int? SpanMinutes,
     int? MedianGapMinutes,
     int? LongestGapMinutes,
-    string? LongestGapTo);
+    string? LongestGapTo,
+    int VisitMarks = 0,
+    int OrdersWithGps = 0,
+    int OrdersFar = 0);
 
-/// <summary>День ТП: кто, регион, день, итог, точки по порядку отметок (выполненные, затем пропущенные и предстоящие), замечания, свежесть визитов Linko.</summary>
+/// <summary>
+/// День ТП: кто, регион, день, итог, точки по порядку отметок (выполненные, затем пропущенные и предстоящие), замечания, свежесть визитов Linko;
+/// GpsCheckMeters — порог «заказ оформлен далеко от точки».
+/// </summary>
 public sealed record AgentDayView(
     long AgentId,
     string Agent,
@@ -69,7 +92,8 @@ public sealed record AgentDayView(
     IReadOnlyList<AgentDayStop> Stops,
     IReadOnlyList<string> Notes,
     DateTimeOffset? VisitsSyncedAt,
-    DateTimeOffset? OrdersSyncedAt);
+    DateTimeOffset? OrdersSyncedAt,
+    int GpsCheckMeters = AgentDayService.GpsCheckMeters);
 
 /// <summary>
 /// «День ТП»: куда ходил (визиты Linko: выполненные, пропущенные и предстоящие точки маршрута, вне маршрута), что продал (заказы того дня по точкам
@@ -79,6 +103,13 @@ public sealed record AgentDayView(
 public sealed class AgentDayService(IAppDbContext db, TimeProvider clock)
 {
     public const string Cancelled = "cancelled";
+
+    /// <summary>
+    /// Заказ оформлен дальше этого от точки — «требует проверки» (оранжевая метка маршрута). На заказах 11.12.2026: 61% — ближе 50 м, 76% — ближе
+    /// 300 м, 18% — дальше 2 км (заказ по телефону или из офиса, неточный GPS).
+    /// </summary>
+    public const int GpsCheckMeters = 300;
+
     private const int HistoryDays = 120;
     private const int UsualDays = 60;
     private const int UsualShown = 5;
@@ -93,7 +124,7 @@ public sealed class AgentDayService(IAppDbContext db, TimeProvider clock)
         var visits = await db.LinkoVisits.AsNoTracking().Where(v => v.UserId == agentId && v.Day == day && v.MarketId != null)
             .Select(v => new { Market = v.MarketId!.Value, v.Date, v.Status, v.IsInPlan }).ToListAsync(ct);
         var orders = await db.LinkoOrders.AsNoTracking().Where(o => o.AgentId == agentId && o.CreatedDate == day && o.MarketId != null)
-            .Select(o => new { o.Id, Market = o.MarketId!.Value, o.CreatedAt, o.Status, o.TotalPrice, o.TotalWeight }).ToListAsync(ct);
+            .Select(o => new { o.Id, Market = o.MarketId!.Value, o.CreatedAt, o.Status, o.TotalPrice, o.TotalWeight, o.Lat, o.Lon }).ToListAsync(ct);
         if (user is null && visits.Count == 0 && orders.Count == 0)
         {
             return null;
@@ -139,21 +170,25 @@ public sealed class AgentDayService(IAppDbContext db, TimeProvider clock)
             return pastVisits.Count(v => v.Market == market && (lastOwnOrder is null || v.Day > lastOwnOrder)) + 1;
         }
 
-        AgentDayOrder Order(long id, DateTime at, string status, decimal sum, decimal kg) => new(id, TimeOnly.FromDateTime(at), status, sum, kg,
-            linesByOrder[id].Select(l => new AgentDayLine(l.ProductId, l.Name ?? (l.ProductId is { } p ? $"Товар {p}" : "—"), l.Amount, l.TotalWeight, l.TotalPrice))
-                .OrderByDescending(l => l.Sum).ToList());
-
         AgentDayStop Stop(int no, long market, string status, bool inPlan, DateTime? at, int? gap, bool visited)
         {
-            var own = live.Where(o => o.Market == market).OrderBy(o => o.CreatedAt).Select(o => Order(o.Id, o.CreatedAt, o.Status, o.TotalPrice, o.TotalWeight)).ToList();
             var m = info.GetValueOrDefault(market);
+            var own = live.Where(o => o.Market == market).OrderBy(o => o.CreatedAt).Select(o =>
+            {
+                var distance = DistanceToMarket(o.Lat, o.Lon, m?.Lat, m?.Lon);
+                return new AgentDayOrder(o.Id, TimeOnly.FromDateTime(o.CreatedAt), o.Status, o.TotalPrice, o.TotalWeight,
+                    linesByOrder[o.Id].Select(l => new AgentDayLine(l.ProductId, l.Name ?? (l.ProductId is { } p ? $"Товар {p}" : "—"), l.Amount, l.TotalWeight, l.TotalPrice))
+                        .OrderByDescending(l => l.Sum).ToList(),
+                    o.Lat, o.Lon, distance, distance > GpsCheckMeters);
+            }).ToList();
             var usual = usualByMarket.GetValueOrDefault(market) ?? [];
             var bought = own.SelectMany(o => o.Lines).Select(l => l.ProductId).OfType<long>().ToHashSet();
             return new AgentDayStop(no, market, m?.Name ?? $"ТТ {market}", m?.Address, m?.MarketTypeName, m?.Lat, m?.Lon, status, inPlan,
                 at is { } t ? TimeOnly.FromDateTime(t) : null, gap, visited ? VisitNumber(market) : null, own, own.Sum(o => o.Sum), own.Sum(o => o.Kg),
                 pastOrders.Where(o => o.Market == market).Select(o => (DateOnly?)o.CreatedDate).Max(),
                 usual.Select(u => u.Name).ToList(),
-                own.Count == 0 ? [] : usual.Where(u => !bought.Contains(u.Id)).Select(u => u.Name).Take(3).ToList());
+                own.Count == 0 ? [] : usual.Where(u => !bought.Contains(u.Id)).Select(u => u.Name).Take(3).ToList(),
+                visits.Where(v => v.Market == market && v.Status == "done").Select(v => TimeOnly.FromDateTime(v.Date)).Order().ToList());
         }
 
         // Выполненные — по времени отметки (повтор в той же точке — первая отметка), затем пропущенные и предстоящие точки маршрута, затем заказы без визита.
@@ -193,7 +228,7 @@ public sealed class AgentDayService(IAppDbContext db, TimeProvider clock)
 
         var planned = visits.Where(v => v.IsInPlan).Select(v => v.Market).Distinct().Count();
         var withOrder = stops.Count(s => s.Status == "done" && s.Orders.Count > 0);
-        var marks = done.Select(v => v.At).ToList();
+        var marks = visits.Where(v => v.Status == "done").Select(v => v.Date).ToList(); // все отметки, с повторами в той же точке
         var sortedGaps = gaps.Select(g => g.Minutes).Order().ToList();
         var longest = gaps.Count == 0 ? ((int Minutes, string To)?)null : gaps.MaxBy(g => g.Minutes);
         var summary = new AgentDaySummary(
@@ -215,7 +250,10 @@ public sealed class AgentDayService(IAppDbContext db, TimeProvider clock)
             marks.Count < 2 ? null : (int)Math.Round((marks.Max() - marks.Min()).TotalMinutes),
             sortedGaps.Count == 0 ? null : sortedGaps[sortedGaps.Count / 2],
             longest?.Minutes,
-            longest?.To);
+            longest?.To,
+            visits.Count(v => v.Status == "done"),
+            live.Count(o => o.Lat is not null),
+            stops.Sum(s => s.Orders.Count(o => o.Far)));
 
         var notes = new List<string> { TimeNote };
         if (day >= today)
@@ -233,4 +271,10 @@ public sealed class AgentDayService(IAppDbContext db, TimeProvider clock)
         return new AgentDayView(agentId, user is { } u && !string.IsNullOrWhiteSpace(u.DisplayName) ? u.DisplayName : $"ТП {agentId}", day, summary, stops, notes,
             sync.FirstOrDefault(s => s.Entity == "visits")?.LastSuccessAt, sync.FirstOrDefault(s => s.Entity == "orders")?.LastSuccessAt);
     }
+
+    /// <summary>Метров от GPS заказа до точки (по прямой); нет координат у заказа или точки — null.</summary>
+    public static int? DistanceToMarket(double? lat, double? lon, double? marketLat, double? marketLon) =>
+        OneBase.Application.Field.FieldGeo.HasCoordinates(lat, lon) && OneBase.Application.Field.FieldGeo.HasCoordinates(marketLat, marketLon)
+            ? (int)Math.Round(OneBase.Application.Field.FieldGeo.DistanceM(lat!.Value, lon!.Value, marketLat!.Value, marketLon!.Value))
+            : null;
 }

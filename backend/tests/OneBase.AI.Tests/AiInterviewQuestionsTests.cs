@@ -300,6 +300,7 @@ public class AiInterviewQuestionsDbTests(DataManagerDb fixture) : IClassFixture<
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     private static string Reply(string message, string? ask = null, string? followUp = null, string evaluations = "[]", string action = "reply") =>

@@ -8,6 +8,7 @@ import { useT } from "@/i18n/client";
 import {
   actionLabel,
   agentsApi,
+  phaseLabel,
   replyStatusLabel,
   type AgentConversation,
   type AgentConversationRow,
@@ -179,7 +180,13 @@ function ReplyItem({
   const [correction, setCorrection] = useState(r.correction ?? "");
   const [toAnswers, setToAnswers] = useState(true);
   const tone =
-    r.status === "Draft" ? "bg-warn-soft text-warn" : r.status === "Blocked" ? "bg-bad-soft text-bad" : r.status === "Rejected" || r.status === "Superseded" ? "bg-muted text-ink-3" : "bg-ok-soft text-ok";
+    r.status === "Draft"
+      ? "bg-warn-soft text-warn"
+      : r.status === "Blocked"
+        ? "bg-bad-soft text-bad"
+        : r.status === "Rejected" || r.status === "Superseded" || r.status === "Silent"
+          ? "bg-muted text-ink-3"
+          : "bg-ok-soft text-ok";
   return (
     <li className={`rounded-lg border p-3 text-sm ${pending ? "border-warn/40" : "border-line"}`}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
@@ -211,11 +218,38 @@ function ReplyItem({
             </button>
           </div>
         </div>
+      ) : r.status === "Silent" ? (
+        <p className="mt-2 flex gap-2 text-ink-3">
+          <Bot className="mt-0.5 size-4 shrink-0" />
+          <span>{t("Ответ не нужен — AI ждёт следующего сообщения.")}</span>
+        </p>
       ) : (
         <div className="mt-2 flex gap-2 text-ink">
           <Bot className="mt-0.5 size-4 shrink-0 text-accent-strong" />
           <span className="whitespace-pre-line">{r.text}</span>
         </div>
+      )}
+      {(r.phase || r.reason || r.basis) && (
+        <dl className="mt-2 space-y-0.5 text-xs text-ink-3">
+          {r.phase && (
+            <div className="flex gap-1">
+              <dt>{t("Этап")}:</dt>
+              <dd className="text-ink-2">{t(phaseLabel[r.phase] ?? r.phase)}</dd>
+            </div>
+          )}
+          {r.reason && (
+            <div className="flex gap-1">
+              <dt>{t("Почему")}:</dt>
+              <dd>{r.reason}</dd>
+            </div>
+          )}
+          {r.basis && (
+            <div className="flex gap-1">
+              <dt>{t("На основе")}:</dt>
+              <dd>{r.basis}</dd>
+            </div>
+          )}
+        </dl>
       )}
       {r.correction && !correcting && (
         <p className="mt-2 rounded-lg bg-ok-soft/50 px-2 py-1 text-xs text-ink-2">

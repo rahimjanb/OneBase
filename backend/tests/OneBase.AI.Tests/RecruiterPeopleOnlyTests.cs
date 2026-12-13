@@ -38,6 +38,7 @@ public class RecruiterPeopleOnlyTests(DataManagerDb fixture) : IClassFixture<Dat
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         var handler = scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == TelegramDepartments.Hr);
         await handler.HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
         return route;
     }
 

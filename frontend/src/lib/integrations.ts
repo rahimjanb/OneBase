@@ -98,6 +98,33 @@ export const linkoEntityLabels: Record<string, string> = {
   contracts: "Договоры",
   reconcile: "Ежедневная сверка (остатки и месяц целиком)",
   alert: "Контроль обмена",
+  order_discounts: "Скидки строк заказов (разовая дозагрузка)",
+  order_locations: "GPS заказов (разовая дозагрузка)",
+};
+
+/** Запись Linko без пары в OneBase (GET /api/integrations/linko/mapping). */
+export type LinkoMappingIssue = {
+  kind: string;
+  linkoId: number | null;
+  name: string | null;
+  visits: number;
+  orders: number;
+  from: string | null;
+  to: string | null;
+};
+
+export type LinkoMappingReport = { checkedAt: string; counts: Record<string, number>; issues: LinkoMappingIssue[] };
+
+/** Виды ошибок сопоставления: что это и что делать. */
+export const mappingKinds: Record<string, { label: string; hint: string }> = {
+  agent_unknown: {
+    label: "Сотрудник не найден в справочнике Linko",
+    hint: "Визиты и заказы есть, а в списке пользователей Linko его нет — обычно уволенный ТП. В отчётах он идёт под своим id.",
+  },
+  market_unknown: { label: "Точка не найдена в справочнике Linko", hint: "Визиты или заказы ссылаются на точку, которой нет в копии: «Синхронизировать сейчас»." },
+  market_no_gps: { label: "Точка без координат", hint: "Визиты за 90 дней есть, а координат нет — на карте маршрута её не будет. Координаты задаются в Linko." },
+  scope_agent_unknown: { label: "Пользователь OneBase привязан к несуществующему ТП", hint: "Исправьте охват пользователя: «Настройки → Пользователи»." },
+  visit_incomplete: { label: "Визит без точки или без сотрудника", hint: "Такие визиты не попадают ни в день ТП, ни на карту." },
 };
 
 export const statusView: Record<IntegrationStatus, { label: string; className: string }> = {

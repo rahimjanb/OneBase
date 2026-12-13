@@ -82,7 +82,8 @@ public sealed record TelegramProfilePhoto(long PhotoId, byte[] Jpeg);
 /// ответ на свою публикацию). Photo — фото (не документ): его читают подбор (фото резюме) и ИИ-агенты отделов; агент продаж фото не получает,
 /// как и раньше. FromBot — написал не человек: бот или служебный аккаунт Telegram (коды входа 777000, официальная поддержка); таким не отвечает
 /// ни один агент, диалог для них не открывается. Styles — форматирование текста (жирный, курсив, код, ссылки) из Telegram. Location — точка на
-/// карте или место (геопозиция, venue), текста у такого сообщения нет.
+/// карте или место (геопозиция, venue), текста у такого сообщения нет. Forwarded — пересланное сообщение (чужой текст: пост вакансии,
+/// сообщение другого человека) — по нему не определяют язык кандидата.
 /// </summary>
 public sealed record TelegramIncoming(
     Guid AccountId,
@@ -101,7 +102,8 @@ public sealed record TelegramIncoming(
     int? ReplyToMessageId = null,
     TelegramIncomingFile? Photo = null,
     IReadOnlyList<TelegramTextStyle>? Styles = null,
-    TelegramLocation? Location = null);
+    TelegramLocation? Location = null,
+    bool Forwarded = false);
 
 /// <summary>
 /// Пользовательский аккаунт Telegram через MTProto (реализация — Infrastructure, WTelegramClient; в тестах — подставная). Сессия хранится

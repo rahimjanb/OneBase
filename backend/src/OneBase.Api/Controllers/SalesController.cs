@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 using OneBase.Api.Auth;
 using OneBase.Application.Sales;
 using OneBase.Application.Sales.Access;
@@ -182,21 +183,79 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         long id,
         [FromQuery] DateOnly? date,
         [FromServices] OneBase.Application.Sales.Visits.AgentDayService days,
+        [FromServices] IMemoryCache cache,
+        [FromServices] SalesCacheSignal signal,
         CancellationToken ct)
     {
         var day = date ?? OneBase.Application.Field.FieldClock.Today;
-        var scope = await ScopeAsync(ct);
-        if (!scope.IsOrganization)
+        if (!await CanSeeAgentOnAsync(id, day, ct))
         {
-            var analytics = await loader.LoadAsync(day.Year, day.Month, ct);
-            if (!analytics.HasAgent(id) || !scope.CanSeeAgent(id, GuidOf(analytics.CachedAgent(id).RegionId)))
-            {
-                return NotFound();
-            }
+            return NotFound();
         }
 
-        var view = await days.BuildAsync(id, day, ct);
+        // Прошедший день до следующей загрузки Linko не меняется: кэш до сброса данных продаж (синхронизация, правки) или на 30 минут.
+        // Сегодняшний — всегда заново: визиты идут.
+        var view = day < OneBase.Application.Field.FieldClock.Today
+            ? await cache.GetOrCreateAsync(("sales.agent-day", id, day), entry =>
+            {
+                entry.AddExpirationToken(signal.Token);
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
+                return days.BuildAsync(id, day, ct);
+            })
+            : await days.BuildAsync(id, day, ct);
         return view is null ? NotFound() : view;
+    }
+
+    /// <summary>
+    /// «Маршрут ТП» за неделю или месяц: по дням — точки маршрута, посещено и пропущено, первая и последняя отметка Linko, заказы и сколько из них
+    /// оформлено далеко от точки (GPS телефона). from/to — YYYY-MM-DD, не больше 62 дней, по умолчанию — 7 дней по сегодня. Охват — как у «Дня ТП»
+    /// (ТП виден в месяце конца периода или его начала).
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("agents/{id:long}/days")]
+    public async Task<ActionResult<OneBase.Application.Sales.Visits.AgentDaysView>> AgentDays(
+        long id,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromServices] OneBase.Application.Sales.Visits.AgentDaysService service,
+        [FromServices] IMemoryCache cache,
+        [FromServices] SalesCacheSignal signal,
+        CancellationToken ct)
+    {
+        var today = OneBase.Application.Field.FieldClock.Today;
+        var end = to ?? today;
+        var start = from ?? end.AddDays(-6);
+        if (end < start || end.DayNumber - start.DayNumber + 1 > OneBase.Application.Sales.Visits.AgentDaysService.MaxDays)
+        {
+            return BadRequest(new { error = $"Период — от 1 до {OneBase.Application.Sales.Visits.AgentDaysService.MaxDays} дней." });
+        }
+
+        var sameMonth = start.Year == end.Year && start.Month == end.Month;
+        if (!await CanSeeAgentOnAsync(id, end, ct) && (sameMonth || !await CanSeeAgentOnAsync(id, start, ct)))
+        {
+            return NotFound();
+        }
+
+        var view = await cache.GetOrCreateAsync(("sales.agent-days", id, start, end), entry =>
+        {
+            entry.AddExpirationToken(signal.Token);
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(end < today ? 30 : 2);
+            return service.BuildAsync(id, start, end, ct);
+        });
+        return view is null ? NotFound() : view;
+    }
+
+    /// <summary>ТП виден пользователю в месяце этого дня (регион ТП — по месяцу, как у страницы ТП); вся организация видит всех.</summary>
+    private async Task<bool> CanSeeAgentOnAsync(long id, DateOnly day, CancellationToken ct)
+    {
+        var scope = await ScopeAsync(ct);
+        if (scope.IsOrganization)
+        {
+            return true;
+        }
+
+        var analytics = await loader.LoadAsync(day.Year, day.Month, ct);
+        return analytics.HasAgent(id) && scope.CanSeeAgent(id, GuidOf(analytics.CachedAgent(id).RegionId));
     }
 
     /// <summary>

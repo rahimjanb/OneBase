@@ -2,10 +2,12 @@ import Link from "next/link";
 import { ChevronRight, Truck } from "lucide-react";
 import { DirectionCard, PrimaryEmpty, PrimaryMethodology, PrimaryTotal } from "@/components/sales/primary/PrimaryOverviewView";
 import { PrimaryMobileFilters } from "@/components/sales/primary/PrimaryFilters";
+import { PrimaryReconcile } from "@/components/sales/primary/PrimaryReconcile";
 import { SalesFrame } from "@/components/sales/SalesFrame";
 import { getT } from "@/i18n/server";
 import { choiceQuery, detailMonth, periodWords, readChoice } from "@/lib/primary-period";
-import { apiGet } from "@/lib/server-api";
+import { apiGet, apiTry } from "@/lib/server-api";
+import type { ReconcileView } from "@/lib/sales-reconcile";
 import { monthName, monthShort } from "@/lib/sales/format";
 import { periodQuery, withQuery, type SalesSearchParams } from "@/lib/sales/query";
 import type { PrimaryOverview } from "@/lib/sales/types";
@@ -19,6 +21,7 @@ export async function generateMetadata() {
  * «Первичка»: отгрузка завода всего и два направления — республика (завод → дилеры и прямые клиенты) и экспорт — за месяц, квартал или с
  * начала года (?period=…&year=…&month|quarter=…&unit=t|sum). Подзаголовок и все цифры — из выбранного периода; карточки ведут на
  * детальные страницы направлений (они — за месяц: у квартала и года — последний месяц с данными). Методика направлений — как у них.
+ * «Сверка с Linko» — за тот же месяц, что открывают карточки (как на странице республики, с месяцем в заголовке).
  */
 export default async function PrimaryPage({ searchParams }: { searchParams: Promise<SalesSearchParams> }) {
   const t = await getT();
@@ -28,6 +31,7 @@ export default async function PrimaryPage({ searchParams }: { searchParams: Prom
   const words = periodWords(data.period, { month: (m) => monthName(m, t), short: (m) => monthShort(m, t), t });
   const { year, month } = detailMonth(data.period);
   const detail = (path: string) => withQuery(path, periodQuery({ ...sp, year: String(year), month: String(month) }));
+  const reconcile = await apiTry<ReconcileView>(`/api/sales/primary/reconcile?year=${year}&month=${month}`);
   const empty = data.totalTons === 0 && data.totalAmount === 0;
 
   return (
@@ -53,6 +57,7 @@ export default async function PrimaryPage({ searchParams }: { searchParams: Prom
             ))}
           </div>
         </section>
+        {reconcile && <PrimaryReconcile key={`reconcile-${reconcile.year}-${reconcile.month}`} data={reconcile} withMonth />}
         <Link
           href="/sales/primary/schedule"
           className="flex items-center gap-4 rounded-xl border border-line bg-surface px-4 py-4 shadow-sm transition hover:border-accent/40 hover:shadow-md sm:px-5"

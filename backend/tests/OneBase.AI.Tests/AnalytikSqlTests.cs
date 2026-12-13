@@ -62,6 +62,38 @@ public class SqlGuardTests
         Assert.Contains(((string?)null, "Id"), refs);
         Assert.DoesNotContain(("u", "Secret"), refs); // внутри строки — не колонка
     }
+
+    [Fact]
+    public void Physical_scan_list_under_a_plain_parent_is_set_aside_but_not_under_a_subquery_or_at_the_root()
+    {
+        static string Json(params string[] items) => System.Text.Json.JsonSerializer.Serialize(items);
+        static string Scan(string? relationship) =>
+            "{\"Node Type\": \"Seq Scan\", " + (relationship is null ? "" : $"\"Parent Relationship\": \"{relationship}\", ") +
+            "\"Relation Name\": \"Orders\", \"Schema\": \"linko\", \"Alias\": \"Orders\", \"Output\": " +
+            Json("\"Orders\".\"Id\"", "\"Orders\".\"AgentId\"", "\"Orders\".\"Lat\"") + "}";
+        static string Plan(string node) => "[{\"Plan\": " + node + "}]";
+
+        // Агрегат над таблицей: вывод узла таблицы — все колонки (физический список), сам агрегат берёт только AgentId.
+        var agg = SqlPlanInspector.Read(Plan("{\"Node Type\": \"Aggregate\", \"Output\": " + Json("\"Orders\".\"AgentId\"", "count(*)") +
+            ", \"Plans\": [" + Scan("Outer") + "]}"));
+        var (alias, columns) = Assert.Single(agg.PassThrough!);
+        Assert.Equal("Orders", alias);
+        Assert.Equal(3, columns.Count);
+        Assert.DoesNotContain(agg.AllTexts, t => t.Contains("Lat"));
+        Assert.True(SqlPlanInspector.IsPhysicalList(columns, "Orders", ["Id", "AgentId", "Lat"]));
+        // Не все колонки таблицы (их больше) — это проекция, она проверяется.
+        Assert.False(SqlPlanInspector.IsPhysicalList(columns, "Orders", ["Id", "AgentId", "Lat", "Lon"]));
+        Assert.False(SqlPlanInspector.IsPhysicalList(columns, "o", ["Id", "AgentId", "Lat"]));
+
+        // Под подзапросом и в корне вывод узла таблицы — то, что читается: в общих текстах, без исключения.
+        var sub = SqlPlanInspector.Read(Plan("{\"Node Type\": \"Subquery Scan\", \"Alias\": \"x\", \"Output\": " + Json("x.\"Lat\"") +
+            ", \"Plans\": [" + Scan("Subquery") + "]}"));
+        Assert.Empty(sub.PassThrough!);
+        Assert.Contains(sub.AllTexts, t => t.Contains("\"Orders\".\"Lat\""));
+        var root = SqlPlanInspector.Read(Plan(Scan(null)));
+        Assert.Empty(root.PassThrough!);
+        Assert.Contains(root.AllTexts, t => t.Contains("\"Orders\".\"Lat\""));
+    }
 }
 
 /// <summary>
@@ -202,12 +234,34 @@ public sealed class AnalytikSqlDbTests(DataManagerDb fixture) : IClassFixture<Da
         // Отказ по колонке подсказывает, чем её заменить: видимые колонки таблицы.
         await Refused("select \"Id\", \"Username\" from linko.\"Users\"", "Видимые колонки linko.Users:");
         Assert.Contains("FirstName", (await Run(_directorId, "select \"Username\" from linko.\"Users\"")).Error);
+        // GPS телефона ТП в заказе — персональные данные: скрыт в любом виде, а запросы по заказам без него работают (ниже).
+        await Refused("select \"Lat\", \"Lon\" from linko.\"Orders\"", "linko.Orders.Lat");
+        await Refused("select avg(\"Lat\") from linko.\"Orders\"", "linko.Orders.Lat");
+        await Refused("select \"AgentId\", count(*) from linko.\"Orders\" where \"Lon\" > 60 group by 1", "linko.Orders.Lon");
+        await Refused("select \"AgentId\", sum(\"TotalWeight\") from linko.\"Orders\" group by 1, \"Lat\"", "linko.Orders.Lat");
+        await Refused("select \"AgentId\" from linko.\"Orders\" order by \"Lat\"", "linko.Orders.Lat");
+        await Refused("select * from linko.\"Orders\"", "скрыта");
+        await Refused("select to_json(o) from linko.\"Orders\" o", "Целая строка");
+        await Refused("select x.* from (select * from linko.\"Orders\" offset 0) x", "скрыта");
+        await Refused("select s.p from (select \"Lat\" as p from linko.\"Orders\" offset 0) s where s.p > 0", "linko.Orders.Lat");
+        await Refused("with g as materialized (select \"Id\", \"Lat\" from linko.\"Orders\") select count(*) from g", "linko.Orders.Lat");
+        await Refused("select \"Lat\" from linko.\"Orders\" union all select \"Lat\" from linko.\"Markets\"", "linko.Orders.Lat");
         await Refused("select query_to_xml('select 1', true, false, '')", "query_to_xml");
         await Refused("select inet_server_port()", "inet_server_port");
 
         // Без скрытых колонок — можно: те же таблицы, видимые колонки.
         var users = await Run(_directorId, "select count(*) as users, count(distinct \"Login\") as logins from public.\"Users\"");
         Assert.True(users.Ok, users.Error);
+        foreach (var sql in new[]
+                 {
+                     "select \"AgentId\", sum(\"TotalWeight\") kg, count(*) n from linko.\"Orders\" group by 1 order by 2 desc",
+                     "select o.\"AgentId\", m.\"Name\", sum(o.\"TotalPrice\") from linko.\"Orders\" o join linko.\"Markets\" m on m.\"Id\" = o.\"MarketId\" group by 1, 2",
+                     "select \"Status\", avg(\"TotalWeight\") over (partition by \"AgentId\") from linko.\"Orders\"",
+                 })
+        {
+            var ok = await Run(_directorId, sql);
+            Assert.True(ok.Ok, $"{sql}: {ok.Error}");
+        }
 
         // Ошибка PostgreSQL — текстом для исправления запроса (без данных).
         var typo = await Run(_directorId, "select \"CreatedDat\" from linko.\"Orders\"");

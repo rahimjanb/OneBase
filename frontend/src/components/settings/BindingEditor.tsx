@@ -60,6 +60,7 @@ function withHeaders(fields: FieldBinding[], columns: Column[]): FieldBinding[] 
       f.plan?.regionColumn, f.plan?.categoryColumn, f.plan?.valueColumn, f.plan?.monthColumn, f.plan?.yearColumn, ...(f.plan?.valueColumns?.map((c) => c.column) ?? []),
       f.profile?.regionColumn, f.profile?.valueColumn, f.pnl?.dealerColumn, f.pnl?.lineColumn, f.pnl?.valueColumn, f.pnl?.monthColumn, f.pnl?.yearColumn,
       f.ledger?.dateColumn, f.ledger?.dealerColumn, f.ledger?.amountColumn, f.ledger?.kindColumn, f.ledger?.categoryColumn, f.ledger?.commentColumn,
+      f.ledger?.kgColumn, f.ledger?.productColumn, f.ledger?.productNameColumn, f.ledger?.saleTypeColumn,
       f.terms?.dealerColumn, f.terms?.normColumn, f.terms?.openingColumn, f.balance?.dealerColumn, f.balance?.amountColumn,
     ].filter((r): r is string => !!r);
     const headers: Record<string, string> = {};
@@ -90,6 +91,13 @@ function defaultField(field: DataSourceField, columns: Column[]): FieldBinding {
       kindColumn: guess(columns, field.key === "dealer_payments" ? /koshelok|кошел|касса|wallet/i : /стать|kind/i), categoryColumn: null, categories: null,
       commentColumn: guess(columns, /коммент|izoh|comment|примеч/i), dateFrom: null,
     };
+    if (field.key === "dealer_shipments") {
+      // Сверка первички с Linko: вес, артикул, товар и тип продажи листа ГП.
+      ledger.kgColumn = guess(columns, /вес\s*всего|^кг|weight/i);
+      ledger.productColumn = guess(columns, /^артикул\s*\/\s*товар|^артикул$|^код/i);
+      ledger.productNameColumn = guess(columns, /наименование|mahsulot nomi/i);
+      ledger.saleTypeColumn = guess(columns, /тип\s*продаж/i);
+    }
     return { field: field.key, ledger, replace: true };
   }
   if (field.kind === "terms") {
@@ -494,6 +502,7 @@ export function BindingEditor({
                         <LedgerEditor
                           ledger={selected.ledger}
                           payments={f.key === "dealer_payments"}
+                          shipments={f.key === "dealer_shipments"}
                           columns={columns}
                           onChange={(ledger) => update(f.key, (x) => ({ ...x, ledger }))}
                         />
@@ -891,8 +900,23 @@ function PnlEditor({
   );
 }
 
-/** Реестр (оплаты, расходы): дата, контрагент, сумма, кошелёк или статья, отбор по категории, комментарий; лист копируется целиком. */
-function LedgerEditor({ ledger, payments, columns, onChange }: { ledger: LedgerMapping; payments: boolean; columns: Column[]; onChange: (l: LedgerMapping) => void }) {
+/**
+ * Реестр (оплаты, расходы): дата, контрагент, сумма, кошелёк или статья, отбор по категории, комментарий; лист копируется целиком. У отгрузок ГП
+ * ещё вес, артикул, товар и тип продажи — для «Сверки с Linko» в «Первичке».
+ */
+function LedgerEditor({
+  ledger,
+  payments,
+  shipments = false,
+  columns,
+  onChange,
+}: {
+  ledger: LedgerMapping;
+  payments: boolean;
+  shipments?: boolean;
+  columns: Column[];
+  onChange: (l: LedgerMapping) => void;
+}) {
   const t = useT();
   const set = (p: Partial<LedgerMapping>) => onChange({ ...ledger, ...p });
   return (
@@ -941,6 +965,31 @@ function LedgerEditor({ ledger, payments, columns, onChange }: { ledger: LedgerM
           <input type="date" value={ledger.dateFrom ?? ""} onChange={(e) => set({ dateFrom: e.target.value || null })} className={input} />
         </div>
       </div>
+      {shipments && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div>
+              <label className={label}>{t("Вес, кг")}</label>
+              <ColumnSelect value={ledger.kgColumn ?? null} columns={columns} onChange={(v) => set({ kgColumn: v })} empty={t("— «Вес всего» —")} />
+            </div>
+            <div>
+              <label className={label}>{t("Артикул")}</label>
+              <ColumnSelect value={ledger.productColumn ?? null} columns={columns} onChange={(v) => set({ productColumn: v })} empty={t("— «Артикул/Товар» —")} />
+            </div>
+            <div>
+              <label className={label}>{t("Товар")}</label>
+              <ColumnSelect value={ledger.productNameColumn ?? null} columns={columns} onChange={(v) => set({ productNameColumn: v })} empty={t("— «Наименование Товара» —")} />
+            </div>
+            <div>
+              <label className={label}>{t("Тип продажи (экспорт не входит)")}</label>
+              <ColumnSelect value={ledger.saleTypeColumn ?? null} columns={columns} onChange={(v) => set({ saleTypeColumn: v })} empty={t("— «Тип продаж» —")} />
+            </div>
+          </div>
+          <p className="text-xs text-ink-3">
+            {t("Вес и артикул нужны «Сверке с Linko» в «Первичке → Республика». Не выбраны — берутся столбцы с заголовками в скобках, если они есть в листе.")}
+          </p>
+        </>
+      )}
       <p className="text-xs text-ink-3">
         {t("Лист копируется целиком при каждой синхронизации. Строки раньше «Строки с даты» не берутся — например, остатки на начало, записанные в реестр расходом.")}
       </p>

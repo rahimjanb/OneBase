@@ -3,7 +3,7 @@
 import { avatarUrl } from "@/lib/hr-dialogs";
 import { Avatar } from "../dialogs/parts";
 import { QualificationCard } from "../QualificationCard";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ExternalLink, History, Info, ListChecks, MessageSquare, MessagesSquare, Pencil, Trash2, UserRound, X } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
 import { Composer, Feed, type ChatActions } from "@/components/recruitment/dialogs/ChatPane";
@@ -68,17 +68,25 @@ export function KanbanPanel({
   const [detail, setDetail] = useState<KanbanDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const shown = useRef(id);
   const load = useCallback(async () => {
     try {
-      setDetail(await kanbanApi.card(id));
+      const next = await kanbanApi.card(id);
+      if (shown.current !== id) return; // пока грузилось, открыли другую карточку
+      setDetail(next);
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (shown.current === id) setError((e as Error).message);
     }
   }, [id]);
 
+  // Другая карточка — заглушка до загрузки. Обновление той же (отправили сообщение, сменили этап) — на месте: вкладки не пересоздаются,
+  // в «Переписке» остаются прокрутка, набранный текст и фокус поля.
   useEffect(() => {
+    shown.current = id;
     setDetail(null);
+  }, [id]);
+  useEffect(() => {
     void load();
   }, [load, reloadKey]);
 
@@ -290,17 +298,24 @@ const feedbackResult = (r: string) => ({ Passed: "прошёл", Rejected: "не
 
 function ChatTab({ detail, onChanged }: { detail: KanbanDetail; onChanged: () => void }) {
   const t = useT();
-  const [dialogId, setDialogId] = useState(detail.dialogs[0]?.id ?? null);
+  // Выбранный в списке диалог; пока не выбран (или пропал) — первый. Карточка обновляется на месте, и диалог, появившийся позже, подхватится.
+  const [picked, setPicked] = useState<string | null>(null);
+  const dialogId = detail.dialogs.some((x) => x.id === picked) ? picked : (detail.dialogs[0]?.id ?? null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [loading, setLoading] = useState(false);
   const { busy, error, run } = useAction();
   const current = detail.dialogs.find((x) => x.id === dialogId);
+  const wanted = useRef(dialogId);
+  useEffect(() => {
+    wanted.current = dialogId;
+  }, [dialogId]);
 
   const load = useCallback(async () => {
     if (!dialogId) return;
     setLoading(true);
     try {
-      setDialog(await dialogsApi.get(dialogId));
+      const next = await dialogsApi.get(dialogId);
+      if (wanted.current === dialogId) setDialog(next); // ответ по прежнему диалогу, если успели переключить, не показываем
     } finally {
       setLoading(false);
     }
@@ -346,10 +361,11 @@ function ChatTab({ detail, onChanged }: { detail: KanbanDetail; onChanged: () =>
   };
 
   return (
-    <div className="flex h-full min-h-[480px] flex-col rounded-xl border border-line bg-surface">
+    // @container — поле ввода само ужимается в узкой панели (телефон), как в «Диалогах Telegram».
+    <div className="@container flex h-full min-h-[480px] flex-col rounded-xl border border-line bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-sm">
         {detail.dialogs.length > 1 && (
-          <select className={`${field} h-8 w-auto`} value={dialogId} onChange={(e) => setDialogId(e.target.value)}>
+          <select className={`${field} h-8 w-auto`} value={dialogId} onChange={(e) => setPicked(e.target.value)}>
             {detail.dialogs.map((x, i) => (
               <option key={x.id} value={x.id}>{t("Диалог {n}", { n: i + 1 })}</option>
             ))}
@@ -367,10 +383,12 @@ function ChatTab({ detail, onChanged }: { detail: KanbanDetail; onChanged: () =>
         )}
       </div>
       {error && <div className="px-3"><ErrorText error={error} /></div>}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      {/* Лента прокручивается сама (overflow-y-auto внутри Feed) — обёртка должна быть flex-колонкой, иначе лента вытягивается во всю
+          переписку, низ с последними сообщениями обрезается и прокрутки нет. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Feed dialog={dialog} loading={loading && !dialog} onRetry={(outgoing) => void actions.retry(outgoing)} />
       </div>
-      {dialog && detail.canManage && <Composer dialog={dialog} actions={actions} />}
+      {dialog && detail.canManage && <Composer key={dialog.id} dialog={dialog} actions={actions} />}
     </div>
   );
 }

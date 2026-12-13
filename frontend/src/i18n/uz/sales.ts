@@ -261,7 +261,7 @@ const dict: Dict = {
   "Показаны {shown} крупнейших из {total} по выручке прошлого месяца.": "O'tgan oy tushumi bo'yicha {total} tadan eng yirik {shown} tasi ko'rsatilgan.",
   "не ТП: в численность ТП, медианы и рейтинг не входит": "TP emas: TP soni, medianalar va reytingga kirmaydi",
   "не ТП": "TP emas",
-  "Факт ТП — продажи агента в этом регионе. Заказы — принятые в месяце, страйк — заказы ÷ выполненные визиты, как в «Полевом контроле». Флаги считаются, только если у агента за месяц не меньше 20 визитов; сравнение — с медианой региона по ТП без вакансий, с 20+ визитами. Прогноз — только у идущего месяца.": "TP fakti — agentning shu mintaqadagi sotuvi. Buyurtmalar — oy ichida qabul qilinganlar, strayk — buyurtmalar ÷ bajarilgan tashriflar, «Dala nazorati»dagidek. Belgilar agentda oyiga kamida 20 ta tashrif bo'lsagina hisoblanadi; solishtirish — bo'sh o'rinsiz, 20+ tashrifli TP lar bo'yicha mintaqa medianasi bilan. Prognoz — faqat joriy oyda.",
+  "Факт ТП — продажи агента в этом регионе. Заказы — принятые в месяце, страйк — заказы ÷ выполненные визиты, как в «Полевом контроле». Флаги считаются, только если у агента за месяц не меньше 20 визитов; сравнение — с медианой региона по ТП без вакансий, с 20+ визитами. Прогноз — только у идущего месяца. Выручка / план — план ТП по выручке из Linko; «в сумах» — в кг плана в Linko нет, только по выручке.": "TP fakti — agentning shu mintaqadagi sotuvi. Buyurtmalar — oy ichida qabul qilinganlar, strayk — buyurtmalar ÷ bajarilgan tashriflar, «Dala nazorati»dagidek. Belgilar agentda oyiga kamida 20 ta tashrif bo'lsagina hisoblanadi; solishtirish — bo'sh o'rinsiz, 20+ tashrifli TP lar bo'yicha mintaqa medianasi bilan. Prognoz — faqat joriy oyda. Tushum / reja — Linko'dagi TP tushum rejasi; «so'mda» — Linko'da kg dagi reja yo'q, faqat tushum bo'yicha.",
   "Магазин № {id}": "Do'kon № {id}",
   "база — прошлый месяц, кто пока молчит": "baza — o'tgan oy, hozircha jim turganlar",
   "Все точки прошлого месяца уже купили": "O'tgan oydagi barcha nuqtalar allaqachon xarid qildi",
@@ -1030,6 +1030,15 @@ const dict: Dict = {
   " (у закрытого месяца прогноза нет)": " (yopilgan oyda prognoz yo'q)",
   "Доля — кг категории ÷ все кг региона. План — {source}; факт — все продажи категории в регионе, выполнение = факт ÷ план. Прогноз — факт по текущему темпу на конец месяца{closed}. План АКБ категории — показатели АКБ ТП из Linko по категории («АКБ Twizos»), в итоге — сумма планов АКБ ТП. АКБ — точки с чистой покупкой; охват АКБ = АКБ категории ÷ АКБ региона. Курсивом — планы Linko на несколько категорий: «Тотал» без Могуля и Twizos и планы вида «Могуль + Шоколад»; их факт — все продажи этих категорий.":
     "Ulush — toifa kg ÷ mintaqaning barcha kg. Reja — {source}; fakt — mintaqadagi toifaning barcha savdosi, bajarilish = fakt ÷ reja. Prognoz — joriy sur'atdagi fakt oy oxiriga{closed}. Toifa AKB rejasi — Linko'dagi toifa bo'yicha TP AKB ko'rsatkichlari («АКБ Twizos»), jamida — TP AKB rejalari yig'indisi. AKB — sof xaridli nuqtalar; AKB qamrovi = toifa AKB ÷ mintaqa AKB. Kursivda — bir nechta toifaga Linko rejalari: Могуль va Twizos'siz «Тотал» va «Могуль + Шоколад» ko'rinishidagi rejalar; ularning fakti — shu toifalarning barcha savdosi.",
+  "в кг плана в Linko нет — план по выручке {sum} сум": "Linko'da kg dagi reja yo'q — tushum rejasi {sum} so'm",
+  "в сумах": "so'mda",
+  "Выручка / план": "Tushum / reja",
+  "План по выручке из Linko: {fact} из {plan} сум · цвет — по прогнозу на конец месяца, у закрытого месяца — по факту":
+    "Linko'dagi tushum rejasi: {plan} dan {fact} so'm · rang — oy oxiriga prognoz bo'yicha, yopilgan oyda — fakt bo'yicha",
+  "ещё {n} — с планом только в сумах": "yana {n} — rejasi faqat so'mda",
+  "в кг плана в Linko нет — план по выручке": "Linko'da kg dagi reja yo'q — tushum rejasi",
+  "прогноз {sum}": "prognoz {sum}",
+  "{kg} кг · в кг плана нет": "{kg} kg · kg dagi reja yo'q",
 };
 
 export default dict;

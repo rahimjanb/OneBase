@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import { AgentTabs } from "@/components/sales/AgentTabs";
 import { KpiTile, Section } from "@/components/sales/bits";
 import { SalesFrame } from "@/components/sales/SalesFrame";
 import { getT } from "@/i18n/server";
@@ -75,6 +76,7 @@ export default async function AgentDayPage({ params, searchParams }: { params: P
       sp={sp}
       aside={nav}
     >
+      <AgentTabs agentId={data.agentId} active="day" month={monthQuery} day={day} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile label={t("Визиты")} value={num(s.done)} tone={s.done > 0 ? "ink" : "bad"}>
           {t("по маршруту {done} из {planned} · вне маршрута {off}", { done: num(s.doneInPlan), planned: num(s.planned), off: num(s.offPlan) })}

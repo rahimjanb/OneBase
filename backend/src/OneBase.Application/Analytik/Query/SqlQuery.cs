@@ -260,10 +260,15 @@ public static partial class SqlGuard
     private static partial Regex Writes();
 }
 
-/// <summary>Что читает запрос по плану EXPLAIN (VERBOSE): таблицы с псевдонимами, функции и колонки по таблицам, стоимость.</summary>
+/// <summary>
+/// Что читает запрос по плану EXPLAIN (VERBOSE): таблицы с псевдонимами, функции и колонки по таблицам, стоимость. PassThrough — вывод узлов
+/// таблиц под обычным родителем, состоящий только из колонок: если это все колонки таблицы, это «физический» список PostgreSQL (строка без
+/// проекции), а не чтение колонок — что родитель берёт, видно в его выражениях.
+/// </summary>
 public sealed record SqlPlanFacts(
     IReadOnlyList<(string Schema, string Table, string Alias)> Relations, IReadOnlyList<string> Functions, IReadOnlyList<string> NodeTypes,
-    IReadOnlyList<(string Alias, IReadOnlyList<string> Texts)> ScanTexts, IReadOnlyList<string> AllTexts, double Cost);
+    IReadOnlyList<(string Alias, IReadOnlyList<string> Texts)> ScanTexts, IReadOnlyList<string> AllTexts, double Cost,
+    IReadOnlyList<(string Alias, IReadOnlyList<string> Columns)>? PassThrough = null);
 
 /// <summary>
 /// Разбор EXPLAIN (VERBOSE, FORMAT JSON): после разбора PostgreSQL имена функций и колонок нормализованы (кавычки, регистр, U&amp;-escape уже
@@ -277,6 +282,17 @@ public static partial class SqlPlanInspector
         "Node Type", "Relation Name", "Schema", "Alias", "Index Name", "Strategy", "Join Type", "Parent Relationship", "Subplan Name", "CTE Name",
         "Scan Direction", "Partial Mode", "Command", "Sort Method", "Operation", "Function Name", "Async Capable", "Inner Unique", "Parallel Aware",
         "Single Copy", "Sort Space Type", "Hash Agg Batches", "Disk Usage", "Peak Memory Usage", "Workers Planned", "Workers Launched",
+    };
+
+    /// <summary>
+    /// Родители, выражения которых PostgreSQL печатает с псевдонимом таблицы узла-ребёнка: всё, что они берут из строки, видно в их текстах.
+    /// Нет здесь границ подзапроса (Subquery Scan, CTE, Append, SetOp, Recursive Union, InitPlan/SubPlan) — там вывод узла таблицы и есть то,
+    /// что читает подзапрос, и он проверяется целиком.
+    /// </summary>
+    private static readonly HashSet<string> PassThroughParents = new(StringComparer.Ordinal)
+    {
+        "Aggregate", "Group", "Hash", "Hash Join", "Merge Join", "Nested Loop", "Sort", "Incremental Sort", "Gather", "Gather Merge", "Limit",
+        "Materialize", "Memoize", "Unique", "WindowAgg", "Result", "ProjectSet",
     };
 
     /// <summary>Функции и выражения, разрешённые в запросе: агрегаты, оконные, математика, даты, строки, массивы, JSON, приведения типов.</summary>
@@ -325,17 +341,19 @@ public static partial class SqlPlanInspector
         var functions = new List<string>();
         var nodeTypes = new List<string>();
         var scanTexts = new List<(string, IReadOnlyList<string>)>();
+        var passThrough = new List<(string, IReadOnlyList<string>)>();
         var all = new List<string>();
-        Walk(root);
+        Walk(root, null);
         return new SqlPlanFacts(relations, functions.Distinct().ToList(), nodeTypes.Distinct().ToList(), scanTexts, all,
-            root.TryGetProperty("Total Cost", out var cost) ? cost.GetDouble() : 0);
+            root.TryGetProperty("Total Cost", out var cost) ? cost.GetDouble() : 0, passThrough);
 
-        void Walk(JsonElement node)
+        void Walk(JsonElement node, string? parentType)
         {
             var texts = new List<string>();
+            var output = PassThroughOutput(node, parentType);
             foreach (var p in node.EnumerateObject())
             {
-                if (p.Name == "Plans")
+                if (p.Name == "Plans" || (p.Name == "Output" && output is not null))
                 {
                     continue;
                 }
@@ -356,6 +374,10 @@ public static partial class SqlPlanInspector
                 var alias = node.TryGetProperty("Alias", out var a) ? a.GetString() ?? rel.GetString()! : rel.GetString()!;
                 relations.Add((schema, rel.GetString()!, alias));
                 scanTexts.Add((alias, texts));
+                if (output is not null)
+                {
+                    passThrough.Add((alias, output));
+                }
             }
 
             if (node.TryGetProperty("Function Name", out var fn))
@@ -374,13 +396,55 @@ public static partial class SqlPlanInspector
 
             if (node.TryGetProperty("Plans", out var plans))
             {
+                var type = node.TryGetProperty("Node Type", out var nt) ? nt.GetString() : null;
                 foreach (var child in plans.EnumerateArray())
                 {
-                    Walk(child);
+                    Walk(child, type);
                 }
             }
         }
     }
+
+    /// <summary>
+    /// Вывод узла таблицы, который может оказаться физическим списком: узел таблицы — ребёнок «Outer»/«Inner» обычного родителя, а вывод — только
+    /// ссылки на колонки (без выражений). Иначе null — вывод проверяется как любое выражение.
+    /// </summary>
+    private static List<string>? PassThroughOutput(JsonElement node, string? parentType)
+    {
+        if (parentType is null || !PassThroughParents.Contains(parentType) || !node.TryGetProperty("Relation Name", out _)
+            || !node.TryGetProperty("Parent Relationship", out var relationship) || relationship.GetString() is not ("Outer" or "Inner")
+            || !node.TryGetProperty("Output", out var output) || output.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var columns = new List<string>();
+        foreach (var item in output.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || !BareColumn().IsMatch(item.GetString()!))
+            {
+                return null;
+            }
+
+            columns.Add(item.GetString()!);
+        }
+
+        return columns;
+    }
+
+    /// <summary>
+    /// Физический список: вывод — ровно все колонки таблицы каталога с псевдонимом узла, по одной. Такой список PostgreSQL ставит вместо
+    /// проекции, он не значит, что колонки читаются.
+    /// </summary>
+    public static bool IsPhysicalList(IReadOnlyList<string> columns, string alias, IReadOnlyCollection<string> tableColumns)
+    {
+        var refs = columns.SelectMany(ColumnRefs).ToList();
+        return refs.Count == columns.Count && refs.Count == tableColumns.Count && refs.All(r => r.Alias == alias)
+            && refs.Select(r => r.Column).ToHashSet(StringComparer.Ordinal).SetEquals(tableColumns);
+    }
+
+    [GeneratedRegex("""^(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)\.(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)$""")]
+    private static partial Regex BareColumn();
 
     private static void Collect(JsonElement value, List<string> into)
     {
@@ -577,6 +641,25 @@ public sealed class SqlQueryService(
 
             tables.Add(table);
             byAlias[alias] = table;
+        }
+
+        // Вывод узла таблицы под обычным родителем: физический список (все колонки таблицы) пропускается — что берёт родитель, проверено в его
+        // выражениях ниже; любой другой вывод проверяется как прежде.
+        foreach (var (alias, columns) in facts.PassThrough ?? [])
+        {
+            if (!byAlias.TryGetValue(alias, out var table)
+                || SqlPlanInspector.IsPhysicalList(columns, alias, table.Columns.Select(c => c.Name).ToList()))
+            {
+                continue;
+            }
+
+            foreach (var (refAlias, column) in columns.SelectMany(SqlPlanInspector.ColumnRefs))
+            {
+                if (refAlias is null || refAlias == alias)
+                {
+                    Guard(table, column);
+                }
+            }
         }
 
         // Скрытые колонки: в выражениях узла таблицы (там колонки бывают и без псевдонима) и в любых выражениях плана с псевдонимом таблицы.

@@ -46,7 +46,7 @@ public sealed record CandidateQualificationView(Guid CandidateId, IReadOnlyList<
 /// Факты первичного отбора: запись из ответа AI-рекрутера (только ключи из списка квалификации; о человеке — на кандидата, по вакансии —
 /// на заявку), из разбора резюме (не перекрывают сказанное кандидатом), проверка квалификации заявки перед приглашением, резюме из переписки.
 /// </summary>
-public sealed class QualificationService(IAppDbContext db, TimeProvider clock)
+public sealed class QualificationService(IAppDbContext db, TimeProvider clock, VacancyRegions regions)
 {
     public const int MaxValue = 1000;
 
@@ -90,7 +90,7 @@ public sealed class QualificationService(IAppDbContext db, TimeProvider clock)
         var hasResume = await db.CandidateResumes.AsNoTracking()
             .AnyAsync(r => r.CandidateId == candidate.Id && r.Status != DocumentStatus.Rejected && (r.DocumentType == null || r.DocumentType == "resume"), ct);
         return QualificationRules.Check(vacancy, person, app, Profile(candidate, hasResume, application.Source),
-            RecruitmentService.ScreeningAnswers(application.ScreeningAnswers));
+            RecruitmentService.ScreeningAnswers(application.ScreeningAnswers), (await regions.ForAsync(vacancy, ct))?.Ru);
     }
 
     public static QualificationProfile Profile(Candidate c, bool hasResume, string? applicationSource) =>

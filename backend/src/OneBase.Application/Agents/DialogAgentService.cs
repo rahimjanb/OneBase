@@ -358,7 +358,8 @@ public sealed class DialogAgentService(
         var blocked = await db.DialogAgentReplies.CountAsync(r => r.AgentId == id && r.Status == DialogReplyStatus.Blocked && r.ReviewedAt == null, ct);
         var bad = await db.DialogAgentReplies.CountAsync(r => r.AgentId == id && r.Rating == "bad", ct);
         return new AgentRepliesPage(rows.Select(r => new AgentReplyView(r.Id, r.ConversationId, r.PeerName, r.Incoming, r.Action, r.Text, r.Status.ToString(), r.BlockReason,
-            r.Rating, r.Correction, r.Model, r.CreatedAt, r.ReviewedById is { } u ? names.GetValueOrDefault(u) : null, r.ReviewedAt)).ToList(), drafts, blocked, bad);
+            r.Rating, r.Correction, r.Model, r.CreatedAt, r.ReviewedById is { } u ? names.GetValueOrDefault(u) : null, r.ReviewedAt, r.Phase, r.Reason, r.Basis)).ToList(),
+            drafts, blocked, bad);
     }
 
     /// <summary>Черновик или остановленный ответ — отправить (с правкой сотрудника или как есть).</summary>

@@ -29,13 +29,16 @@ public sealed record AgentReplyDraft(
     int InputTokens = 0,
     int OutputTokens = 0,
     Guid? CandidateId = null,
-    Guid? InterviewId = null);
+    Guid? InterviewId = null,
+    string? Phase = null,
+    string? Reason = null,
+    string? Basis = null);
 
 public sealed record DeliveryResult(Guid ReplyId, DialogReplyStatus Status, string? BlockReason, IReadOnlyList<string> Parts);
 
 /// <summary>
 /// Доставка ответов ИИ-агентов: ограничения (запрещённые фразы, длина, без разметки) → черновик на проверку (режим «С проверкой») или очередь
-/// исходящих — сразу, без паузы и «печатает…», в любое время; части ответа (1–3 сообщения) уходят одна за другой. Новое сообщение собеседника
+/// исходящих — сразу, без паузы и «печатает…», в любое время; части ответа (1–3 сообщения, у AI-рекрутера — всегда одно) уходят одна за другой. Новое сообщение собеседника
 /// отменяет ещё не ушедший ответ — агент ответит на всё сразу. Каждый ответ — в журнал агента.
 /// </summary>
 public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox, UserNotifier notifier, TimeProvider clock)
@@ -101,7 +104,12 @@ public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox,
         var agent = d.Agent;
         var parts = d.Template
             ? d.Messages.Select(DialogAgentRules.Plain).Where(m => m.Length > 0).ToList()
-            : DialogAgentRules.Parts(d.Messages, agent.SplitMessages, agent.MaxReplyChars);
+            : DialogAgentRules.Parts(d.Messages, DialogAgentRules.Split(agent), agent.MaxReplyChars);
+        if (parts.Count > 1 && DialogAgentRules.OneMessage(agent))
+        {
+            parts = [string.Join("\n\n", parts)]; // рекрутер — одним сообщением, и готовый текст тоже
+        }
+
         var text = string.Join("\n\n", parts);
         var reply = new DialogAgentReply
         {
@@ -119,6 +127,9 @@ public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox,
             OutputTokens = d.OutputTokens,
             CandidateId = d.CandidateId,
             InterviewId = d.InterviewId,
+            Phase = Short(d.Phase, 32),
+            Reason = Short(d.Reason, 1000),
+            Basis = Short(d.Basis, 1000),
         };
 
         // Пока модель думала, диалог мог взять сотрудник (ручной режим): ответ AI не уходит — пишет только человек.
@@ -167,10 +178,42 @@ public sealed class DialogAgentDelivery(IAppDbContext db, TelegramOutbox outbox,
         return new DeliveryResult(reply.Id, reply.Status, reply.BlockReason, parts);
     }
 
+    /// <summary>
+    /// Агент сознательно не отвечает (кандидат только подтвердил, модель решила ждать): запись в журнал без отправки — сообщение обработано,
+    /// повторно не разбирается и не засчитывается в лимит ответов.
+    /// </summary>
+    public async Task<Guid> SilentAsync(AgentReplyDraft d, CancellationToken ct)
+    {
+        var reply = new DialogAgentReply
+        {
+            AgentId = d.Agent.Id,
+            ConversationId = d.ConversationId,
+            AccountId = d.AccountId,
+            PeerId = d.PeerId,
+            PeerName = Short(d.PeerName, 200),
+            IncomingMessageId = d.IncomingMessageId,
+            Incoming = Short(d.Incoming, 2000),
+            Action = Short(d.Action, 24) ?? "wait",
+            Text = string.Empty,
+            Status = DialogReplyStatus.Silent,
+            Model = Short(d.Model, 200),
+            InputTokens = d.InputTokens,
+            OutputTokens = d.OutputTokens,
+            CandidateId = d.CandidateId,
+            InterviewId = d.InterviewId,
+            Phase = Short(d.Phase, 32),
+            Reason = Short(d.Reason, 1000),
+            Basis = Short(d.Basis, 1000),
+        };
+        db.DialogAgentReplies.Add(reply);
+        await db.SaveChangesAsync(ct);
+        return reply.Id;
+    }
+
     /// <summary>Отправить ответ из журнала (черновик одобрен или остановленный ответ исправлен сотрудником).</summary>
     public async Task SendReviewedAsync(DialogAgentReply reply, DialogAgent agent, CancellationToken ct)
     {
-        var parts = DialogAgentRules.Parts([reply.Text], agent.SplitMessages, DialogAgentRules.MaxReplyCharsLimit);
+        var parts = DialogAgentRules.Parts([reply.Text], DialogAgentRules.Split(agent), DialogAgentRules.MaxReplyCharsLimit);
         await EnqueueAsync(reply, agent, parts, ct);
     }
 

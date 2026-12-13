@@ -58,6 +58,9 @@ internal static class DialogAgentModel
             e.Property(x => x.Model).HasMaxLength(200);
             e.Property(x => x.Rating).HasMaxLength(8);
             e.Property(x => x.Correction).HasMaxLength(2000);
+            e.Property(x => x.Phase).HasMaxLength(32);
+            e.Property(x => x.Reason).HasMaxLength(1000);
+            e.Property(x => x.Basis).HasMaxLength(1000);
             e.HasOne<DialogAgent>().WithMany().HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.AgentId, x.CreatedAt });
             e.HasIndex(x => new { x.ConversationId, x.Status });

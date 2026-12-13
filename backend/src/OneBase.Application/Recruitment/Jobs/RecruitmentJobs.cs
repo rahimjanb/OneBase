@@ -34,11 +34,15 @@ public static class RecruitmentQueues
     /// <summary>Фото профиля Telegram кандидата (аватар).</summary>
     public const string Avatar = "hr.telegram.avatar";
 
-    public static readonly string[] All = [Download, Ocr, Analysis, Scoring, Scheduling, Notifications, Questions, InterviewReport, HhMatch, Voice, Avatar];
+    /// <summary>Ход AI-рекрутера по серии сообщений кандидата (пауза до конца серии, один ответ на всё).</summary>
+    public const string Turn = "hr.recruiter.turn";
+
+    public static readonly string[] All = [Turn, Download, Ocr, Analysis, Scoring, Scheduling, Notifications, Questions, InterviewReport, HhMatch, Voice, Avatar];
 
     /// <summary>Сколько заданий очереди выполняется одновременно: OCR и анализ — платные вызовы AI и память, поэтому по 2.</summary>
     public static int Concurrency(string queue) => queue switch
     {
+        Turn => 4,
         Download => 3,
         Notifications => 3,
         Scheduling => 1,
@@ -46,11 +50,22 @@ public static class RecruitmentQueues
     };
 
     /// <summary>Аренда: столько задание может идти; дольше — сервер, видимо, упал, задание берётся снова.</summary>
-    public static TimeSpan Lease(string queue) => queue is Ocr or Analysis or Scoring or Questions or InterviewReport or Voice ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(3);
+    public static TimeSpan Lease(string queue) => queue switch
+    {
+        Ocr or Analysis or Scoring or Questions or InterviewReport or Voice => TimeSpan.FromMinutes(10),
+        Turn => TimeSpan.FromMinutes(5), // модель, переписывание ответа (язык, зарплата, квалификация) — до нескольких вызовов подряд
+        _ => TimeSpan.FromMinutes(3),
+    };
 }
 
 /// <summary>Задание не выполнить и повторять бессмысленно (файл удалён в Telegram, документ повреждён) — сразу Failed.</summary>
 public sealed class RecruitmentJobFailure(string message) : Exception(message);
+
+/// <summary>Задание пока нельзя выполнять (идёт другой ход в диалоге) — снова через Delay; попыткой не считается.</summary>
+public sealed class RecruitmentJobPostponed(TimeSpan delay, string reason) : Exception(reason)
+{
+    public TimeSpan Delay { get; } = delay;
+}
 
 /// <summary>Обработчик очереди. Исключение — повтор с паузой (до MaxAttempts); RecruitmentJobFailure — сразу ошибка; OnFailedAsync — после последней.</summary>
 public interface IRecruitmentJobHandler
@@ -138,6 +153,12 @@ public sealed class RecruitmentJobQueue(IAppDbContext db, TimeProvider clock)
         return claimed;
     }
 
+    /// <summary>Вернуть выполняемое задание в очередь через delay, не считая попыткой (ждёт другой ход, расшифровку).</summary>
+    public Task PostponeAsync(long id, TimeSpan delay, CancellationToken ct) =>
+        db.RecruitmentJobs.Where(j => j.Id == id && j.Status == RecruitmentJobStatus.Running).ExecuteUpdateAsync(u => u
+            .SetProperty(j => j.Status, RecruitmentJobStatus.Pending).SetProperty(j => j.RunAfter, clock.GetUtcNow() + delay)
+            .SetProperty(j => j.LockedUntil, (DateTimeOffset?)null).SetProperty(j => j.Attempts, j => j.Attempts > 0 ? j.Attempts - 1 : 0), ct);
+
     public Task CompleteAsync(long id, CancellationToken ct) =>
         db.RecruitmentJobs.Where(j => j.Id == id).ExecuteUpdateAsync(u => u.SetProperty(j => j.Status, RecruitmentJobStatus.Done)
             .SetProperty(j => j.FinishedAt, clock.GetUtcNow()).SetProperty(j => j.LockedUntil, (DateTimeOffset?)null), ct);
@@ -194,6 +215,11 @@ public sealed class RecruitmentJobRunner(IServiceScopeFactory scopes, ILogger<Re
         {
             // остановка сервера: аренда истечёт, задание возьмут снова
         }
+        catch (RecruitmentJobPostponed postponed)
+        {
+            logger.LogDebug("Подбор: задание {Queue} #{Id} отложено на {Delay} — {Reason}", job.Queue, job.Id, postponed.Delay, postponed.Message);
+            await queue.PostponeAsync(job.Id, postponed.Delay, ct);
+        }
         catch (Exception ex)
         {
             var permanent = ex is RecruitmentJobFailure;
@@ -215,7 +241,10 @@ public sealed class RecruitmentJobRunner(IServiceScopeFactory scopes, ILogger<Re
     }
 
     /// <summary>Выполнить всё, что готово, по одному (тесты, проверка): до max заданий.</summary>
-    public async Task<int> DrainAsync(CancellationToken ct, int max = 200)
+    public Task<int> DrainAsync(CancellationToken ct, int max = 200) => DrainAsync(RecruitmentQueues.All, ct, max);
+
+    /// <summary>Выполнить только задания этих очередей (тесты: ход AI-рекрутера без фоновой обработки документов).</summary>
+    public async Task<int> DrainAsync(IReadOnlyCollection<string> queues, CancellationToken ct, int max = 200)
     {
         var done = 0;
         while (done < max)
@@ -224,7 +253,7 @@ public sealed class RecruitmentJobRunner(IServiceScopeFactory scopes, ILogger<Re
             using (var scope = scopes.CreateScope())
             {
                 var queue = scope.ServiceProvider.GetRequiredService<RecruitmentJobQueue>();
-                foreach (var name in RecruitmentQueues.All)
+                foreach (var name in queues)
                 {
                     next = (await queue.ClaimAsync(name, 1, ct)).FirstOrDefault();
                     if (next is not null)

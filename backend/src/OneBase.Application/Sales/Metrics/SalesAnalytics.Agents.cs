@@ -3,7 +3,8 @@ namespace OneBase.Application.Sales.Metrics;
 /// <summary>
 /// Карточка ТП в разделе «Агенты» — те же цифры, что в карточке агента (Agent): план ТП из Linko и выполнение по весу, прогноз (у идущего
 /// месяца), выручка и её план, АКБ и план АКБ из Linko, визиты, заказы, страйк, сумма на визит, категории, темп к своему среднему и замечания. Регион, РМ и
-/// супервайзер — по региону ТП (профиль или продажи).
+/// супервайзер — по региону ТП (профиль или продажи). RevenueForecast / RevenueForecastExecution / RevenueLevel — прогноз выручки и цвет плана по
+/// выручке: у ТП без плана в кг (Ташкент — план только в сумах) карточка показывает выполнение по выручке.
 /// </summary>
 public sealed record AgentCardRow(
     long AgentId,
@@ -35,7 +36,10 @@ public sealed record AgentCardRow(
     IReadOnlyList<AgentFlag> Flags,
     TargetLevel? ExecutionLevel,
     TargetLevel? ForecastExecutionLevel,
-    AkbPlanTile? AkbPlan = null);
+    AkbPlanTile? AkbPlan = null,
+    decimal? RevenueForecast = null,
+    decimal? RevenueForecastExecution = null,
+    TargetLevel? RevenueLevel = null);
 
 /// <summary>«Агенты»: все ТП команд регионов за месяц (и вакансии) и справочники для фильтров — РМ и регионы с ТП. Targets — цели компании.</summary>
 public sealed record AgentsView(
@@ -78,11 +82,11 @@ public sealed partial class SalesAnalytics
         var region = _regions[regionId];
         var direction = region.DirectionId is { } dirId && _directions.TryGetValue(dirId, out var dir) ? dir : null;
         var plan = SalesMath.PlanTotal(_d.Plans.Where(p => p.AgentId == id));
-        var revenuePlans = _d.RevenuePlans.Where(p => p.AgentId == id).ToList();
-        decimal? revenuePlan = revenuePlans.Count == 0 ? null : revenuePlans.Sum(p => p.PlanKg);
+        var revenuePlan = AgentRevenuePlan(id);
         var execution = SalesMath.Ratio(stats.Kg, plan);
         var forecast = ForecastOf(stats.Kg);
         var forecastExecution = forecast is null ? null : SalesMath.Ratio(forecast.Value, plan);
+        var revenueForecast = revenuePlan is null ? null : ForecastOf(stats.Revenue);
         var info = _d.Agents.GetValueOrDefault(id);
 
         return new AgentCardRow(
@@ -115,6 +119,9 @@ public sealed partial class SalesAnalytics
             FlagsOf(id),
             SalesMath.ExecutionLevelOf(execution),
             ForecastColor(forecastExecution),
-            AgentAkbPlan(id, stats.Akb));
+            AgentAkbPlan(id, stats.Akb),
+            revenueForecast,
+            revenueForecast is null ? null : SalesMath.Ratio(revenueForecast.Value, revenuePlan),
+            PlanColor(stats.Revenue, revenuePlan));
     }
 }

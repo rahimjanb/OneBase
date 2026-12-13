@@ -38,8 +38,15 @@ const sorts: { key: Sort; label: string }[] = [
   { key: "name", label: "По имени" },
 ];
 
-/** Выполнение для статуса: в идущем месяце — по прогнозу (факт к середине месяца всегда «ниже плана»), в закрытом — по факту. */
-const progressOf = (a: AgentCardRow) => a.forecastExecution ?? a.execution;
+/** План ТП только в сумах: в кг плана нет, а план по выручке в Linko есть (Ташкент) — выполнение по выручке. */
+const bySum = (a: AgentCardRow) => !a.planKg && a.revenuePlan != null;
+
+/**
+ * Выполнение для статуса: в идущем месяце — по прогнозу (факт к середине месяца всегда «ниже плана»), в закрытом — по факту; у ТП с планом
+ * только в сумах — по выручке.
+ */
+const progressOf = (a: AgentCardRow) =>
+  bySum(a) ? (a.revenueForecastExecution ?? a.revenueExecution ?? null) : (a.forecastExecution ?? a.execution);
 
 /**
  * «Критично / Риск / В норме» — как блок ТП на «Вторичке» (сервер, FlagCountsOf): действующие ТП без вакансий по худшему флагу;
@@ -56,7 +63,7 @@ const matches = (a: AgentCardRow, s: Status) =>
       : s === "below"
         ? progressOf(a) != null && progressOf(a)! < 1
         : s === "noPlan"
-          ? !a.planKg
+          ? !a.planKg && a.revenuePlan == null
           : s === "critical" || s === "risk" || s === "ok"
             ? !a.isVacancy && a.isSalesRep && worstOf(a) === s
             : s === "flags"
@@ -130,6 +137,7 @@ export function AgentsReport({
   const withPlan = team.filter((a) => a.planKg);
   const planSum = withPlan.reduce((s, a) => s + (a.planKg ?? 0), 0);
   const factSum = withPlan.reduce((s, a) => s + a.factKg, 0);
+  const sumOnly = team.filter(bySum).length;
 
   return (
     <>
@@ -217,6 +225,7 @@ export function AgentsReport({
             })}
           </>
         )}
+        {sumOnly > 0 && <> · {t("ещё {n} — с планом только в сумах", { n: num(sumOnly) })}</>}
         {!data.period.closed && <> · {t("статус «выполняют план» в идущем месяце — по прогнозу")}</>}
       </p>
 
@@ -236,8 +245,9 @@ export function AgentsReport({
 }
 
 function AgentCard({ agent: a, href, targets, t }: { agent: AgentCardRow; href: string; targets: AgentsView["targets"]; t: T }) {
-  const share = a.execution ?? 0;
-  const forecast = a.forecastExecution;
+  const sum = bySum(a);
+  const share = (sum ? a.revenueExecution : a.execution) ?? 0;
+  const forecast = sum ? (a.revenueForecastExecution ?? null) : a.forecastExecution;
   const bar = (v: number) => `${Math.min(100, Math.max(0, v * 100))}%`;
   const barTone =
     (a.forecastExecutionLevel ?? a.executionLevel) === "Good" ? "bg-ok" : (a.forecastExecutionLevel ?? a.executionLevel) === "Warning" ? "bg-warn" : "bg-bad";
@@ -276,6 +286,33 @@ function AgentCard({ agent: a, href, targets, t }: { agent: AgentCardRow; href: 
                   {t("прогноз {kg} кг", { kg: kg(a.forecastKg) })} <span className={levelClass(a.forecastExecutionLevel)}>({pct(forecast)})</span>
                 </span>
               )}
+            </div>
+          </>
+        ) : sum ? (
+          // В кг плана нет, в Linko план только в сумах (Ташкент): выполнение по выручке, цвет — сервера (идущий месяц — по прогнозу).
+          <>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-3" title={t("в кг плана в Linko нет — план по выручке")}>
+                {t("План по выручке")}
+              </span>
+              <span className={`text-xl font-semibold tabular-nums ${a.revenueLevel ? levelClass(a.revenueLevel) : "text-ink"}`}>{pct(a.revenueExecution)}</span>
+            </div>
+            <div className="relative mt-1.5 h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+              {forecast != null && <div className="absolute inset-y-0 left-0 rounded-full bg-ink-3/25" style={{ width: bar(forecast) }} />}
+              <div
+                className={`absolute inset-y-0 left-0 rounded-full ${a.revenueLevel === "Good" ? "bg-ok" : a.revenueLevel === "Warning" ? "bg-warn" : a.revenueLevel === "Bad" ? "bg-bad" : "bg-ink-3/60"}`}
+                style={{ width: bar(share) }}
+              />
+            </div>
+            <div className="mt-1.5 text-xs text-ink-2">
+              {t("{fact} из {plan} сум", { fact: money(a.revenue, t), plan: money(a.revenuePlan, t) })}
+              {forecast != null && (
+                <span className="text-ink-3">
+                  {" · "}
+                  {t("прогноз {sum}", { sum: money(a.revenueForecast, t) })} ({pct(forecast)})
+                </span>
+              )}
+              <span className="block text-ink-3">{t("{kg} кг · в кг плана нет", { kg: kg(a.factKg) })}</span>
             </div>
           </>
         ) : (

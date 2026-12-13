@@ -11,12 +11,13 @@ using OneBase.Domain.Telegram;
 namespace OneBase.Application.Recruitment.Telegram;
 
 /// <summary>
-/// Ход AI-рекрутера: новое сообщение кандидата в диалоге HR (агент — OneBase.AI). FileOutcome — что с вложением: Accepted (принято, обрабатывается),
-/// Unsupported, TooBig, Limit, VoiceFailed и VoiceEmpty (голосовое не расшифровано); null — вложения нет или оно не документ. Voice — текст хода
-/// это расшифровка голосового сообщения (полноценный ответ кандидата).
+/// Ход AI-рекрутера: новые сообщения кандидата в диалоге HR (агент — OneBase.AI). Text — текст серии по порядку (кандидат написал мысль
+/// несколькими сообщениями подряд — Messages больше 1, MessageId и At — последнего). FileOutcome — что с вложением: Accepted (принято,
+/// обрабатывается), Unsupported, TooBig, Limit, VoiceFailed и VoiceEmpty (голосовое не расшифровано); null — вложения нет или оно не документ.
+/// Voice — в тексте хода есть расшифровка голосового сообщения (полноценный ответ кандидата).
 /// </summary>
 public sealed record RecruiterTurn(Guid AccountId, long PeerId, Guid ConversationId, Guid CandidateId, int MessageId, string Text, DateTimeOffset At,
-    string? FileName = null, Guid? ResumeId = null, string? FileOutcome = null, bool Voice = false);
+    string? FileName = null, Guid? ResumeId = null, string? FileOutcome = null, bool Voice = false, int Messages = 1);
 
 /// <summary>AI-рекрутер: отвечает кандидату через очередь исходящих или передаёт диалог человеку. Без регистрации — HR отвечает сам.</summary>
 public interface IRecruiterAgent
@@ -102,7 +103,8 @@ public sealed class RecruitmentRouteClaim(IAppDbContext db) : ITelegramRouteClai
 
 /// <summary>
 /// Обработчик подразделения HR: личный чат — диалог с кандидатом (кандидат заводится или находится по подтверждённому Telegram ID, сообщение
-/// и вложение-резюме сохраняются сразу, код вакансии — отклик на неё), затем ход AI-рекрутера, если в диалоге отвечает AI. Группа и
+/// и вложение-резюме сохраняются сразу, код вакансии — отклик на неё), затем сообщение — в ход AI-рекрутера (<see cref="RecruiterTurnQueue"/>:
+/// пауза до конца серии сообщений), если в диалоге отвечает AI. Группа и
 /// канал — только лиды: пост «ищу работу» в группе-источнике или ответ на публикацию вакансии; там AI не отвечает никогда (незнакомым
 /// OneBase сам не пишет). Боты и служебный чат Telegram — пропускаются целиком.
 /// </summary>
@@ -116,7 +118,8 @@ public sealed class RecruitmentTelegramHandler(
     LanguageDetectionService languages,
     TimeProvider clock,
     ILogger<RecruitmentTelegramHandler> logger,
-    Jobs.RecruitmentJobQueue jobs) : ITelegramDepartmentHandler
+    Jobs.RecruitmentJobQueue jobs,
+    RecruiterTurnQueue turns) : ITelegramDepartmentHandler
 {
     public string Department => TelegramDepartments.Hr;
 
@@ -163,7 +166,10 @@ public sealed class RecruitmentTelegramHandler(
         }
 
         var candidateId = await CandidateAsync(conversationId, m, ct);
-        await recruitment.NoteLanguageAsync(candidateId, m.Text, ct); // язык и графика переписки — до ответа
+        if (!m.Forwarded)
+        {
+            await recruitment.NoteLanguageAsync(candidateId, m.Text, ct); // язык и графика переписки — до ответа; пересланный чужой текст — не язык кандидата
+        }
         foreach (var number in RecruitmentTelegramRules.VacancyCodes(m.Text))
         {
             var vacancyId = await db.Vacancies.AsNoTracking().Where(v => v.Number == number).Select(v => (Guid?)v.Id).FirstOrDefaultAsync(ct);
@@ -230,7 +236,7 @@ public sealed class RecruitmentTelegramHandler(
             }
         }
 
-        await SaveMessageAsync(conversationId, m, TelegramMessageDirection.In, "candidate", attachment?.FileName, resumeId, ct);
+        var savedId = await SaveMessageAsync(conversationId, m, TelegramMessageDirection.In, "candidate", attachment?.FileName, resumeId, ct);
         await recruitment.TouchCandidateAsync(candidateId, ct);
         await db.TelegramIncomingMessages.Where(x => x.AccountId == m.AccountId && x.PeerId == m.Chat.PeerId && x.MessageId == m.MessageId)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, "processed").SetProperty(x => x.Reason, "hr"), ct);
@@ -241,10 +247,11 @@ public sealed class RecruitmentTelegramHandler(
             return;
         }
 
-        if (route.AutoReply && agents.FirstOrDefault() is { } agent)
+        // Ответ AI — не сразу: сообщение дописывается в ход диалога, ход ждёт конца серии (кандидат часто пишет мысль несколькими
+        // сообщениями) и отвечает один раз на всё (RecruiterTurnJob).
+        if (route.AutoReply && agents.Any() && savedId is { } id)
         {
-            await agent.ReplyAsync(new RecruiterTurn(m.AccountId, m.Chat.PeerId, conversationId, candidateId, m.MessageId, m.Text, m.Date, attachment?.FileName, resumeId,
-                fileOutcome), ct);
+            await turns.AddAsync(conversationId, new RecruiterTurnItem(id, fileOutcome), m.Text, attachment is not null, ct);
         }
     }
 

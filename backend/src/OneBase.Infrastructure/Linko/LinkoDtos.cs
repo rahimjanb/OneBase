@@ -12,7 +12,12 @@ public sealed record LinkoCount(long Count);
 
 public sealed record LinkoRef(long Id, string? Name);
 
-public sealed record LinkoLocation(double? Lat, double? Lon);
+public sealed record LinkoLocation(double? Lat, double? Lon)
+{
+    /// <summary>Координаты, если это точка на Земле; пустые и «0, 0» (так приходит, когда телефон не определил место) — null.</summary>
+    public (double Lat, double Lon)? Point =>
+        Lat is { } lat && Lon is { } lon && !(lat == 0 && lon == 0) && Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180 ? (lat, lon) : null;
+}
 
 public sealed record LinkoMeasurement(long? Id, string? Name, bool? IsWeighted);
 
@@ -92,7 +97,8 @@ public sealed record LinkoOrderDto(
     List<LinkoOrderLineDto>? Products,
     decimal? Tm,
     DateTime? AcceptedTime = null,
-    LinkoRef? Stock = null);
+    LinkoRef? Stock = null,
+    LinkoLocation? Location = null);
 
 public sealed record LinkoReturnLineDto(
     long Id,

@@ -1,7 +1,8 @@
 import { PrimaryRepublic } from "@/components/sales/primary";
 import { SalesFrame } from "@/components/sales/SalesFrame";
 import { getT } from "@/i18n/server";
-import { apiGet } from "@/lib/server-api";
+import { apiGet, apiTry } from "@/lib/server-api";
+import type { ReconcileView } from "@/lib/sales-reconcile";
 import { date, monthLabel } from "@/lib/sales/format";
 import { apiQuery, periodQuery, withQuery, type SalesSearchParams } from "@/lib/sales/query";
 import type { PrimaryView } from "@/lib/sales/types";
@@ -11,11 +12,16 @@ export async function generateMetadata() {
   return { title: t("Первичка · Республика · Продажи") };
 }
 
-/** «Первичка → Республика»: отгрузка завода дилерам и прямым клиентам за месяц и с начала года; from/to/day/dealer — календарь отгрузок. */
+/**
+ * «Первичка → Республика»: отгрузка завода дилерам и прямым клиентам за месяц и с начала года; from/to/day/dealer — календарь отгрузок;
+ * «Сверка с Linko» — перемещения Linko против таблицы ГП за тот же месяц.
+ */
 export default async function PrimaryRepublicPage({ searchParams }: { searchParams: Promise<SalesSearchParams> }) {
   const t = await getT();
   const sp = await searchParams;
   const data = await apiGet<PrimaryView>(`/api/sales/primary${apiQuery(sp, ["from", "to", "day", "dealer"])}`, "/sales/primary/republic");
+  // «Сверка с Linko» — за месяц страницы; нет ответа (прав, сбой) — страница без блока.
+  const reconcile = await apiTry<ReconcileView>(`/api/sales/primary/reconcile?year=${data.year}&month=${data.month}`);
   const q = periodQuery(sp);
 
   return (
@@ -26,7 +32,7 @@ export default async function PrimaryRepublicPage({ searchParams }: { searchPara
       back={withQuery("/sales/primary", q)}
       sp={sp}
     >
-      <PrimaryRepublic data={data} />
+      <PrimaryRepublic data={data} reconcile={reconcile} />
     </SalesFrame>
   );
 }

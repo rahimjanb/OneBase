@@ -599,7 +599,7 @@ public static partial class SheetMapping
                 f.Plan?.RegionColumn, f.Plan?.CategoryColumn, f.Plan?.ValueColumn, f.Plan?.MonthColumn, f.Plan?.YearColumn, f.Profile?.RegionColumn,
                 f.Profile?.ValueColumn, f.Pnl?.DealerColumn, f.Pnl?.LineColumn, f.Pnl?.ValueColumn, f.Pnl?.MonthColumn, f.Pnl?.YearColumn,
                 f.Ledger?.DateColumn, f.Ledger?.DealerColumn, f.Ledger?.AmountColumn, f.Ledger?.KindColumn, f.Ledger?.CategoryColumn,
-                f.Ledger?.CommentColumn, f.Terms?.DealerColumn, f.Terms?.NormColumn, f.Terms?.OpeningColumn, f.Balance?.DealerColumn, f.Balance?.AmountColumn,
+                f.Ledger?.CommentColumn, f.Ledger?.KgColumn, f.Ledger?.ProductColumn, f.Ledger?.ProductNameColumn, f.Ledger?.SaleTypeColumn, f.Terms?.DealerColumn, f.Terms?.NormColumn, f.Terms?.OpeningColumn, f.Balance?.DealerColumn, f.Balance?.AmountColumn,
             }
             .Concat(f.Plan?.ValueColumns?.Select(c => c.Column) ?? [])
             .Where(r => !string.IsNullOrWhiteSpace(r) && DataValues.ColumnIndex(r) is null)

@@ -3,7 +3,22 @@
 
 export type AgentDayLine = { productId: number | null; product: string; qty: number; kg: number; sum: number };
 
-export type AgentDayOrder = { id: number; at: string; status: string; sum: number; kg: number; lines: AgentDayLine[] };
+/**
+ * Заказ: at — время ввода «HH:mm:ss…»; lat/lon — где был телефон ТП при оформлении (GPS Linko, не координаты точки); distanceM — от него до точки;
+ * far — дальше порога (gpsCheckMeters дня): «требует проверки».
+ */
+export type AgentDayOrder = {
+  id: number;
+  at: string;
+  status: string;
+  sum: number;
+  kg: number;
+  lines: AgentDayLine[];
+  lat?: number | null;
+  lon?: number | null;
+  distanceM?: number | null;
+  far?: boolean;
+};
 
 /** done — визит выполнен; missed — точка маршрута прошедшего дня без визита; planned — ещё впереди; no_visit — заказ без визита. */
 export type AgentDayStatus = "done" | "missed" | "planned" | "no_visit";
@@ -30,6 +45,8 @@ export type AgentDayStop = {
   lastOrderDay: string | null;
   usual: string[];
   usualNotOrdered: string[];
+  /** Все отметки выполненных визитов в эту точку за день по порядку (повторный визит — вторая отметка). */
+  marks?: string[] | null;
 };
 
 export type AgentDaySummary = {
@@ -52,6 +69,10 @@ export type AgentDaySummary = {
   medianGapMinutes: number | null;
   longestGapMinutes: number | null;
   longestGapTo: string | null;
+  /** Все отметки выполненных визитов, с повторами в той же точке. */
+  visitMarks?: number;
+  ordersWithGps?: number;
+  ordersFar?: number;
 };
 
 export type AgentDayView = {
@@ -63,6 +84,8 @@ export type AgentDayView = {
   notes: string[];
   visitsSyncedAt: string | null;
   ordersSyncedAt: string | null;
+  /** Порог «заказ оформлен далеко от точки», м. */
+  gpsCheckMeters?: number;
 };
 
 export const STOP_STATUS: Record<AgentDayStatus, { label: string; className: string }> = {
@@ -74,6 +97,9 @@ export const STOP_STATUS: Record<AgentDayStatus, { label: string; className: str
 
 /** «09:05» из «09:05:00»; нет — null. */
 export const hm = (at: string | null) => (at ? at.slice(0, 5) : null);
+
+/** «09:05:12» из «09:05:12.528942» — время Linko до секунды; нет — null. */
+export const hms = (at: string | null | undefined) => (at ? at.slice(0, 8) : null);
 
 /** Минуты по-человечески: «45 мин», «1 ч 05 мин», «2 ч». */
 export function minutes(value: number | null | undefined, t: (s: string, v?: Record<string, string | number>) => string = (s, v) => fill(s, v)): string {

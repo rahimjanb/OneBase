@@ -79,6 +79,7 @@ public class RecruitmentContactControlTests(DataManagerDb fixture) : IClassFixtu
         using var scope = fixture.Services.CreateScope();
         var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
         await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     private async Task<Guid> OpenVacancyAsync(IServiceProvider sp, RecruitmentContext hr, Guid department)
@@ -385,7 +386,7 @@ public class RecruitmentContactControlTests(DataManagerDb fixture) : IClassFixtu
         await DeliverAsync(Msg(account, 202, "Кейинроқ ёзинг", peer));
         db.ChangeTracker.Clear();
         Assert.NotNull((await db.Candidates.AsNoTracking().SingleAsync(x => x.Id == candidate)).ContactPausedUntil);
-        Assert.Contains("напишем Вам", (await TextsAsync(db, conversation))[^1]); // язык переписки закреплён русский: короткое сообщение его не меняет
+        Assert.Contains("ёзамиз", (await TextsAsync(db, conversation))[^1]); // полноценное сообщение по-узбекски — ответ на языке последнего сообщения
         fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"reply\",\"message\":\"Рады, что вернулись! Есть ли опыт работы кассиром?\"}");
         await DeliverAsync(Msg(account, 203, "Здравствуйте, я готов продолжить", peer));
         db.ChangeTracker.Clear();

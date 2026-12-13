@@ -33,6 +33,21 @@ public class SalesDealerLedgerEntry
 
     /// <summary>Ячейка таблицы: «Kassa Bank!B12».</summary>
     public string? SourceRef { get; set; }
+
+    /// <summary>
+    /// Вес строки, кг (у отгрузок ГП — «Вес всего»; возврат — со знаком минус, как сумма). null — в привязке нет столбца веса: сверка первички
+    /// с Linko по весу без него не строится.
+    /// </summary>
+    public decimal? Kg { get; set; }
+
+    /// <summary>Артикул товара как в таблице («186», «2»): сверка с Linko сравнивает товары по коду без ведущих нулей.</summary>
+    public string? ProductCode { get; set; }
+
+    /// <summary>Название товара в таблице («ВАФ РУЛ КОРА»).</summary>
+    public string? ProductName { get; set; }
+
+    /// <summary>Тип продажи в таблице («Узб», «Экс»): экспорт в сверку республики не входит.</summary>
+    public string? SaleType { get; set; }
 }
 
 /// <summary>Условия дилера из Google Sheets (лист «Ostatka»): срок оплаты в днях и остаток долга на дату — начало FIFO и акта.</summary>

@@ -184,6 +184,7 @@ public class DialogAgentTests(DataManagerDb fixture) : IClassFixture<DataManager
         var handlers = scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().ToList();
         var handler = handlers.FirstOrDefault(h => h.Department == route.Department) ?? handlers.Single(h => h.Department == TelegramDepartments.Any);
         await handler.HandleAsync(m, route, default);
+        await HrHarness.TurnsAsync(fixture);
     }
 
     /// <summary>Документы обрабатываются в фоне: выполнить очереди и перечитать карточку.</summary>

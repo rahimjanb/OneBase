@@ -388,7 +388,21 @@ export function TeamTable({ rows, query }: { rows: TeamRow[]; query: string }) {
         </span>
       ),
     },
-    { key: "plan", label: t("План ТП, кг"), align: "right", value: (r) => r.planKg, render: (r) => kg(r.planKg) },
+    {
+      key: "plan",
+      label: t("План ТП, кг"),
+      align: "right",
+      value: (r) => r.planKg,
+      // В кг плана нет, а в Linko план по выручке есть (Ташкент) — не «—», а «в сумах»: план — в колонке «Выручка / план».
+      render: (r) =>
+        r.planKg == null && r.revenuePlan != null ? (
+          <span className="whitespace-nowrap text-ink-3" title={t("в кг плана в Linko нет — план по выручке {sum} сум", { sum: money(r.revenuePlan, t) })}>
+            {t("в сумах")}
+          </span>
+        ) : (
+          kg(r.planKg)
+        ),
+    },
     { key: "fact", label: t("Факт, кг"), align: "right", value: (r) => r.factKg, render: (r) => kg(r.factKg) },
     { key: "exec", label: t("Вып."), align: "right", value: (r) => r.execution, render: (r) => <span className={levelClass(r.executionLevel)}>{pct(r.execution)}</span> },
     { key: "forecast", label: t("Прогноз, кг"), align: "right", value: (r) => r.forecastKg, render: (r) => kg(r.forecastKg) },
@@ -399,7 +413,28 @@ export function TeamTable({ rows, query }: { rows: TeamRow[]; query: string }) {
       value: (r) => r.forecastExecution,
       render: (r) => <span className={levelClass(r.forecastExecutionLevel)}>{pct(r.forecastExecution)}</span>,
     },
-    { key: "revenue", label: t("Выручка"), align: "right", value: (r) => r.revenue, render: (r) => money(r.revenue, t) },
+    {
+      key: "revenue",
+      label: t("Выручка / план"),
+      align: "right",
+      value: (r) => r.revenue,
+      // План ТП по выручке из Linko: «факт / план» и процент, цвет — сервера (идущий месяц — по прогнозу); без плана — только факт.
+      render: (r) =>
+        r.revenuePlan != null ? (
+          <span
+            className="whitespace-nowrap"
+            title={t("План по выручке из Linko: {fact} из {plan} сум · цвет — по прогнозу на конец месяца, у закрытого месяца — по факту", {
+              fact: money(r.revenue, t),
+              plan: money(r.revenuePlan, t),
+            })}
+          >
+            {money(r.revenue, t)} <span className="text-ink-3">/ {money(r.revenuePlan, t)}</span>{" "}
+            <span className={r.revenueLevel ? levelClass(r.revenueLevel) : "text-ink-3"}>{pct(r.revenueExecution)}</span>
+          </span>
+        ) : (
+          money(r.revenue, t)
+        ),
+    },
     {
       key: "akb",
       label: t("АКБ / план"),
@@ -436,7 +471,7 @@ export function TeamTable({ rows, query }: { rows: TeamRow[]; query: string }) {
       rows={rows}
       rowKey={(r) => String(r.agentId)}
       rowHref={(r) => withQuery(`/sales/agents/${r.agentId}`, query)}
-      note={t("Факт ТП — продажи агента в этом регионе. Заказы — принятые в месяце, страйк — заказы ÷ выполненные визиты, как в «Полевом контроле». Флаги считаются, только если у агента за месяц не меньше 20 визитов; сравнение — с медианой региона по ТП без вакансий, с 20+ визитами. Прогноз — только у идущего месяца.")}
+      note={t("Факт ТП — продажи агента в этом регионе. Заказы — принятые в месяце, страйк — заказы ÷ выполненные визиты, как в «Полевом контроле». Флаги считаются, только если у агента за месяц не меньше 20 визитов; сравнение — с медианой региона по ТП без вакансий, с 20+ визитами. Прогноз — только у идущего месяца. Выручка / план — план ТП по выручке из Linko; «в сумах» — в кг плана в Linko нет, только по выручке.")}
     />
   );
 }

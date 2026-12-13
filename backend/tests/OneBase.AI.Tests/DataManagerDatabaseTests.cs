@@ -310,6 +310,8 @@ public sealed class DataManagerDb : IAsyncLifetime
             ["Verifix:RetryDelaysSeconds:0"] = "0",
             ["Verifix:MaxRetryAfterSeconds"] = "0",
             ["Verifix:WorkerEnabled"] = "false",
+            // Ход AI-рекрутера — без паузы до конца серии (тесты прогоняют очередь ходов сразу; паузу проверяют отдельно).
+            [OneBase.Application.Recruitment.Telegram.RecruiterTurnOptions.BatchKey] = "0",
         }).Build();
         var services = new ServiceCollection();
         services.AddLogging();

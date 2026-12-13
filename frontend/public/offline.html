@@ -63,6 +63,10 @@
         line-height: 1.5;
         color: var(--ink-2);
       }
+      .hint {
+        margin-top: 12px;
+        font-size: 12px;
+      }
       button {
         margin-top: 20px;
         height: 44px;
@@ -85,6 +89,7 @@
       <h1>Нет соединения</h1>
       <p>Сервер OneBase сейчас недоступен или нет интернета. Данные в системе сохранены — попробуйте снова, когда появится сеть.</p>
       <button type="button" onclick="location.reload()">Повторить</button>
+      <p class="hint" id="hint" aria-live="polite">Страница откроется сама, когда связь вернётся</p>
     </main>
     <script>
       // Домен Sales Base — своя иконка и текст: открытые раньше страницы маршрута и точек доступны из кэша.
@@ -95,6 +100,54 @@
         var p = document.querySelector("p");
         if (p) p.textContent = "Нет интернета. Уже открытые страницы маршрута, задач и точек доступны из кэша — вернитесь назад. Визит начнётся, когда появится связь.";
       }
+
+      // Связь вернулась — страница открывается сама: проверка сервера при появлении сети, при возврате в приложение и по таймеру (3 с,
+      // дальше реже, до 30 с). Лёгкий запрос мимо кэша; сервер обновляется (5xx) — ждём дальше, чтобы не открыть страницу ошибки.
+      (function () {
+        var delay = 3000;
+        var timer = null;
+        var busy = false;
+        var hint = document.getElementById("hint");
+        function schedule() {
+          clearTimeout(timer);
+          timer = setTimeout(check, delay);
+          delay = Math.min(delay * 1.5, 30000);
+        }
+        function check() {
+          if (busy) return;
+          if (navigator.onLine === false) {
+            schedule();
+            return;
+          }
+          busy = true;
+          if (hint) hint.textContent = "Проверяем связь…";
+          fetch("/manifest.webmanifest?ping=" + Date.now(), { cache: "no-store", credentials: "same-origin" })
+            .then(function (response) {
+              if (response.status < 500) {
+                if (hint) hint.textContent = "Связь есть — открываем…";
+                location.reload();
+                return;
+              }
+              throw new Error("server " + response.status);
+            })
+            .catch(function () {
+              busy = false;
+              if (hint) hint.textContent = "Страница откроется сама, когда связь вернётся";
+              schedule();
+            });
+        }
+        window.addEventListener("online", function () {
+          delay = 3000;
+          check();
+        });
+        document.addEventListener("visibilitychange", function () {
+          if (document.visibilityState === "visible") {
+            delay = 3000;
+            check();
+          }
+        });
+        schedule();
+      })();
     </script>
   </body>
 </html>

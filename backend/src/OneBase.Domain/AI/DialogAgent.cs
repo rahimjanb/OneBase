@@ -169,6 +169,12 @@ public enum DialogReplyStatus
 
     /// <summary>Собеседник написал ещё до отправки — ответ заменён новым.</summary>
     Superseded,
+
+    /// <summary>
+    /// Ответа не нужно — агент сознательно промолчал: кандидат только подтвердил («Хорошо», «Спасибо») и вопросов к нему нет, модель решила
+    /// ждать (action wait). Запись журнала — сообщение считается обработанным, повторно не разбирается.
+    /// </summary>
+    Silent,
 }
 
 /// <summary>
@@ -187,7 +193,7 @@ public class DialogAgentReply : Entity
     /// <summary>Сообщение собеседника, на которое ответ.</summary>
     public string? Incoming { get; set; }
 
-    /// <summary>reply, propose_interview, handoff.</summary>
+    /// <summary>reply, propose_interview, handoff, booked, wait …</summary>
     public required string Action { get; set; }
 
     /// <summary>Текст ответа; сообщения — через пустую строку.</summary>
@@ -216,4 +222,16 @@ public class DialogAgentReply : Entity
 
     /// <summary>Предложенное собеседование (отклонённый черновик его отменяет).</summary>
     public Guid? InterviewId { get; set; }
+
+    /// <summary>
+    /// Этап диалога после ответа (AI-рекрутер): AwaitingCandidate, AwaitingClarification, AwaitingInterviewChoice, InterviewConfirmed,
+    /// HumanHandoff, ConversationClosed, DoNotContact.
+    /// </summary>
+    public string? Phase { get; set; }
+
+    /// <summary>Технический журнал: почему агент так поступил (задал вопрос, пригласил, передал HR, промолчал) — коротко, не для кандидата.</summary>
+    public string? Reason { get; set; }
+
+    /// <summary>На чём основан ответ: вакансия и её данные (регион, вилка зарплаты), язык, сколько сообщений кандидата в серии.</summary>
+    public string? Basis { get; set; }
 }

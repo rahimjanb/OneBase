@@ -63,10 +63,12 @@ public static class RecruiterTexts
         _ => location is { Length: > 0 } a ? P(l, $"В офисе, адрес: {a}", $"Ofisda, manzil: {a}", $"Офисда, манзил: {a}") : null,
     };
 
-    public static string Booked(CandidateLang l, string at, string? where) =>
+    public static string Booked(CandidateLang l, string at, string? where, string? interviewer = null) =>
         P(l, $"Отлично, собеседование назначено на {at} ({TimeZoneNote(l)}).", $"Ajoyib, suhbat {at} ga belgilandi ({TimeZoneNote(l)}).",
             $"Ажойиб, суҳбат {at} га белгиланди ({TimeZoneNote(l)}).")
         + (where is null ? string.Empty : $" {where}.")
+        + (string.IsNullOrWhiteSpace(interviewer) ? string.Empty
+            : P(l, $" Собеседование проведёт {interviewer}.", $" Suhbatni {interviewer} o'tkazadi.", $" Суҳбатни {interviewer} ўтказади."))
         + P(l, " Напомню за сутки. Если планы изменятся — напишите сюда.", " Bir kun oldin eslataman. Rejalar o'zgarsa — shu yerga yozing.",
             " Бир кун олдин эслатаман. Режалар ўзгарса — шу ерга ёзинг.");
 
@@ -221,14 +223,19 @@ public static class RecruiterTexts
 
     /// <summary>Приглашение без списка вариантов: кандидат сам называет удобный день и время, система сверяет с календарём.</summary>
     public static string InviteAskTime(CandidateLang l) => P(l,
-        "Отлично! Мы хотели бы пригласить Вас на собеседование. Подскажите, пожалуйста, когда Вам будет удобно — например, завтра в какое время?",
-        "Ajoyib! Sizni suhbatga taklif qilmoqchimiz. Ayting-chi, qachon qulay — masalan, ertaga soat nechada?",
-        "Ажойиб! Сизни суҳбатга таклиф қилмоқчимиз. Айтинг-чи, қачон қулай — масалан, эртага соат нечада?");
+        "Отлично! Приглашаем Вас на собеседование. Когда Вам было бы удобно прийти?",
+        "Ajoyib! Sizni suhbatga taklif qilamiz. Qachon kelish sizga qulay bo'ladi?",
+        "Ажойиб! Сизни суҳбатга таклиф қиламиз. Қачон келиш сизга қулай бўлади?");
 
     public static string AskTime(CandidateLang l) => P(l,
         "Подскажите, пожалуйста, в какой день и в какое время Вам удобно прийти на собеседование?",
         "Ayting-chi, suhbatga qaysi kuni va soat nechada kelish qulay?",
         "Айтинг-чи, суҳбатга қайси куни ва соат нечада келиш қулай?");
+
+    /// <summary>Два варианта времени: «вт 17.11 в 14:30 или в 15:00», в разные дни — «вт 17.11 в 17:30 или ср 18.11 в 09:00».</summary>
+    public static string Moments(CandidateLang l, DateTimeOffset a, DateTimeOffset b) => a.Date == b.Date
+        ? P(l, $"{Moment(l, a)} или в {b:HH:mm}", $"{Moment(l, a)} yoki {b:HH:mm}", $"{Moment(l, a)} ёки {b:HH:mm}")
+        : P(l, $"{Moment(l, a)} или {Moment(l, b)}", $"{Moment(l, a)} yoki {Moment(l, b)}", $"{Moment(l, a)} ёки {Moment(l, b)}");
 
     /// <summary>Время собеседования для кандидата: «пт 12.12 в 14:30».</summary>
     public static string Moment(CandidateLang l, DateTimeOffset local) =>
@@ -239,7 +246,7 @@ public static class RecruiterTexts
     /// Названное время не подходит — почему (busy — занято другим собеседованием, hours — вне часов собеседований, day_off — нерабочий день,
     /// soon — слишком скоро или уже прошло) и ближайшее свободное время с вопросом «удобно?».
     /// </summary>
-    public static string SlotAlternative(CandidateLang l, string reason, string? asked, string alternative, TimeOnly dayStart, TimeOnly dayEnd)
+    public static string SlotAlternative(CandidateLang l, string reason, string? asked, string alternative, TimeOnly dayStart, TimeOnly dayEnd, bool two = false)
     {
         var head = reason switch
         {
@@ -252,8 +259,11 @@ public static class RecruiterTexts
             "day_off" => P(l, "В этот день собеседований нет.", "Bu kuni suhbatlar o'tkazilmaydi.", "Бу куни суҳбатлар ўтказилмайди."),
             _ => P(l, "На это время записаться уже не получится.", "Bu vaqtga yozilib bo'lmaydi.", "Бу вақтга ёзилиб бўлмайди."),
         };
-        var offer = P(l, $"Могу предложить Вам {alternative}. Вам будет удобно?", $"Sizga {alternative} ni taklif qila olaman. Qulaymi?",
-            $"Сизга {alternative} ни таклиф қила оламан. Қулайми?");
+        var offer = two
+            ? P(l, $"Могу предложить Вам {alternative}. Какое время Вам удобнее?", $"Sizga {alternative} ni taklif qila olaman. Qaysi vaqt qulayroq?",
+                $"Сизга {alternative} ни таклиф қила оламан. Қайси вақт қулайроқ?")
+            : P(l, $"Могу предложить Вам {alternative}. Вам будет удобно?", $"Sizga {alternative} ni taklif qila olaman. Qulaymi?",
+                $"Сизга {alternative} ни таклиф қила оламан. Қулайми?");
         return head.Length == 0 ? offer : head + " " + offer;
     }
 
@@ -288,8 +298,11 @@ public static class RecruiterTexts
             "Олдинги ишингизда қандай вазифаларни бажаргансиз?"),
         "reason_for_leaving" => P(l, "Почему Вы ушли с прошлого места работы?", "Oldingi ish joyingizdan nima uchun ketgansiz?",
             "Олдинги иш жойингиздан нима учун кетгансиз?"),
-        "region_ok" => P(l, $"Работа — в {city ?? "регионе вакансии"}. Вам там удобно работать?", $"Ish — {city ?? "vakansiya hududida"}. Sizga u yerda ishlash qulaymi?",
-            $"Иш — {city ?? "вакансия ҳудудида"}. Сизга у ерда ишлаш қулайми?"),
+        "region_ok" => city is null
+            ? P(l, "Работа — в регионе вакансии. Вам там удобно работать?", "Ish — vakansiya hududida. Sizga u yerda ishlash qulaymi?",
+                "Иш — вакансия ҳудудида. Сизга у ерда ишлаш қулайми?")
+            : P(l, $"Регион работы — {city}. Вам там удобно работать?", $"Ish hududi — {city}. Sizga u yerda ishlash qulaymi?",
+                $"Иш ҳудуди — {city}. Сизга у ерда ишлаш қулайми?"),
         "commute" => P(l, "Есть ли у Вас возможность добираться до места работы?", "Ish joyiga borib kelish imkoniyatingiz bormi?",
             "Иш жойига бориб келиш имкониятингиз борми?"),
         "field_visits" => P(l, "Готовы ли Вы каждый день посещать торговые точки на своей территории?",

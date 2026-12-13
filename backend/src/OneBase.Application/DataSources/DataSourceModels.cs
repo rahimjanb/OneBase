@@ -119,6 +119,9 @@ public sealed record ProfileFieldMapping(string RegionColumn, string ValueColumn
 /// Реестр (оплаты, расходы): дата, контрагент, сумма; Kind — кошелёк («Нақд», банк) или статья; Category и Categories — отбор строк по
 /// началу категории («101» — поступления от дилеров), пусто — все строки; Comment — комментарий; DateFrom — строки раньше этой даты не берутся
 /// (остатки на начало, записанные в реестр расходом).
+/// Отгрузки ГП, для сверки первички с Linko: Kg — вес строки («Вес всего»), Product — артикул («Артикул/Товар»), ProductName — товар
+/// («Наименование Товара»), SaleType — тип продажи («Тип продаж»: «Экс» — экспорт). Не заданы — берутся столбцы с этими заголовками, если они
+/// есть в листе (LedgerColumns): привязка, сохранённая до сверки, получает вес без правки.
 /// </summary>
 public sealed record LedgerFieldMapping(
     string DateColumn,
@@ -128,7 +131,20 @@ public sealed record LedgerFieldMapping(
     string? CategoryColumn = null,
     IReadOnlyList<string>? Categories = null,
     string? CommentColumn = null,
-    DateOnly? DateFrom = null);
+    DateOnly? DateFrom = null,
+    string? KgColumn = null,
+    string? ProductColumn = null,
+    string? ProductNameColumn = null,
+    string? SaleTypeColumn = null);
+
+/// <summary>Столбцы отгрузок ГП по умолчанию — заголовки листа «Сотув маълумотлар Базаси», если в привязке столбцы не выбраны.</summary>
+public static class LedgerColumns
+{
+    public const string Kg = "Вес всего";
+    public const string Product = "Артикул/Товар";
+    public const string ProductName = "Наименование Товара";
+    public const string SaleType = "Тип продаж";
+}
 
 /// <summary>
 /// Остатки контрагентов на дату: столбцы контрагента и суммы; дата — DateCell (ячейка листа, «F1» — начало периода акта: лист каждый месяц

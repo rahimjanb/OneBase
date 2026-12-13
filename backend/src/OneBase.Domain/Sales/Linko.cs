@@ -101,6 +101,14 @@ public class LinkoOrder
     public string? Currency { get; set; }
     public decimal Tm { get; set; }
 
+    /// <summary>
+    /// Где был телефон ТП, когда оформлялся заказ (orders.location Linko — GPS устройства, а не координаты точки: совпадают с ними 7 заказов из
+    /// 873 за 11.12.2026; медиана — 28 м до точки, около 20% — дальше 2 км: заказ по телефону, из офиса или неточный GPS). Нет или «0, 0» — null.
+    /// </summary>
+    public double? Lat { get; set; }
+
+    public double? Lon { get; set; }
+
     public List<LinkoOrderLine> Lines { get; set; } = [];
 }
 

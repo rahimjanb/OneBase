@@ -110,7 +110,7 @@ export type AgentReply = {
   incoming: string | null;
   action: string;
   text: string;
-  status: "Sent" | "Draft" | "Approved" | "Rejected" | "Blocked" | "Superseded";
+  status: "Sent" | "Draft" | "Approved" | "Rejected" | "Blocked" | "Superseded" | "Silent";
   blockReason: string | null;
   rating: "good" | "bad" | null;
   correction: string | null;
@@ -118,6 +118,10 @@ export type AgentReply = {
   createdAt: string;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  /** Технический журнал AI-рекрутера: этап диалога после ответа, почему так ответил, на каких данных. */
+  phase: string | null;
+  reason: string | null;
+  basis: string | null;
 };
 
 export type AgentRepliesPage = { items: AgentReply[]; drafts: number; blocked: number; bad: number };
@@ -159,6 +163,7 @@ export const replyStatusLabel: Record<AgentReply["status"], string> = {
   Rejected: "Отклонён",
   Blocked: "Остановлен ограничением",
   Superseded: "Заменён новым",
+  Silent: "Без ответа",
 };
 
 export const actionLabel: Record<string, string> = {
@@ -168,6 +173,20 @@ export const actionLabel: Record<string, string> = {
   consent: "Просьба о согласии (раньше)",
   booked: "Подтверждение записи",
   error: "Ошибка формата",
+  wait: "Ждёт кандидата",
+  do_not_contact: "Запрет связи",
+};
+
+/** Этап диалога AI-рекрутера после ответа (журнал ответов). */
+export const phaseLabel: Record<string, string> = {
+  AwaitingCandidate: "Ждём кандидата",
+  AIProcessing: "AI отвечает",
+  AwaitingClarification: "Ждём ответа на вопрос",
+  AwaitingInterviewChoice: "Ждём выбора времени",
+  InterviewConfirmed: "Собеседование подтверждено",
+  HumanHandoff: "У сотрудника HR",
+  ConversationClosed: "Разговор закрыт",
+  DoNotContact: "Запрет связи",
 };
 
 const base = "agents";

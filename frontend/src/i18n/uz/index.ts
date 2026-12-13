@@ -45,9 +45,11 @@ import forecasts from "./forecasts";
 import telegramRecipients from "./telegramRecipients";
 import telegramCategoryCards from "./telegramCategoryCards";
 import salesAgentDay from "./salesAgentDay";
+import salesAgentRoute from "./salesAgentRoute";
 import salesBattle from "./salesBattle";
 import salesTajik from "./salesTajik";
 import salesShipments from "./salesShipments";
+import salesReconcile from "./salesReconcile";
 import recruitmentExtra from "./recruitmentExtra";
 import recruitmentKanban from "./recruitmentKanban";
 import recruiterAi from "./recruiterAi";
@@ -76,9 +78,11 @@ export const uz: Dict = {
   ...telegramRecipients,
   ...telegramCategoryCards,
   ...salesAgentDay,
+  ...salesAgentRoute,
   ...salesBattle,
   ...salesTajik,
   ...salesShipments,
+  ...salesReconcile,
   ...recruitmentExtra,
   ...recruitmentKanban,
   ...recruiterAi,

@@ -4,15 +4,22 @@ using OneBase.Domain.Sales;
 
 namespace OneBase.Application.DataManager;
 
-/// <summary>Регион продаж для сопоставления строк отчёта (без «Завода», «К К Мерч» и старых филиалов).</summary>
-/// <summary>Регион для сопоставления строк отчёта: название, дилер и другие имена дилера (Aliases — прежние дилеры, второй дилер склада).</summary>
-public sealed record DataRegionRef(Guid Id, string Name, string? Dealer, long BranchId, string? Supervisor = null, IReadOnlyList<string>? Aliases = null)
+/// <summary>
+/// Регион продаж для сопоставления строк отчёта (без «Завода», «К К Мерч» и старых филиалов): название, дилер, другие имена дилера
+/// (Aliases — прежние дилеры, второй дилер склада) и прежние названия филиала Linko (FormerNames — из заказов: филиал 25 до октября 2026
+/// назывался «Олмалик», теперь «AAA», и строки плана РОП за октябрь подписаны дилером «Улугбек Олмалик»).
+/// </summary>
+public sealed record DataRegionRef(Guid Id, string Name, string? Dealer, long BranchId, string? Supervisor = null, IReadOnlyList<string>? Aliases = null,
+    IReadOnlyList<string>? FormerNames = null)
 {
     /// <summary>Строка — название региона, его дилер или другое имя дилера (после DataValues.Normalize).</summary>
     public bool IsNamed(string normalized) =>
         DataValues.Normalize(Name) == normalized
         || (Dealer is { } d && DataValues.Normalize(d) == normalized)
         || (Aliases?.Any(a => DataValues.Normalize(a) == normalized) ?? false);
+
+    /// <summary>Строка — прежнее название филиала Linko (после DataValues.Normalize).</summary>
+    public bool WasNamed(string normalized) => FormerNames?.Any(n => DataValues.Normalize(n) == normalized) ?? false;
 }
 
 /// <summary>Категория отчёта: тип товара Linko, под которым хранится план, и слова, по которым её узнать.</summary>
@@ -80,6 +87,8 @@ public sealed partial class DataMatcher
     /// <summary>
     /// Регион по названию, дилеру или id филиала Linko. Ошибка — текст для администратора. Точное название или дилер — первыми: старый филиал
     /// в списке (дилер первички — «Андижон (эски) 2») берётся по своему названию; иначе «(эски)» отбрасывается — регион текущий.
+    /// Прежнее название филиала (DataRegionRef.FormerNames) — только когда по нынешним названиям, дилерам и словам регион не найден:
+    /// старое имя не делает неоднозначным то, что находится и так.
     /// </summary>
     public (DataRegionRef? Region, string? Error) Region(string text)
     {
@@ -116,14 +125,28 @@ public sealed partial class DataMatcher
         // буквами как русскими: «Ўрикзор (бозорлар)» в плане РОП — канал «Урикзор».
         var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Word).ToList();
         var partial = _regions.Where(r => words.Contains(Word(DataValues.Normalize(r.Name)))).ToList();
-        if (partial.Count == 1)
+        if (partial.Count > 1)
         {
-            return (partial[0], null);
+            return (null, $"«{text}» подходит к нескольким регионам: {string.Join(", ", partial.Select(r => r.Name))}");
         }
 
-        return partial.Count > 1
-            ? (null, $"«{text}» подходит к нескольким регионам: {string.Join(", ", partial.Select(r => r.Name))}")
-            : (null, $"регион «{text}» не найден в OneBase");
+        // Прежнее название филиала — целиком или словом: «Олмалик», «Улугбек Олмалик» — регион AAA (до октября 2026 филиал «Олмалик»).
+        if (partial.Count == 0)
+        {
+            partial = _regions.Where(r => r.WasNamed(name)).ToList();
+        }
+
+        if (partial.Count == 0)
+        {
+            partial = _regions.Where(r => r.FormerNames?.Any(n => words.Contains(Word(DataValues.Normalize(n)))) ?? false).ToList();
+        }
+
+        return partial.Count switch
+        {
+            1 => (partial[0], null),
+            > 1 => (null, $"«{text}» подходит к нескольким регионам: {string.Join(", ", partial.Select(r => r.Name))}"),
+            _ => (null, $"регион «{text}» не найден в OneBase"),
+        };
     }
 
     /// <summary>Слово названия для сравнения: без скобок и знаков по краям, ў/қ/ғ/ҳ — как у/к/г/х (узбекская кириллица в таблицах).</summary>
