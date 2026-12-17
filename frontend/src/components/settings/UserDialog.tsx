@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bot,
   BrainCircuit,
@@ -32,7 +32,8 @@ import { button, field, primary } from "@/components/ai/form";
 import { Sheet } from "@/components/field/Sheet";
 import { useT } from "@/i18n/client";
 import { bff } from "@/lib/bff";
-import { SalesRegionsPicker, isSalesRegionRole } from "./SalesRegionsPicker";
+import { SALES_REGION_ROLES, SalesAgentPicker, SalesRegionsPicker, isSalesAgentRole, isSalesRegionRole } from "./SalesRegionsPicker";
+import { SalesTeamPicker, type SalesTeamValue } from "./SalesTeamPicker";
 import { rightsWithSections, sectionPermissions, titleCase, toggleRight, type HrCandidate, type UserRow, type UsersView } from "@/lib/users";
 
 type Form = {
@@ -119,12 +120,23 @@ export function UserDialog({
   const [copied, setCopied] = useState(false);
   /** Регионы РМ / супервайзера продаж (null — ещё не загружены); уходят вместе с пользователем. */
   const [salesRegions, setSalesRegions] = useState<string[] | null>(null);
+  /** ТП Linko для роли «Торговый представитель» (null — ещё не загружен, "" — не выбран). */
+  const [salesAgent, setSalesAgent] = useState<string | null>(null);
+  /** Команда «Супервайзера продаж»: он сам в Linko и его ТП (null — ещё не загружена: сервер команду не трогает). */
+  const [salesTeam, setSalesTeam] = useState<SalesTeamValue | null>(null);
+  // Выбор ТП снимает прежнюю ошибку «Выберите ТП в Linko.»; стабильная ссылка — она в зависимостях эффекта выбора.
+  const pickSalesAgent = useCallback((id: string) => {
+    setSalesAgent(id);
+    setError(null);
+  }, []);
 
   useEffect(() => {
     if (!target) return;
     setError(null);
     setCopied(false);
     setSalesRegions(null);
+    setSalesAgent(null);
+    setSalesTeam(null);
     setForm(
       target === "new"
         ? {
@@ -224,6 +236,10 @@ export function UserDialog({
       setError(t(role.name === "РМ" ? "Выберите регионы РМ." : "Выберите регионы супервайзера."));
       return;
     }
+    if (role && isSalesAgentRole(role.name) && !isMe && !salesAgent) {
+      setError(t("Выберите ТП в Linko."));
+      return;
+    }
     if (role?.isEmployee && !form.departmentId) {
       setError(t("Выберите отдел сотрудника."));
       return;
@@ -239,6 +255,15 @@ export function UserDialog({
         hrEmployeeId: form.noVerifix ? null : (hrEmployee?.id ?? null),
         // РМ / супервайзер продаж — его регионы; свои не меняются (null — сервер не трогает охват). Другим ролям не нужны.
         salesRegionIds: role && isSalesRegionRole(role.name) && !isMe ? (salesRegions ?? []) : null,
+        // «Торговый представитель» — его ТП в Linko (охват «ТП»); «Супервайзер продаж» — он сам в Linko (его KPI), когда команда загружена.
+        salesAgentId:
+          role && isSalesAgentRole(role.name) && !isMe && salesAgent
+            ? Number(salesAgent)
+            : role?.name === SALES_REGION_ROLES.supervisor && !isMe && salesTeam?.self
+              ? Number(salesTeam.self)
+              : null,
+        // Команда СВР — отмеченные ТП ([] — все ТП его регионов); null — не загружена, сервер оставляет прежнюю.
+        salesTeamIds: role?.name === SALES_REGION_ROLES.supervisor && !isMe && salesTeam ? salesTeam.team.map(Number) : null,
       });
       if (isNew) await bff("users", { method: "POST", body });
       else if (user) await bff(`users/${user.id}`, { method: "PUT", body });
@@ -385,6 +410,11 @@ export function UserDialog({
           {role && isSalesRegionRole(role.name) && !isMe && (
             <SalesRegionsPicker key={user?.id ?? "new"} roleName={role.name} userId={user?.id ?? null} value={salesRegions} onChange={setSalesRegions} />
           )}
+          {/* «Супервайзер продаж» — ещё он сам в Linko и ТП его команды (необязательно; без отмеченных ТП — все ТП его регионов). */}
+          {role?.name === SALES_REGION_ROLES.supervisor && !isMe && (
+            <SalesTeamPicker key={`team-${user?.id ?? "new"}`} userId={user?.id ?? null} regionIds={salesRegions ?? []} value={salesTeam} onChange={setSalesTeam} />
+          )}
+          {role && isSalesAgentRole(role.name) && !isMe && <SalesAgentPicker key={user?.id ?? "new"} userId={user?.id ?? null} value={salesAgent} onChange={pickSalesAgent} />}
           {role && !role.departmentId && (data.departments?.length ?? 0) > 0 && (
             <Field label={t("Отдел")} required={role.isEmployee} hint={role.isEmployee ? t("По отделу сотрудник видит задачи и файлы отдела") : undefined}>
               <select className={field} value={form.departmentId} onChange={(e) => set("departmentId", e.target.value)} disabled={isMe}>

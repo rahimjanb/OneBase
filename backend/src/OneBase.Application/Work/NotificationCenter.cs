@@ -40,7 +40,7 @@ public static class NotificationCatalog
         UserNotificationKind.TaskSuggestion => ("ai_insight", Ai),
         UserNotificationKind.AiBudget => ("ai_budget", Ai),
         UserNotificationKind.AgentAlert => ("ai_insight", Ai),
-        UserNotificationKind.MonthPlanMissing => ("sales_alert", Sales),
+        UserNotificationKind.MonthPlanMissing or UserNotificationKind.WorkTime => ("sales_alert", Sales),
         UserNotificationKind.DataSyncProblem => ("system", System),
         _ => ("system", System),
     };
@@ -57,6 +57,7 @@ public static class NotificationCatalog
     {
         UserNotificationKind.TaskOverdue => "critical",
         UserNotificationKind.ProductionWaste => "warning",
+        UserNotificationKind.WorkTime when title.StartsWith("Не начал", StringComparison.Ordinal) || title.StartsWith("Ранний уход", StringComparison.Ordinal) => "warning",
         UserNotificationKind.ProductionPlan when title.StartsWith("Не выполнен план", StringComparison.Ordinal) => "warning",
         UserNotificationKind.ProductionShift when title.StartsWith("Не выполнен план смены", StringComparison.Ordinal) => "warning",
         UserNotificationKind.ProductionEvaporation when title.StartsWith("Испарение вне нормы", StringComparison.Ordinal) => "warning",

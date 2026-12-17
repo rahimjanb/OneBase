@@ -44,10 +44,15 @@ public sealed class SalesAnalytik(SalesDataLoader loader, TimeProvider clock)
     private Func<int, int, CancellationToken, Task<ISalesMonth?>> Month(HashSet<(int, int)> available) =>
         async (year, month, ct) => available.Contains((year, month)) ? new AnalyticsMonth(await loader.LoadAsync(year, month, ct)) : null;
 
-    /// <summary>Продажи периода области пользователя: итог (сумма регионов области), дни и регионы.</summary>
+    /// <summary>
+    /// Продажи периода области пользователя: итог (сумма регионов области), дни и регионы. Уровень agent — свой ТП или команда СВР (её ТП и он сам:
+    /// у команды AgentId нет, по нему одному были бы нули).
+    /// </summary>
     private async Task<PeriodSales?> AggregateAsync(DateOnly from, DateOnly to, AnalytikPrincipal p, HashSet<(int, int)> available, CancellationToken ct)
     {
-        var scope = p.Sales.Level == SalesRowScope.AgentLevel ? new SalesScope(Agent: p.Sales.AgentId ?? -1) : new SalesScope();
+        var scope = p.Sales.Level != SalesRowScope.AgentLevel ? new SalesScope()
+            : p.Sales.TeamIds is { } team ? new SalesScope(Agents: team)
+            : new SalesScope(Agent: p.Sales.AgentId ?? -1);
         return await SalesPeriodEngine.AggregateAsync(new DateRange(from, to), scope, Month(available), regions: true, agents: false, ct);
     }
 

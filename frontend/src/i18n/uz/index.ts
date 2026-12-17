@@ -46,10 +46,18 @@ import telegramRecipients from "./telegramRecipients";
 import telegramCategoryCards from "./telegramCategoryCards";
 import salesAgentDay from "./salesAgentDay";
 import salesAgentRoute from "./salesAgentRoute";
+import salesAgentPeriod from "./salesAgentPeriod";
 import salesBattle from "./salesBattle";
 import salesTajik from "./salesTajik";
 import salesShipments from "./salesShipments";
 import salesReconcile from "./salesReconcile";
+import salesRegionsTotal from "./salesRegionsTotal";
+import salesAgentReturns from "./salesAgentReturns";
+import salesPlanExecution from "./salesPlanExecution";
+import salesCalendarBasis from "./salesCalendarBasis";
+import salesWorkTime from "./salesWorkTime";
+import salesCategoryWeeks from "./salesCategoryWeeks";
+import salesSupervisorTeam from "./salesSupervisorTeam";
 import recruitmentExtra from "./recruitmentExtra";
 import recruitmentKanban from "./recruitmentKanban";
 import recruiterAi from "./recruiterAi";
@@ -91,10 +99,19 @@ export const uz: Dict = {
   ...telegramCategoryCards,
   ...salesAgentDay,
   ...salesAgentRoute,
+  ...salesAgentPeriod,
   ...salesBattle,
   ...salesTajik,
   ...salesShipments,
   ...salesReconcile,
+  ...salesRegionsTotal,
+  ...salesAgentReturns,
+  ...salesPlanExecution,
+  ...salesCalendarBasis,
+  ...salesWorkTime,
+  ...salesCategoryWeeks,
+  // Команда супервайзера: «Моя команда», выбор команды в окне пользователя.
+  ...salesSupervisorTeam,
   ...recruitmentExtra,
   ...recruitmentKanban,
   ...recruiterAi,

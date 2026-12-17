@@ -90,7 +90,11 @@ public sealed class SalesSetupController(
                 .OrderBy(t => t.Name)
                 .Select(t => new { t.Id, t.Name, t.ParentId })
                 .ToListAsync(ct),
-            Targets = await db.SalesTargets.AsNoTracking().ToDictionaryAsync(t => t.Key, t => t.Value, ct),
+            // Цели без строки в таблице (новые ключи до засева при старте) — со значением по умолчанию: форма не покажет и не сохранит 0.
+            Targets = SalesTargetKeys.Defaults
+                .Concat(await db.SalesTargets.AsNoTracking().Select(t => new KeyValuePair<string, decimal>(t.Key, t.Value)).ToListAsync(ct))
+                .GroupBy(t => t.Key)
+                .ToDictionary(g => g.Key, g => g.Last().Value),
             // Дилер и СВР, которые ведёт привязка Google Sheets: здесь они только для просмотра.
             Owners = (await ownership.OwnersAsync(ct))
                 .Where(o => o.Key is DataSourceCatalog.Dealer or DataSourceCatalog.Supervisor)
@@ -236,6 +240,22 @@ public sealed class SalesSetupController(
         if (unknown.Count > 0) return BadRequest(new { error = $"Неизвестные цели: {string.Join(", ", unknown)}" });
 
         var targets = await db.SalesTargets.ToDictionaryAsync(t => t.Key, ct);
+
+        // Пороги цвета «Выполнения плана»: в допустимых пределах, красный не выше зелёного (иначе жёлтого не было бы вовсе).
+        foreach (var key in new[] { SalesTargetKeys.PlanPaceGood, SalesTargetKeys.PlanPaceBad })
+        {
+            if (values.TryGetValue(key, out var v) && TargetPlanner.Rules.TryGetValue(key, out var rule) && (v < rule.Min || v > rule.Max))
+            {
+                return BadRequest(new { error = $"{rule.Label}: от {rule.Min * 100:0}% до {rule.Max * 100:0}%" });
+            }
+        }
+
+        decimal Merged(string key) =>
+            values.TryGetValue(key, out var v) ? v : targets.TryGetValue(key, out var t) ? t.Value : SalesTargetKeys.Defaults[key];
+        if (Merged(SalesTargetKeys.PlanPaceBad) > Merged(SalesTargetKeys.PlanPaceGood))
+        {
+            return BadRequest(new { error = "«Выполнение плана»: порог красного не может быть выше порога зелёного." });
+        }
         foreach (var (key, value) in values)
         {
             if (!targets.TryGetValue(key, out var target))

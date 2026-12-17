@@ -8,7 +8,7 @@ import { useT } from "@/i18n/client";
 import { Note, Section, levelClass } from "./bits";
 import { CopyButton, TableHead, nextSort, sortRows, toTsv, type Column } from "./DataTable";
 import { kg, money, num, pct } from "@/lib/sales/format";
-import { withQuery } from "@/lib/sales/query";
+import { queryWith, withQuery } from "@/lib/sales/query";
 import type { MonthCalendar, MonthCalendarRow, VisitCalendarRow } from "@/lib/sales/types";
 
 /** Строка продаж без региона: её имя «Без региона» — подпись сервера (переводится), у остальных строк имя — данные. */
@@ -248,6 +248,15 @@ const metrics = [
   { key: "akb", label: "АКБ" },
 ] as const;
 
+/**
+ * Основа календаря (параметр basis): «Доставлено» — продажи по дате приёмки, как было (по умолчанию, в адрес не пишется); «Заявки» —
+ * заказы, введённые ТП в этот день, кроме отменённых (сервер: SalesAnalytics.OrdersGroupCalendar / OrdersRegionCalendar).
+ */
+const bases = [
+  { key: "delivered", label: "Доставлено", title: "Продажи месяца по дню приёмки заказа, как факт «Вторички»" },
+  { key: "orders", label: "Заявки", title: "Заказы, введённые ТП в этот день, кроме отменённых" },
+] as const;
+
 /** Строка «прочие» под регионом: продажи без ТП или не ТП (офис, каналы) — подпись переводится, у ТП имя — данные. */
 const OTHER = "other";
 
@@ -279,8 +288,11 @@ export function MonthCalendarTable({
   const router = useRouter();
   const [sortByTotal, setSortByTotal] = useState(true);
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const ordered = params.get("basis") === "orders";
 
   const format = (v: number | null) => (v == null ? "·" : calendar.metric === "sum" ? money(v, t) : calendar.metric === "akb" ? num(v) : kg(v));
+  // Смена основы сохраняет показатель и категорию: таблица обновляется теми же строками, но по выбранной основе.
+  const basisHref = (basis: string) => `${pathname}?${queryWith(params.toString(), { basis: basis === "orders" ? basis : null })}`;
   const href = (metric: string, category?: number | null) => {
     const next = new URLSearchParams(params);
     next.set("metric", metric);
@@ -332,10 +344,27 @@ export function MonthCalendarTable({
     <Section
       title={t(title)}
       hint={`${t("{period} · столбец = день месяца", { period: `${String(month).padStart(2, "0")}.${year}` })}${
-        expandable ? ` · ${t("клик по региону — развернуть его ТП, → — открыть регион")}` : ""
-      }`}
+        ordered ? ` · ${t("заявки по дню ввода")}` : ""
+      }${expandable ? ` · ${t("клик по региону — развернуть его ТП, → — открыть регион")}` : ""}`}
       actions={
         <>
+          <div role="group" aria-label={t("Основа календаря")} className="flex overflow-hidden rounded-lg border border-line text-xs">
+            {bases.map((b) => {
+              const active = (b.key === "orders") === ordered;
+              return (
+                <Link
+                  key={b.key}
+                  scroll={false}
+                  href={basisHref(b.key)}
+                  aria-current={active ? "true" : undefined}
+                  title={t(b.title)}
+                  className={`px-2.5 py-1.5 ${active ? "bg-accent text-white" : "bg-surface text-ink hover:bg-muted"}`}
+                >
+                  {t(b.label)}
+                </Link>
+              );
+            })}
+          </div>
           <div className="flex overflow-hidden rounded-lg border border-line text-xs">
             {metrics.map((m) => (
               <Link
@@ -361,7 +390,7 @@ export function MonthCalendarTable({
               </option>
             ))}
           </select>
-          <CopyButton onCopy={tsv} excel={t(title)} />
+          <CopyButton onCopy={tsv} excel={ordered ? `${t(title)} — ${t("Заявки")}` : t(title)} />
         </>
       }
     >
@@ -411,7 +440,7 @@ export function MonthCalendarTable({
                             <span className="whitespace-nowrap text-[13px] font-medium text-ink">{nameOf(r)}</span>
                             {rowKind === "region" && r.id !== NO_REGION && (
                               <Link
-                                href={withQuery(`/sales/regions/${r.id}`, query)}
+                                href={withQuery(`/sales/regions/${r.id}`, ordered ? queryWith(query, { basis: "orders" }) : query)}
                                 onClick={(e) => e.stopPropagation()}
                                 aria-label={t("Открыть страницу региона")}
                                 title={t("Открыть страницу региона")}
@@ -464,9 +493,18 @@ export function MonthCalendarTable({
           "Воскресенья выделены серым столбцом, «·» — нет данных за день. Кг и деньги: сумма дней — итог месяца. АКБ в итогах — уникальные ТТ за период, а не сумма по дням.",
         )}
         {expandable &&
-          t(
-            " Под регионом — его ТП (как в «Команде ТП» региона) и «Прочие продажи» — без ТП и не ТП: кг и деньги ТП в сумме равны строке региона, АКБ — нет: точку могут обслуживать двое.",
-          )}
+          (ordered
+            ? t(
+                " Под регионом — его ТП (как в «Команде ТП» региона) и «Прочие заявки» — без ТП и не ТП: кг и деньги ТП в сумме равны строке региона, АКБ — нет: точку могут обслуживать двое.",
+              )
+            : t(
+                " Под регионом — его ТП (как в «Команде ТП» региона) и «Прочие продажи» — без ТП и не ТП: кг и деньги ТП в сумме равны строке региона, АКБ — нет: точку могут обслуживать двое.",
+              ))}
+        {ordered
+          ? t(
+              " Заявки — заказы, которые ТП ввели в этот день, кроме отменённых: доставленные, у курьера и не доставленные; возвраты не вычитаются. Поэтому итог заявок не равен продажам: не доставленные и ещё не доставленные заказы в продажи не входят, а заказ прошлого месяца, доставленный в этом, — входит в продажи этого месяца.",
+            )
+          : t(" Доставлено — продажи месяца по дню приёмки заказа (как факт «Вторички»), возвраты вычитаются в день возврата.")}
       </Note>
     </Section>
   );

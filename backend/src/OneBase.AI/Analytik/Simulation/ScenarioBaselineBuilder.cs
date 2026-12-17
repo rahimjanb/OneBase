@@ -64,7 +64,7 @@ public sealed class ScenarioBaselineBuilder(
     /// <summary>Ключ области автора снимка: разделы и область продаж — по нему проверяется, покрывают ли права другого пользователя снимок.</summary>
     public static string ScopeKey(AnalytikPrincipal p, IEnumerable<string> sections) =>
         $"{string.Join(",", sections.OrderBy(s => s, StringComparer.Ordinal))}|{p.Sales.Level}|" +
-        $"{string.Join(",", p.Sales.RegionIds.Select(r => r.ToString()).OrderBy(r => r, StringComparer.Ordinal))}|{p.Sales.AgentId}";
+        $"{string.Join(",", p.Sales.RegionIds.Select(r => r.ToString()).OrderBy(r => r, StringComparer.Ordinal))}|{p.Sales.AgentKey}";
 
     /// <summary>Разделы, которые войдут в снимок пользователя.</summary>
     public static IReadOnlyList<string> SectionsOf(AnalytikPrincipal p, bool hrAccess)
@@ -222,13 +222,14 @@ public sealed class ScenarioBaselineBuilder(
 
         if (p.Sales.Level == SalesRowScope.AgentLevel)
         {
-            // Агент — только свои продажи итогом (по товарам и регионам область агента не разложить).
+            // Агент или команда СВР — только свои продажи итогом (по товарам и регионам область агента не разложить).
             var kg = (await sales.DailyAsync("kg", from, to, p, ct)).Sum(x => x.Value);
             var revenue = (await sales.DailyAsync("revenue", from, to, p, ct)).Sum(x => x.Value);
-            notes.Add("Область — только ваши продажи: по товарам и регионам симулятор их не раскладывает, производство и сырьё от продаж не пересчитываются.");
+            var team = p.Sales.TeamIds is not null;
+            notes.Add($"Область — только {(team ? "продажи вашей команды" : "ваши продажи")}: по товарам и регионам симулятор их не раскладывает, производство и сырьё от продаж не пересчитываются.");
             return new BaselineSales(kg, revenue, 0, through, p.Sales.Description, false, null, null,
-                [new BaselineRegion("self", "Мои продажи", kg, revenue, null, 1)],
-                [new BaselineProduct(0, "Все продажи", kg, revenue, 0, null, null, [], "итог продаж агента")],
+                [new BaselineRegion("self", team ? "Продажи команды" : "Мои продажи", kg, revenue, null, 1)],
+                [new BaselineProduct(0, "Все продажи", kg, revenue, 0, null, null, [], team ? "итог продаж команды" : "итог продаж агента")],
                 [new BaselineCell(0, "self", kg, revenue)]);
         }
 

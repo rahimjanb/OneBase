@@ -24,6 +24,9 @@ public sealed record FactOrder(long Id, long AgentId, long? MarketId, DateOnly D
 /// <summary>Визит Linko: в плане (маршруте) или нет, выполнен ли, во сколько.</summary>
 public sealed record FactVisit(long AgentId, long MarketId, DateOnly Day, TimeOnly Time, bool InPlan, bool Done);
 
+/// <summary>Взятые заказы и визиты ТП за отрезок дней и когда заказы и визиты Linko последний раз обновились (ReportDataService.TakenAsync).</summary>
+public sealed record TakenFacts(IReadOnlyList<FactOrder> Orders, IReadOnlyList<FactVisit> Visits, DateTimeOffset? OrdersAsOf, DateTimeOffset? VisitsAsOf);
+
 /// <summary>План ТП на месяц из Linko (staff_balance): сумма, кг, АКБ и кг по категориям отчёта.</summary>
 public sealed record MonthPlan(decimal? Sum, decimal? Kg, decimal? Akb, IReadOnlyDictionary<string, decimal> CategoryKg);
 
@@ -163,6 +166,28 @@ public sealed class ReportDataService(IAppDbContext db, SalesDataLoader loader, 
             }
         }
 
+        var taken = await TakenAsync(agents, from, to, analytics, withPromos, ct);
+
+        return new ReportFacts
+        {
+            Categories = categories,
+            CategoryPrice = await CategoryPricesAsync(analytics, from, ct),
+            Plans = plans,
+            DailyPlans = withDailyPlans ? await dailyPlans.EnsureAsync(agents, to, DailyPlanService.Report, ct) : new Dictionary<long, DailyPlanRow>(),
+            Orders = taken.Orders,
+            Visits = taken.Visits,
+            OrdersAsOf = taken.OrdersAsOf,
+            VisitsAsOf = taken.VisitsAsOf,
+        };
+    }
+
+    /// <summary>
+    /// Работа ТП за отрезок дней: заказы, взятые им (по дню ввода, все статусы, кроме отменённых; без «Завода» и пропускаемых филиалов), с весом и
+    /// суммой по строкам и категориями отчёта (analytics — месяц, по справочнику которого товар относится к категории), визиты Linko и свежесть
+    /// заказов и визитов. Общая часть автоотчётов и «Аналитики за период» карточки ТП (AgentPeriodService).
+    /// </summary>
+    public async Task<TakenFacts> TakenAsync(IReadOnlyCollection<long> agents, DateOnly from, DateOnly to, SalesAnalytics analytics, bool withPromos, CancellationToken ct)
+    {
         var ids = agents.ToArray();
         var notTaken = LinkoMirrorSalesProvider.NotTaken;
         var orders = (await db.LinkoOrders.AsNoTracking()
@@ -199,17 +224,11 @@ public sealed class ReportDataService(IAppDbContext db, SalesDataLoader loader, 
         var states = await db.LinkoSyncStates.AsNoTracking().Where(s => s.Entity == "orders" || s.Entity == "visits")
             .ToDictionaryAsync(s => s.Entity, s => s.LastSuccessAt, ct);
 
-        return new ReportFacts
-        {
-            Categories = categories,
-            CategoryPrice = await CategoryPricesAsync(analytics, from, ct),
-            Plans = plans,
-            DailyPlans = withDailyPlans ? await dailyPlans.EnsureAsync(agents, to, DailyPlanService.Report, ct) : new Dictionary<long, DailyPlanRow>(),
-            Orders = facts,
-            Visits = visits.Select(v => new FactVisit(v.AgentId, v.MarketId, v.Day, TimeOnly.FromDateTime(v.Date), v.IsInPlan, v.Status == "done")).ToList(),
-            OrdersAsOf = states.GetValueOrDefault("orders"),
-            VisitsAsOf = states.GetValueOrDefault("visits"),
-        };
+        return new TakenFacts(
+            facts,
+            visits.Select(v => new FactVisit(v.AgentId, v.MarketId, v.Day, TimeOnly.FromDateTime(v.Date), v.IsInPlan, v.Status == "done")).ToList(),
+            states.GetValueOrDefault("orders"),
+            states.GetValueOrDefault("visits"));
     }
 
     /// <summary>Средняя цена категорий, сум/кг, по принятым заказам вторички за 30 дней до дня отчёта; кэш на день.</summary>

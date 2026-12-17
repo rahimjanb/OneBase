@@ -6,18 +6,16 @@ import { CURRENT_RELEASE, compareVersions, pluralRu, seenRelease, shouldShow, vi
 
 const ids = (access) => visibleSteps(CURRENT_RELEASE, access).map((s) => s.id);
 const all = [
-  "my-department",
-  "dismissals",
-  "production-plan",
-  "production-shifts",
-  "material-needs",
-  "raw-substitutes",
-  "output-checks",
-  "production-dashboard",
-  "production-settings",
+  "sales-worktime",
+  "plan-execution",
+  "my-team",
+  "supervisor-team",
+  "agent-period",
+  "agent-returns",
+  "category-weeks",
+  "regions-total",
+  "calendar-orders",
 ];
-// Вкладки «Производства» для тех, кто видит раздел (снабжение и склад — тоже): план, смены, замена сырья, проверка продукции, показатели.
-const production = ["production-plan", "production-shifts", "raw-substitutes", "output-checks", "production-dashboard"];
 
 test("релиз: 9 карточек, у каждой заголовок, 2–4 пункта, путь и раздел", () => {
   assert.deepEqual(CURRENT_RELEASE.steps.map((s) => s.id), all);
@@ -30,32 +28,47 @@ test("релиз: 9 карточек, у каждой заголовок, 2–4 
 });
 
 test("карточки — только разделов, открытых пользователю", () => {
-  // Релиз 17.12: «Мой отдел», заявки на увольнение (HR) и модуль производства — план, смены, потребности в сырье, замена сырья, проверка
-  // продукции, показатели, настройки производства (признак production.settings из /api/auth/me).
-  const admin = ["hr.read", "production.read", "production.plan", "procurement.read", "my.department", "production.settings"];
-  assert.deepEqual(ids({ permissions: admin }), all);
-  // Начальник производства: раздел, план и настройки; «Мой отдел» — если он руководитель отдела.
-  assert.deepEqual(ids({ permissions: ["production.read", "production.plan", "production.settings"] }), [...production, "production-settings"]);
-  assert.deepEqual(ids({ permissions: ["production.read", "production.plan", "production.settings", "my.department"] }), ["my-department", ...production, "production-settings"]);
-  // Мастер цеха без прав производства: «План» (planview), «Смены» и «Показатели» (shiftview).
-  assert.deepEqual(ids({ permissions: ["production.planview", "production.shiftview"] }), ["production-plan", "production-shifts", "production-dashboard"]);
-  // Снабжение и склад видят «Производство» и реестр потребностей.
-  assert.deepEqual(ids({ permissions: ["procurement.read"] }), ["production-plan", "production-shifts", "material-needs", "raw-substitutes", "output-checks", "production-dashboard"]);
-  assert.deepEqual(ids({ permissions: ["procurement.warehouse"] }), ["production-plan", "production-shifts", "material-needs", "raw-substitutes", "output-checks", "production-dashboard"]);
-  // Нормировщик отходов без других прав — только настройки производства.
-  assert.deepEqual(ids({ permissions: ["production.waste.norms", "production.settings"] }), ["production-settings"]);
-  // HR — заявки на увольнение; руководитель отдела — «Мой отдел».
-  assert.deepEqual(ids({ permissions: ["hr.read"] }), ["dismissals"]);
-  assert.deepEqual(ids({ permissions: ["my.department"] }), ["my-department"]);
+  // Релиз 18.12 — «Продажи»: рабочее время ТП, «Выполнение плана», «Моя команда» и команда супервайзера, аналитика за период и возвраты в
+  // карточке ТП, «Неделя к неделе», «Итого» и план на дату, календарь по заявкам.
+  const sales = ["sales.read"];
+  // Вся организация (нет охвата или охват «Организация»): всё, кроме «Моей команды»; команду супервайзера настраивает администратор пользователей.
+  assert.deepEqual(ids({ permissions: [...sales, "users.manage"] }), all.filter((id) => id !== "my-team"));
+  assert.deepEqual(ids({ permissions: [...sales, "users.manage"], salesLevel: "Organization" }), all.filter((id) => id !== "my-team"));
+  assert.deepEqual(ids({ permissions: sales }), ["sales-worktime", "plan-execution", "agent-period", "agent-returns", "category-weeks", "regions-total", "calendar-orders"]);
+  // РМ: «Выполнение плана» — его; «Моей команды» нет.
+  assert.deepEqual(ids({ permissions: [...sales, "sales.worktime"], salesLevel: "Rm" }), [
+    "sales-worktime",
+    "plan-execution",
+    "agent-period",
+    "agent-returns",
+    "category-weeks",
+    "regions-total",
+    "calendar-orders",
+  ]);
+  // Супервайзер: «Моя команда» вместо «Выполнения плана» (оно ему закрыто).
+  assert.deepEqual(ids({ permissions: [...sales, "sales.worktime"], salesLevel: "Supervisor" }), [
+    "sales-worktime",
+    "my-team",
+    "agent-period",
+    "agent-returns",
+    "category-weeks",
+    "regions-total",
+    "calendar-orders",
+  ]);
+  // ТП: своя карточка — аналитика за период, возвраты и календарь; таблиц регионов, ассортимента и рабочего времени руководителя нет.
+  assert.deepEqual(ids({ permissions: sales, salesLevel: "Agent" }), ["agent-period", "agent-returns", "calendar-orders"]);
+  // Администратор пользователей без «Продаж» — только команда супервайзера.
+  assert.deepEqual(ids({ permissions: ["users.manage"] }), ["supervisor-team"]);
   // Остальные разделы не менялись: окна нет.
-  assert.deepEqual(ids({ permissions: ["sales.read"] }), []);
+  assert.deepEqual(ids({ permissions: ["production.read", "production.plan"] }), []);
+  assert.deepEqual(ids({ permissions: ["hr.read", "my.department"] }), []);
   assert.deepEqual(ids({ permissions: ["hr.recruitment.manage"] }), []);
   assert.deepEqual(ids({ permissions: ["telegram.manage"] }), []);
   assert.deepEqual(ids({ permissions: ["analytik.use"] }), []);
   assert.deepEqual(ids({ permissions: ["work.tasks"] }), []);
   assert.deepEqual(ids({ permissions: [] }), []);
   // Никому — больше 9 карточек (столько помещается в списке слева).
-  assert.ok(ids({ permissions: admin }).length <= 9);
+  assert.ok(ids({ permissions: [...sales, "users.manage", "sales.worktime", "sales.export"] }).length <= 9);
 });
 
 test("версии: по дню, затем по номеру за день", () => {
@@ -70,16 +83,16 @@ test("версии: по дню, затем по номеру за день", ()
 
 test("показ один раз: закрыто на сервере или в браузере — нет; новым пользователям — нет", () => {
   const r = CURRENT_RELEASE;
-  assert.equal(r.version, "2026-12-17");
+  assert.equal(r.version, "2026-12-18");
   const old = "2026-10-01T09:00:00Z";
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 3), true);
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-17", createdAt: old }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-17", 3), false); // запрос не дошёл — окно не повторяется
-  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-14", createdAt: old }, "2026-12-14", 3), true); // окно 14.12 закрыто, это — нет
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-18", createdAt: old }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, "2026-12-18", 3), false); // запрос не дошёл — окно не повторяется
+  assert.equal(shouldShow(r, { whatsNewSeen: "2026-12-17", createdAt: old }, "2026-12-17", 3), true); // окно 17.12 закрыто, это — нет
   assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: old }, null, 0), false); // ни одной открытой карточки
-  // Пришёл в день релиза по Ташкенту (16.12 19:30 UTC = 17.12 00:30) — новый пользователь; накануне вечером — старый.
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-16T19:30:00Z" }, null, 3), false);
-  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-16T18:30:00Z" }, null, 3), true);
+  // Пришёл в день релиза по Ташкенту (17.12 19:30 UTC = 18.12 00:30) — новый пользователь; накануне вечером — старый.
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-17T19:30:00Z" }, null, 3), false);
+  assert.equal(shouldShow(r, { whatsNewSeen: null, createdAt: "2026-12-17T18:30:00Z" }, null, 3), true);
 });
 
 test("у каждой надписи окна и превью есть перевод на узбекский", () => {

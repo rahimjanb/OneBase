@@ -1,14 +1,16 @@
+import { notFound } from "next/navigation";
 import { AkbChart } from "@/components/sales/AkbChart";
 import { AssortmentMatrix, AssortmentRegionsTable, ProductsTable } from "@/components/sales/assortment-tables";
 import { CollapsedSections, KpiTile } from "@/components/sales/bits";
 import { kg, money, num } from "@/lib/sales/format";
 import { DataQualityNotes } from "@/components/sales/blocks";
 import { CategoryCards } from "@/components/sales/categories";
+import { CategoryWeeks } from "@/components/sales/CategoryWeeks";
 import { SalesFrame } from "@/components/sales/SalesFrame";
 import { ScopeSelect } from "@/components/sales/ScopeSelect";
 import { getT } from "@/i18n/server";
 import { apiGet, apiTry } from "@/lib/server-api";
-import { isLimited, MY_REGIONS } from "@/lib/sales/access";
+import { hasMyRegions, hasTeam, isLimited, MY_REGIONS } from "@/lib/sales/access";
 import { apiQuery, param, periodQuery, queryWith, withQuery, type SalesSearchParams } from "@/lib/sales/query";
 import { mySalesScope } from "@/lib/sales/scope-server";
 import type { AssortmentView, GroupView } from "@/lib/sales/types";
@@ -21,6 +23,8 @@ export async function generateMetadata() {
 export default async function AssortmentPage({ searchParams }: { searchParams: Promise<SalesSearchParams> }) {
   const t = await getT();
   const [sp, scope] = await Promise.all([searchParams, mySalesScope()]);
+  // СВР со своей командой: регионов целиком у него нет — «Ассортимента» по регионам тоже (сервер ответил бы 404).
+  if (hasTeam(scope)) notFound();
   // РМ и СВР страну не видят: выбор — «Все мои регионы» (по умолчанию) или один свой регион; список — со страницы «Мои регионы».
   const limited = isLimited(scope);
   const [data, republic, mine] = await Promise.all([
@@ -44,7 +48,17 @@ export default async function AssortmentPage({ searchParams }: { searchParams: P
   const scopeName = t(data.scopeName);
   const scopeLabel = data.scopeName === "Республика" ? t("республике") : data.scopeName === "Мои регионы" ? t("моих регионах") : scopeName;
   // Ссылка «подробнее»: у РМ и СВР — своя страница («Мои регионы» или свой регион), у остальных — все регионы страны.
-  const homeLabel = !limited ? t("все регионы") : scope!.home === MY_REGIONS ? t("мои регионы") : (myRegions[0]?.name ?? t("мой регион"));
+  // Главная СВР — «Моя команда», поэтому его регионы — отдельной ссылкой: «Мои регионы» или его регион.
+  const homeLabel = !limited ? t("все регионы") : hasMyRegions(scope) ? t("мои регионы") : (myRegions[0]?.name ?? t("мой регион"));
+  const homeHref = !limited
+    ? "/sales/republic"
+    : scope!.level !== "Supervisor"
+      ? scope!.home
+      : hasMyRegions(scope)
+        ? MY_REGIONS
+        : myRegions.length === 1
+          ? `/sales/regions/${myRegions[0].id}`
+          : scope!.home;
   const s = data.summary;
 
   return (
@@ -81,6 +95,8 @@ export default async function AssortmentPage({ searchParams }: { searchParams: P
         query={queryWith(q, { direction: param(sp, "direction"), region: param(sp, "region") })}
         rest={data.categoryRest}
       />
+      {/* Неделя к неделе по категориям — в том же охвате; новый месяц страницы — снова последняя полная неделя месяца. */}
+      <CategoryWeeks key={q} query={queryWith(q, { direction: param(sp, "direction"), region: param(sp, "region") })} />
       <CollapsedSections>
         <AkbChart data={data.akbMonths} />
         {data.regions.length > 0 && <AssortmentRegionsTable rows={data.regions} query={q} />}
@@ -90,7 +106,7 @@ export default async function AssortmentPage({ searchParams }: { searchParams: P
       </CollapsedSections>
       <p className="mt-4 text-xs text-ink-3">
         {t("Регион подробнее — на его странице во «Вторичке»:")}{" "}
-        <a className="text-accent hover:underline" href={withQuery(limited ? scope!.home : "/sales/republic", q)}>
+        <a className="text-accent hover:underline" href={withQuery(homeHref, q)}>
           {homeLabel}
         </a>
         .

@@ -57,6 +57,9 @@ const targetLabels: Record<string, { label: string; hint: string; percent?: bool
   revenue_per_outlet: { label: "Выручка на ТТ, сум", hint: "выручка / АКБ" },
   akb_per_agent: { label: "АКБ на агента", hint: "АКБ / ТП месяца без вакансий" },
   categories_per_outlet: { label: "Категорий на ТТ", hint: "порог «узкого ассортимента»" },
+  // «Выполнение плана»: цвет по прогнозу (факт ÷ план на дату); между порогами — жёлтый.
+  plan_pace_good: { label: "«Выполнение плана»: зелёный от", hint: "факт к плану на дату — план выполняется", percent: true },
+  plan_pace_bad: { label: "«Выполнение плана»: красный ниже", hint: "между порогами — жёлтый", percent: true },
 };
 
 export function SetupClient() {

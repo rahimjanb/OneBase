@@ -2940,4 +2940,222 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get srClear => 'Очистить';
+
+  @override
+  String get wtTitle => 'Мой рабочий график';
+
+  @override
+  String get wtTeamTitle => 'Рабочее время ТП';
+
+  @override
+  String get wtHomeTitle => 'Рабочий день';
+
+  @override
+  String wtToday(String date) {
+    return 'Сегодня, $date';
+  }
+
+  @override
+  String get wtShift => 'Смена';
+
+  @override
+  String get wtNoSchedule => 'График не назначен — обратитесь к руководителю.';
+
+  @override
+  String get wtDayOff => 'Выходной';
+
+  @override
+  String get wtDayOffOnce => 'Выходной (разово)';
+
+  @override
+  String wtHoliday(String name) {
+    return 'Праздник: $name';
+  }
+
+  @override
+  String get wtOverride => 'разовое изменение';
+
+  @override
+  String wtBreak(String time) {
+    return 'перерыв $time';
+  }
+
+  @override
+  String get wtFactStart => 'Факт. начало';
+
+  @override
+  String get wtFactEnd => 'Факт. окончание';
+
+  @override
+  String get wtLate => 'Опоздание';
+
+  @override
+  String wtLateNow(String d) {
+    return 'уже $d';
+  }
+
+  @override
+  String get wtRemaining => 'Осталось до конца смены';
+
+  @override
+  String wtMin(int n) {
+    return '$n мин';
+  }
+
+  @override
+  String wtHours(String h) {
+    return '$h ч';
+  }
+
+  @override
+  String wtHoursMin(String h, String m) {
+    return '$h ч $m мин';
+  }
+
+  @override
+  String wtTimeNote(int n) {
+    return 'Время — по Ташкенту. Опоздание — позже начала смены больше чем на $n мин.';
+  }
+
+  @override
+  String get wtOffline => 'Нет связи: показать день не получилось.';
+
+  @override
+  String get wtFactNote =>
+      'Начало дня — первый визит в Linko, окончание — последний визит (после конца смены).';
+
+  @override
+  String get wtMonth => 'Этот месяц';
+
+  @override
+  String get wtWeek => 'Мой график';
+
+  @override
+  String wtValidFrom(String date) {
+    return 'Действует с $date';
+  }
+
+  @override
+  String get wtWeekdays => 'Пн,Вт,Ср,Чт,Пт,Сб,Вс';
+
+  @override
+  String get wtLateHistory => 'История опозданий';
+
+  @override
+  String get wtNoLate => 'Опозданий за месяц нет.';
+
+  @override
+  String wtShiftFrom(String time) {
+    return 'смена с $time';
+  }
+
+  @override
+  String get wtWorkedDays => 'Отработанные дни';
+
+  @override
+  String get wtNoWorked => 'Отметок начала дня за месяц нет.';
+
+  @override
+  String get wtPlannedDays => 'Рабочих дней';
+
+  @override
+  String get wtFullDays => 'Полных дней';
+
+  @override
+  String get wtLateCount => 'Опозданий';
+
+  @override
+  String get wtEarlyCount => 'Ранних уходов';
+
+  @override
+  String get wtWorked => 'Отработано';
+
+  @override
+  String get wtAbsences => 'Отсутствий';
+
+  @override
+  String wtEarlyLeave(String d) {
+    return 'ранний уход $d';
+  }
+
+  @override
+  String wtOvertime(String d) {
+    return 'переработка $d';
+  }
+
+  @override
+  String wtLastVisit(String time) {
+    return 'последний визит $time';
+  }
+
+  @override
+  String wtArrived(String time) {
+    return 'дошло в $time';
+  }
+
+  @override
+  String get wtStNoSchedule => 'Нет графика';
+
+  @override
+  String get wtStDayOff => 'Выходной';
+
+  @override
+  String get wtStDayOffWork => 'Работа в выходной';
+
+  @override
+  String get wtStFuture => 'Впереди';
+
+  @override
+  String get wtStUpcoming => 'Смена не началась';
+
+  @override
+  String get wtStNotStarted => 'Не начал';
+
+  @override
+  String get wtStWaiting => 'Ждём данные Linko';
+
+  @override
+  String get wtStWorking => 'Работает';
+
+  @override
+  String get wtStFinished => 'Завершил';
+
+  @override
+  String get wtStNoEnd => 'Нет окончания';
+
+  @override
+  String get wtStAbsent => 'Отсутствовал';
+
+  @override
+  String get wtSrcCorrection => 'исправление';
+
+  @override
+  String get wtSrcLinko => 'визит Linko';
+
+  @override
+  String get wtAgents => 'ТП';
+
+  @override
+  String get wtWorking => 'Работают';
+
+  @override
+  String get wtFinished => 'Завершили';
+
+  @override
+  String get wtNotStarted => 'Не начали';
+
+  @override
+  String get wtLateAgents => 'Опоздали';
+
+  @override
+  String get wtAbsent => 'Отсутствуют';
+
+  @override
+  String get wtNoAgents => 'В охвате нет ТП с данными за этот день.';
+
+  @override
+  String get wtPrevDay => 'Предыдущий день';
+
+  @override
+  String get wtNextDay => 'Следующий день';
 }

@@ -455,6 +455,8 @@ public static class TargetPlanner
             [SalesTargetKeys.RevenuePerOutlet] = ("Цель: выручка на торговую точку, сум", 1m, 1_000_000_000m),
             [SalesTargetKeys.AkbPerAgent] = ("Цель: АКБ на агента, точек", 1m, 10_000m),
             [SalesTargetKeys.CategoriesPerOutlet] = ("Цель: категорий на торговую точку", 1m, 20m),
+            [SalesTargetKeys.PlanPaceGood] = ("«Выполнение плана»: зелёный от (доля плана на дату)", 0.5m, 1.5m),
+            [SalesTargetKeys.PlanPaceBad] = ("«Выполнение плана»: красный ниже (доля плана на дату)", 0.3m, 1.5m),
         };
 
     public static string Key(string target) => $"{DataEntityTypes.SalesTarget}:{target}";

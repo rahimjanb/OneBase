@@ -81,6 +81,16 @@ import {
   Trash2,
   UserMinus,
   UsersRound,
+  AlarmClock,
+  ArrowDownRight,
+  ArrowUpRight,
+  CalendarCheck,
+  ChartPie,
+  Check,
+  GitCompareArrows,
+  Sigma,
+  SquareCheckBig,
+  Undo2,
   type LucideIcon,
 } from "lucide-react";
 import { Fragment } from "react";
@@ -135,6 +145,15 @@ export const STEP_ICON: Record<WhatsNewIcon, LucideIcon> = {
   outputCheck: BadgeCheck,
   productionDashboard: ChartColumnBig,
   productionSettings: Factory,
+  workTime: AlarmClock,
+  planLag: Target,
+  myTeam: UsersRound,
+  teamPicker: SquareCheckBig,
+  periodStats: ChartPie,
+  returns: Undo2,
+  weekCompare: GitCompareArrows,
+  regionsTotal: Sigma,
+  ordersCalendar: CalendarCheck,
 };
 
 /** Кольцо процента без числа — форма, а не данные. */
@@ -1275,6 +1294,246 @@ export function WhatsNewPreview({ icon, color }: { icon: WhatsNewIcon; color: Wh
             <Chip icon={Plus} tone={c.text}>{t("Новый цех")}</Chip>
             <Chip icon={Trash2} tone={c.text}>{t("Нормативы отходов")}</Chip>
           </div>
+        </Card>
+      );
+    case "workTime":
+      // Таблица дня: ТП, начало по визиту Linko (полоска) и статус дня — вовремя, опоздание, ранний уход.
+      return (
+        <Card icon={AlarmClock} color={color} title={t("Рабочее время")} badge="Linko">
+          <div className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-2 text-[11px] font-medium text-ink-3">
+            <span className="truncate">{t("ТП")}</span>
+            <span className="truncate text-right">{t("Факт. начало")}</span>
+            <span className="truncate text-right">{t("Статус")}</span>
+            {[
+              { w: "66%", label: t("Вовремя"), tone: "bg-ok/15 text-ok" },
+              { w: "54%", label: t("Опоздание"), tone: "bg-warn/15 text-warn" },
+              { w: "60%", label: t("Ранний уход"), tone: "bg-bad/15 text-bad" },
+            ].map((row) => (
+              <span key={row.label} className="contents">
+                <Line w={row.w} />
+                <Line w="40px" className="ml-auto" />
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.tone}`}>{row.label}</span>
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={MapPin} tone={c.text}>{t("Первый и последний визит")}</Chip>
+            <Chip icon={History} tone={c.text}>{t("Исправления")}</Chip>
+          </div>
+        </Card>
+      );
+    case "planLag":
+      // Регионы: факт полосой (красный — отстаёт, зелёный — опережает), вертикальная метка «план на дату», знак отклонения.
+      return (
+        <Card icon={Target} color={color} title={t("Выполнение плана")}>
+          {[
+            { w: "72%", fact: 0.56, behind: true },
+            { w: "58%", fact: 0.8, behind: false },
+            { w: "64%", fact: 0.44, behind: true },
+          ].map((row, i) => (
+            <div key={i} className="flex items-center gap-3">
+              <span className="w-[76px] shrink-0 max-md:w-[64px]">
+                <Line w={row.w} />
+              </span>
+              <span className="relative h-2 flex-1 rounded-full bg-line-strong">
+                <span aria-hidden className={`absolute inset-y-0 left-0 rounded-full ${row.behind ? "bg-bad/70" : "bg-ok/80"}`} style={{ width: `${row.fact * 100}%` }} />
+                <span aria-hidden className="absolute -top-1 h-4 w-0.5 rounded-full bg-ink-2" style={{ left: "68%" }} />
+              </span>
+              <span className={`w-4 shrink-0 text-right text-[13px] font-semibold ${row.behind ? "text-bad" : "text-ok"}`}>{row.behind ? "−" : "+"}</span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={CalendarDays} tone={c.text}>{t("Рабочие дни")}</Chip>
+            <Chip icon={TrendingUp} tone={c.text}>{t("Прогноз")}</Chip>
+          </div>
+        </Card>
+      );
+    case "myTeam":
+      // Плитки месяца команды и список ТП: кружок, имя-полоска, доля плана кольцом.
+      return (
+        <Card icon={UsersRound} color={color} title={t("Моя команда")}>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[t("План"), t("Факт"), t("АКБ")].map((label, i) => (
+              <span key={label} className="flex min-w-0 flex-col gap-1.5 rounded-[10px] bg-muted px-2.5 py-2">
+                <span className="truncate text-[11px] text-ink-3">{label}</span>
+                <Line w={`${64 - i * 8}%`} className={i === 1 ? c.dot : ""} />
+              </span>
+            ))}
+          </div>
+          {[0.82, 0.64].map((share, i) => (
+            <div key={i} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-1.5">
+              <span aria-hidden className="size-6 shrink-0 rounded-full bg-line-strong" />
+              <Line w={`${48 - i * 8}%`} />
+              <span className="ml-auto">
+                <Ring share={share} color={c.glow} />
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Award} tone={c.text}>{t("KPI супервайзера")}</Chip>
+            <Chip icon={Store} tone={c.text}>{t("Ещё не купили")}</Chip>
+          </div>
+        </Card>
+      );
+    case "teamPicker":
+      // Окно пользователя: «Супервайзер в Linko» и ТП галочками; первая строка — «все ТП региона».
+      return (
+        <Card icon={SquareCheckBig} color={color} title={t("Команда супервайзера")}>
+          <div className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+            <span className="w-[132px] shrink-0 truncate text-[12px] text-ink-2 max-md:w-[108px] max-md:text-[11px]">{t("Супервайзер в Linko")}</span>
+            <Line w="46%" />
+          </div>
+          <div className="flex flex-col gap-1.5 rounded-[10px] border border-line px-3 py-2">
+            {[
+              { label: t("Все ТП региона"), on: false },
+              { w: "52%", on: true },
+              { w: "44%", on: true },
+              { w: "58%", on: false },
+            ].map((row, i) => (
+              <span key={i} className="flex items-center gap-2.5">
+                <span aria-hidden className={`grid size-4 shrink-0 place-items-center rounded-[4px] border ${row.on ? `${c.border} ${c.soft}` : "border-line-strong"}`}>
+                  {row.on && <Check className={`size-3 ${c.text}`} />}
+                </span>
+                {row.label ? <span className="text-[12px] font-medium text-ink-2">{row.label}</span> : <Line w={row.w!} />}
+              </span>
+            ))}
+          </div>
+        </Card>
+      );
+    case "periodStats":
+      // Переключатель периода (выбран «Месяц»), три плитки и полосы категорий разной длины.
+      return (
+        <Card icon={ChartPie} color={color} title={t("Аналитика за период")}>
+          <div className="flex w-fit flex-wrap rounded-lg border border-line bg-muted p-0.5 text-[11px] font-medium">
+            {[t("Сегодня"), t("Неделя"), t("Месяц"), t("Период")].map((label, i) => (
+              <span key={label} className={`rounded-md px-2.5 py-1 ${i === 2 ? `${c.soft} ${c.text}` : "text-ink-3"}`}>{label}</span>
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {[t("Точки"), t("Объём"), t("АКБ")].map((label, i) => (
+              <span key={label} className="flex min-w-0 flex-col gap-1.5 rounded-[10px] bg-muted px-2.5 py-2">
+                <span className="truncate text-[11px] text-ink-3">{label}</span>
+                <Line w={`${60 - i * 8}%`} />
+              </span>
+            ))}
+          </div>
+          {[0.78, 0.46, 0.22].map((share, i) => (
+            <div key={i} className="flex items-center gap-3">
+              <span className="w-[64px] shrink-0">
+                <Line w={`${80 - i * 12}%`} />
+              </span>
+              <span className="relative h-1.5 flex-1 rounded-full bg-line-strong">
+                <span aria-hidden className={`absolute inset-y-0 left-0 rounded-full ${c.dot}`} style={{ width: `${share * 100}%` }} />
+              </span>
+            </div>
+          ))}
+        </Card>
+      );
+    case "returns":
+      // «Что возвращают»: товар, отгружено, возвращено и доля возврата — полосками; у одной строки доля заметная.
+      return (
+        <Card icon={Undo2} color={color} title={t("Что возвращают")}>
+          <div className="grid grid-cols-[1.3fr_1fr_1fr_auto] items-center gap-x-2 gap-y-2 text-[11px] font-medium text-ink-3">
+            <span className="truncate">{t("Продукт")}</span>
+            <span className="truncate text-right">{t("Отгружено, кг")}</span>
+            <span className="truncate text-right">{t("Возвращено, кг")}</span>
+            <span className="truncate text-right">{t("Доля возврата")}</span>
+            {[
+              { w: "72%", high: false },
+              { w: "58%", high: true },
+              { w: "66%", high: false },
+            ].map((row, i) => (
+              <span key={i} className="contents">
+                <Line w={row.w} />
+                <Line w="58%" className="ml-auto" />
+                <Line w="44%" className="ml-auto" />
+                <span aria-hidden className={`ml-auto h-3.5 w-10 rounded-full ${row.high ? "bg-warn/40" : "bg-line-strong"}`} />
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={FileText} tone={c.text}>{t("Документы возврата")}</Chip>
+            <Chip icon={Scale} tone={c.text}>{t("Отгружено − возвраты = факт")}</Chip>
+          </div>
+        </Card>
+      );
+    case "weekCompare":
+      // Категории: эта неделя и прошлая полосками, изменение стрелкой — рост зелёным, падение красным.
+      return (
+        <Card icon={GitCompareArrows} color={color} title={t("Неделя к неделе")}>
+          <div className="flex w-fit flex-wrap rounded-lg border border-line bg-muted p-0.5 text-[11px] font-medium">
+            {[t("АКБ"), t("кг"), t("Сумма"), t("Заказы")].map((label, i) => (
+              <span key={label} className={`rounded-md px-2.5 py-1 ${i === 0 ? `${c.soft} ${c.text}` : "text-ink-3"}`}>{label}</span>
+            ))}
+          </div>
+          <div className="grid grid-cols-[1.2fr_1fr_1fr_auto] items-center gap-x-2 gap-y-2 text-[11px] font-medium text-ink-3">
+            <span className="truncate">{t("Категория")}</span>
+            <span className="truncate text-right">{t("Неделя")}</span>
+            <span className="truncate text-right">{t("Прошлая")}</span>
+            <span aria-hidden className="w-6" />
+            {[
+              { w: "70%", up: true },
+              { w: "56%", up: false },
+              { w: "62%", up: true },
+            ].map((row, i) => (
+              <span key={i} className="contents">
+                <Line w={row.w} />
+                <Line w="56%" className="ml-auto" />
+                <Line w="50%" className="ml-auto opacity-60" />
+                {row.up ? <ArrowUpRight aria-hidden className="ml-auto size-4 text-ok" /> : <ArrowDownRight aria-hidden className="ml-auto size-4 text-bad" />}
+              </span>
+            ))}
+          </div>
+        </Card>
+      );
+    case "regionsTotal":
+      // Таблица регионов: план на дату и отклонение (знак цветом), внизу — выделенная строка «Итого».
+      return (
+        <Card icon={Sigma} color={color} title={t("Все регионы")}>
+          <div className="grid grid-cols-[1.2fr_1fr_auto] items-center gap-x-3 gap-y-2 text-[11px] font-medium text-ink-3">
+            <span className="truncate">{t("Регион")}</span>
+            <span className="truncate text-right">{t("План на дату")}</span>
+            <span className="truncate text-right">{t("Отклонение")}</span>
+            {[
+              { w: "68%", behind: true },
+              { w: "54%", behind: false },
+              { w: "60%", behind: true },
+            ].map((row, i) => (
+              <span key={i} className="contents">
+                <Line w={row.w} />
+                <Line w="56%" className="ml-auto" />
+                <span aria-hidden className={`ml-auto h-3.5 w-12 rounded-full ${row.behind ? "bg-bad/30" : "bg-ok/30"}`} />
+              </span>
+            ))}
+            <span className={`border-t border-line-strong pt-2 text-[12px] font-semibold ${c.text}`}>{t("Итого")}</span>
+            <span className="border-t border-line-strong pt-2">
+              <Line w="64%" className={`ml-auto ${c.dot}`} />
+            </span>
+            <span className="border-t border-line-strong pt-2">
+              <span aria-hidden className="ml-auto block h-3.5 w-12 rounded-full bg-bad/30" />
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={CalendarDays} tone={c.text}>{t("День плана")}</Chip>
+          </div>
+        </Card>
+      );
+    case "ordersCalendar":
+      // Переключатель «Доставлено / Заявки» (выбраны заявки) и две недели календаря: дни — квадраты разной насыщенности.
+      return (
+        <Card icon={CalendarCheck} color={color} title={t("Календарь месяца")}>
+          <div className="flex w-fit rounded-lg border border-line bg-muted p-0.5 text-[11px] font-medium">
+            <span className="rounded-md px-2.5 py-1 text-ink-3">{t("Доставлено")}</span>
+            <span className={`rounded-md px-2.5 py-1 ${c.soft} ${c.text}`}>{t("Заявки")}</span>
+          </div>
+          <div aria-hidden className="grid grid-cols-7 gap-1.5">
+            {[0.7, 0.45, 0.85, 0.6, 0.9, 0.35, 0, 0.55, 0.8, 0.4, 0.75, 0.65, 0.3, 0].map((o, i) => (
+              <span key={i} className="h-6 rounded-[6px] bg-line-strong max-md:h-5">
+                <span className={`block size-full rounded-[6px] ${c.dot}`} style={{ opacity: o }} />
+              </span>
+            ))}
+          </div>
+          <span className="self-start rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold text-ink-2">{t("заявки по дню ввода")}</span>
         </Card>
       );
     case "resume":

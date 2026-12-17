@@ -225,11 +225,26 @@ public sealed class MonthData
 
     public IReadOnlyList<SaleLine> VisitLines => VisitOrders ?? Current;
 
+    /// <summary>
+    /// Заявки месяца — календарь месяца с фильтром «Заявки»: заказы, введённые в месяце (дата строки — created_date), в статусах
+    /// Sales:OrderedStatuses (без отменённых), без исключённых и пропускаемых филиалов, без возвратов. Факт продаж из них не считается.
+    /// </summary>
+    public IReadOnlyList<SaleLine> Ordered { get; init; } = [];
+
     /// <summary>Продажи исключённых филиалов («Завод» — экспорт и опт) за месяц и за прошлый месяц: не вторичка, отдельный блок.</summary>
     public IReadOnlyList<SaleLine> ExcludedCurrent { get; init; } = [];
 
     /// <summary>Строки «отдан» (у курьера) идущего месяца — в факт не вошли (Sales:InTransitStatuses); колонка «У курьера, кг» регионов.</summary>
     public IReadOnlyList<SaleLine> InTransit { get; init; } = [];
+
+    /// <summary>
+    /// Строки возвратов месяца, вошедшие в факт (в Current они со знаком минус), — с документом возврата и заказом, из которого вернули товар:
+    /// «Возвраты» карточки ТП (SalesAnalytics.AgentReturnsOf).
+    /// </summary>
+    public IReadOnlyList<ReturnLine> Returns { get; init; } = [];
+
+    /// <summary>День ввода (created_date) заказов, из которых вернули товар (Returns.OrderId); заказа нет в копии Linko — нет и ключа.</summary>
+    public IReadOnlyDictionary<long, DateOnly> ReturnOrderDates { get; init; } = new Dictionary<long, DateOnly>();
 
     public IReadOnlyList<SaleLine> ExcludedPrevious { get; init; } = [];
 

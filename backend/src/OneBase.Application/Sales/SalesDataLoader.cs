@@ -421,8 +421,11 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
             Current = current.Lines,
             Previous = previous.Lines,
             VisitOrders = SecondarySales.VisitOrders(rawOrders, monthStart, salesEnd, options),
+            Ordered = SecondarySales.OrderedLines(rawOrders, monthStart, salesEnd, options, channels),
             ExcludedCurrent = current.Excluded,
             InTransit = current.InTransit ?? [],
+            Returns = current.Returns ?? [],
+            ReturnOrderDates = await ReturnOrderDatesAsync(current.Returns ?? [], ct),
             ExcludedPrevious = previous.Excluded,
             OtherCurrency = current.OtherCurrency ?? [],
             ExcludedOtherCurrency = current.ExcludedOtherCurrency ?? [],
@@ -492,12 +495,14 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
     }
 
     /// <summary>
-    /// Строки заказов-кандидатов: реализованные в [saleFrom; saleTo] (по дате реализации) или созданные в
-    /// [createdFrom; createdTo] (для сшивки с визитами). Статусы, филиалы и точные даты проверяет SecondarySales.
+    /// Строки заказов-кандидатов: проданные (Sales:SoldStatuses), реализованные в [saleFrom; saleTo] (по дате реализации) или созданные в
+    /// [createdFrom; createdTo] (для сшивки с визитами), и заявки (Sales:OrderedStatuses — с «не доставлен»), созданные в [createdFrom;
+    /// createdTo], — для календаря «по заявкам». Статусы, филиалы и точные даты проверяет SecondarySales.
     /// </summary>
     private async Task<List<RawOrderLine>> RawOrdersAsync(DateOnly saleFrom, DateOnly saleTo, DateOnly createdFrom, DateOnly createdTo, CancellationToken ct)
     {
         var sold = options.SoldStatuses;
+        var ordered = options.OrderedStatuses;
         var byAccepted = options.DateField == SaleDateField.Accepted;
         var byDelivery = options.DateField == SaleDateField.Delivery;
 
@@ -506,15 +511,31 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                 join o in db.LinkoOrders on l.OrderId equals o.Id
                 join p in db.LinkoProducts on l.ProductId equals (long?)p.Id into pj
                 from p in pj.DefaultIfEmpty()
-                where sold.Contains(o.Status)
-                      && ((byAccepted && o.AcceptedDate >= saleFrom && o.AcceptedDate <= saleTo)
-                          || (byDelivery && (o.DeliveryDate ?? o.CreatedDate) >= saleFrom && (o.DeliveryDate ?? o.CreatedDate) <= saleTo)
-                          || (!byAccepted && !byDelivery && o.CreatedDate >= saleFrom && o.CreatedDate <= saleTo)
-                          || (o.CreatedDate >= createdFrom && o.CreatedDate <= createdTo))
+                where (sold.Contains(o.Status)
+                       && ((byAccepted && o.AcceptedDate >= saleFrom && o.AcceptedDate <= saleTo)
+                           || (byDelivery && (o.DeliveryDate ?? o.CreatedDate) >= saleFrom && (o.DeliveryDate ?? o.CreatedDate) <= saleTo)
+                           || (!byAccepted && !byDelivery && o.CreatedDate >= saleFrom && o.CreatedDate <= saleTo)
+                           || (o.CreatedDate >= createdFrom && o.CreatedDate <= createdTo)))
+                      || (ordered.Contains(o.Status) && o.CreatedDate >= createdFrom && o.CreatedDate <= createdTo)
                 select new RawOrderLine(o.Id, o.Status, o.CreatedDate, o.DeliveryDate, o.AcceptedDate, o.BranchId, o.BranchName,
                     o.AgentId, o.MarketId, l.ProductId, p.TypeId, l.TotalWeight, l.TotalPrice, o.Currency, o.AcceptedAt))
             .AsNoTracking()
             .ToListAsync(ct);
+    }
+
+    /// <summary>День ввода заказов, из которых вернули товар (строки возвратов месяца): «Возвраты» карточки ТП показывают, какой заказ вернули.</summary>
+    private async Task<IReadOnlyDictionary<long, DateOnly>> ReturnOrderDatesAsync(IReadOnlyList<ReturnLine> returns, CancellationToken ct)
+    {
+        var ids = returns.Where(r => r.OrderId != null).Select(r => r.OrderId!.Value).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<long, DateOnly>();
+        }
+
+        return await db.LinkoOrders.AsNoTracking()
+            .Where(o => ids.Contains(o.Id))
+            .Select(o => new { o.Id, o.CreatedDate })
+            .ToDictionaryAsync(o => o.Id, o => o.CreatedDate, ct);
     }
 
     /// <summary>Строки возвратов (вес и сумма по строкам) и шапки для контроля качества.</summary>
@@ -529,7 +550,7 @@ public sealed class SalesDataLoader(IAppDbContext db, SalesOptions options, IMem
                 from p in pj.DefaultIfEmpty()
                 where returned.Contains(r.Status) && r.CreatedDate >= start && r.CreatedDate <= end
                 select new RawReturnLine(r.Id, r.Status, r.CreatedDate, r.BranchId, r.BranchName, r.AgentId, r.MarketId,
-                    l.ProductId, p.TypeId, l.TotalWeight, l.Price * l.Amount))
+                    l.ProductId, p.TypeId, l.TotalWeight, l.Price * l.Amount, l.OrderId))
             .AsNoTracking()
             .ToListAsync(ct);
 

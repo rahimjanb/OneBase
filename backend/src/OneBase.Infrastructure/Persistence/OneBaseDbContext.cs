@@ -140,6 +140,11 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<SalesDealerSchedule> SalesDealerSchedules => Set<SalesDealerSchedule>();
     public DbSet<SalesStockMorning> SalesStockMornings => Set<SalesStockMorning>();
     public DbSet<SalesChannelPlan> SalesChannelPlans => Set<SalesChannelPlan>();
+    public DbSet<SalesWorkSchedule> SalesWorkSchedules => Set<SalesWorkSchedule>();
+    public DbSet<SalesWorkOverride> SalesWorkOverrides => Set<SalesWorkOverride>();
+    public DbSet<SalesWorkEvent> SalesWorkEvents => Set<SalesWorkEvent>();
+    public DbSet<SalesWorkSettings> SalesWorkSettings => Set<SalesWorkSettings>();
+    public DbSet<SalesWorkNotice> SalesWorkNotices => Set<SalesWorkNotice>();
 
     // Sales Base (полевые продажи)
     public DbSet<FieldMember> FieldMembers => Set<FieldMember>();

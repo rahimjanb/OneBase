@@ -9,6 +9,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OneBase.Api.Auth;
 using OneBase.Api.Controllers;
+using OneBase.Application.Abstractions;
+using OneBase.Application.Field;
 using OneBase.Application.Sales;
 using OneBase.Application.Sales.Access;
 using OneBase.Application.Sales.Metrics;
@@ -182,8 +184,9 @@ public class SalesScopeApiDbTests(DataManagerDb fixture) : IClassFixture<DataMan
             var admin = sp.GetRequiredService<SalesScopeAdmin>();
             await admin.SetAsync(org.Admin, sv2, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.KhorazmId, fixture.BukharaId], null), default);
             var access = sp.GetRequiredService<SalesAccess>();
-            Assert.Equal("/sales/my", await admin.HomeAsync(await access.ScopeAsync(sv2, default), default));
-            Assert.Equal($"/sales/regions/{fixture.BukharaId}", await admin.HomeAsync(await access.ScopeAsync(org.Sv, default), default));
+            // Главная любого СВР — «Моя команда»; «Мои регионы» и страница региона остаются ему открыты.
+            Assert.Equal("/sales/team", await admin.HomeAsync(await access.ScopeAsync(sv2, default), default));
+            Assert.Equal("/sales/team", await admin.HomeAsync(await access.ScopeAsync(org.Sv, default), default));
         }
 
         var my = Ok(await As(sv2, c => c.MyRegions(September, null, null, "kg", null, default)));
@@ -206,6 +209,177 @@ public class SalesScopeApiDbTests(DataManagerDb fixture) : IClassFixture<DataMan
         Assert.Equal(500, Ok(await As(org.Sv, c => c.Product(100, September, null, null, null, false, default))).FactKg);
         Assert.True(NotFound(await As(org.Director, c => c.MyRegions(September, null, null, "kg", null, default))));
         Assert.True(NotFound(await As(org.Tp, c => c.MyRegions(September, null, null, "kg", null, default))));
+    }
+
+    /// <summary>
+    /// СВР со своей командой (ТП отмечены в окне пользователя): видит только ТП команды и себя, их продажи, точки и «Мою команду»; ТП его
+    /// регионов вне команды, регионы целиком, «Мои регионы» и ассортимент без ТП — 404. Без отмеченных ТП «Моя команда» — все ТП его регионов.
+    /// </summary>
+    [PostgresFact]
+    public async Task Supervisor_with_a_team_sees_only_team_agents_their_sales_and_points()
+    {
+        var org = await OrgAsync();
+        Guid sv;
+        var self = Random.Shared.NextInt64(9_000_000, 9_999_999);
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var sp = scope.ServiceProvider;
+            var db = sp.GetRequiredService<OneBaseDbContext>();
+            db.LinkoUsers.Add(new LinkoUser { Id = self, FirstName = "Сардор", SecondName = "Супер", IsActive = true, JobName = "Супервайзер" });
+            var user = db.Users.Add(new User { Login = $"s-svt-{Guid.NewGuid():N}"[..20], FullName = "s-svt" }).Entity;
+            await db.SaveChangesAsync();
+            sv = user.Id;
+            var admin = sp.GetRequiredService<SalesScopeAdmin>();
+            var view = await admin.SetAsync(org.Admin, sv,
+                new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.KhorazmId, fixture.BukharaId], self, [52, self]), default);
+            Assert.Equal(new[] { 52L }, view.TeamIds);     // сам СВР в команду не входит
+            Assert.Equal(self, view.AgentId);
+            var access = sp.GetRequiredService<SalesAccess>();
+            var mine = await access.ScopeAsync(sv, default);
+            Assert.True(mine.HasTeam);
+            Assert.True(mine.CanSeeAgent(52, fixture.BukharaId));
+            Assert.True(mine.CanSeeAgent(self, null));
+            Assert.False(mine.CanSeeAgent(51, fixture.KhorazmId));                                   // ТП его региона, но не команды
+            Assert.False(mine.CanSeeRegion(fixture.BukharaId));
+            Assert.Equal("/sales/team", await admin.HomeAsync(mine, default));
+
+            // Чужой ТП в команде и чужой Linko-сотрудник «сам» — ошибка проверки; сам СВР не может быть у двух пользователей.
+            await Assert.ThrowsAsync<FieldValidationException>(() => admin.SetAsync(org.Admin, sv,
+                new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], self, [8_888_888_888]), default));
+            var other = db.Users.Add(new User { Login = $"s-svx-{Guid.NewGuid():N}"[..20], FullName = "s-svx" }).Entity;
+            await db.SaveChangesAsync();
+            await Assert.ThrowsAnyAsync<Exception>(() => admin.SetAsync(org.Admin, other.Id,
+                new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], self, null), default));
+        }
+
+        Ok(await As(sv, c => c.Agent(52, September, default)));
+        Assert.True(NotFound(await As(sv, c => c.Agent(51, September, default))));
+        Assert.True(NotFound(await As(sv, c => c.Region(fixture.BukharaId, September, null, null))));
+        Assert.True(NotFound(await As(sv, c => c.Region(fixture.KhorazmId, September, null, null))));
+        Assert.True(NotFound(await As(sv, c => c.MyRegions(September, null, null, "kg", null, default))));
+        Assert.Equal(new[] { 52L }, (await As(sv, c => c.Agents(September, default))).Agents.Select(a => a.AgentId).ToArray());
+
+        var team = Ok(await As(sv, c => c.Team(September, default)));
+        Assert.True(team.Chosen);
+        Assert.Equal(self, team.SupervisorId);
+        Assert.Equal(new[] { 52L }, team.Agents.Select(a => a.AgentId).ToArray());
+        Assert.Equal(500, team.Kpi.FactKg);
+        Assert.Equal(fixture.BukharaId.ToString(), Assert.Single(team.Regions).Id);
+
+        // «Аналитика за период» команды — только ТП команды (500 кг ТП 52); не СВР — 404.
+        Task<ActionResult<OneBase.Application.Sales.Visits.AgentPeriodView>> Period(SalesController c)
+        {
+            var sp = c.HttpContext.RequestServices;
+            return c.TeamPeriod(new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 30), sp.GetRequiredService<OneBase.Application.Sales.Visits.AgentPeriodService>(),
+                new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()), sp.GetRequiredService<SalesCacheSignal>(), default);
+        }
+
+        Assert.Equal(500, Ok(await As(sv, Period)).Kpi.Kg);
+        Assert.True(NotFound(await As(org.Rm1, Period)));
+
+        // Точки: точка ТП команды — да (его продажами), чужая — 404, чужой ТП в запросе — 404.
+        IAppDbContext Db(SalesController c) => c.HttpContext.RequestServices.GetRequiredService<IAppDbContext>();
+        Assert.Equal(500, Ok(await As(sv, c => c.Store(1002, September, null, default, Db(c)))).FactKg);
+        Assert.True(NotFound(await As(sv, c => c.Store(1001, September, null, default, Db(c)))));
+        Assert.True(NotFound(await As(sv, c => c.Store(1002, September, 51, default, Db(c)))));
+
+        // Ассортимент и товар: без ТП — 404 (регионы не целиком), по ТП команды — да, по чужому ТП — 404.
+        Assert.True(NotFound(await As(sv, c => c.Assortment(September, null, null, default))));
+        Assert.Equal(500, Ok(await As(sv, c => c.Product(100, September, null, null, 52, false, default))).FactKg);
+        Assert.True(NotFound(await As(sv, c => c.Product(100, September, null, null, 51, false, default))));
+        Assert.True(NotFound(await As(sv, c => c.Product(100, September, null, fixture.KhorazmId, null, false, default))));
+
+        // СВР без отмеченных ТП — «Моя команда» из всех ТП его регионов; не СВР — 404.
+        var regional = Ok(await As(org.Sv, c => c.Team(September, default)));
+        Assert.False(regional.Chosen);
+        Assert.Equal(new[] { 52L }, regional.Agents.Select(a => a.AgentId).ToArray());
+        Assert.Equal(500, regional.Kpi.FactKg);
+        Assert.True(NotFound(await As(org.Rm1, c => c.Team(September, default))));
+        Assert.True(NotFound(await As(org.Tp, c => c.Team(September, default))));
+
+        // Снятие команды возвращает охват по регионам сразу.
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var sp = scope.ServiceProvider;
+            await sp.GetRequiredService<SalesScopeAdmin>().SetAsync(org.Admin, sv,
+                new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.KhorazmId, fixture.BukharaId], self, []), default);
+        }
+
+        Ok(await As(sv, c => c.Agent(51, September, default)));
+        Ok(await As(sv, c => c.Region(fixture.KhorazmId, September, null, null)));
+    }
+
+    /// <summary>
+    /// Блок продаж Analytik (дашборд, отчёты, прогнозы, база симулятора) у СВР с командой — по ТП команды и по нему самому: у команды нет одного
+    /// AgentId, и фильтр «ТП = −1» давал «Выручка 0 сум» при данных за весь период.
+    /// </summary>
+    [PostgresFact]
+    public async Task Analytik_sales_block_of_a_supervisor_team_counts_the_team()
+    {
+        var org = await OrgAsync();
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<OneBaseDbContext>();
+        var user = db.Users.Add(new User { Login = $"s-sva-{Guid.NewGuid():N}"[..20], FullName = "s-sva" }).Entity;
+        await db.SaveChangesAsync();
+        await sp.GetRequiredService<SalesScopeAdmin>().SetAsync(org.Admin, user.Id,
+            new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.KhorazmId, fixture.BukharaId], null, [52]), default);
+
+        var resolved = await sp.GetRequiredService<OneBase.Application.Analytik.Query.AnalytikAccess>().ResolveAsync(user.Id, default);
+        Assert.Equal(new[] { 52L }, resolved.Sales.TeamIds);
+        var p = resolved with { Permissions = new HashSet<string> { Permissions.SalesRead } };
+        var sales = sp.GetRequiredService<OneBase.AI.Analytik.SalesAnalytik>();
+        var period = OneBase.Application.Analytik.Business.AnalytikPeriod.Of("custom", new DateOnly(2026, 9, 1), new DateOnly(2026, 9, 30), new DateOnly(2026, 12, 17));
+        var block = await sales.BlockAsync(period, p, default);
+        decimal? Kpi(string code) => block!.Kpis.Single(k => k.Code == code).Value;
+        Assert.Equal(500m, Kpi("sales.kg"));                  // ТП 52 (Бухоро), без 900 кг ТП 51 его же регионов
+        Assert.Equal(500m * 30_000, Kpi("sales.revenue"));
+        Assert.Equal(1m, Kpi("sales.akb"));
+        Assert.Equal(500m, (await sales.DailyAsync("kg", period.From, period.To, p, default)).Sum(x => x.Value));
+    }
+
+    /// <summary>
+    /// PUT /api/users/{id}/sales-scope без команды (teamIds = null) — как /api/users: команда и сам СВР в Linko прежние; agentId без команды меняет
+    /// только его самого; [] — снимает команду. Смена уровня (СВР → РМ) команду по-прежнему снимает.
+    /// </summary>
+    [PostgresFact]
+    public async Task Supervisor_scope_without_team_keeps_the_team_and_self()
+    {
+        var org = await OrgAsync();
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<OneBaseDbContext>();
+        var self = Random.Shared.NextInt64(7_000_000, 7_999_999);
+        var other = self + 1_000_000;
+        db.LinkoUsers.AddRange(new LinkoUser { Id = self, FirstName = "Сардор", SecondName = "Св", IsActive = true, JobName = "Супервайзер" },
+            new LinkoUser { Id = other, FirstName = "Олим", SecondName = "Св", IsActive = true, JobName = "Супервайзер" });
+        var user = db.Users.Add(new User { Login = $"s-svk-{Guid.NewGuid():N}"[..20], FullName = "s-svk" }).Entity;
+        await db.SaveChangesAsync();
+        var admin = sp.GetRequiredService<SalesScopeAdmin>();
+        var controller = new SalesAccessController(sp.GetRequiredService<SalesAccess>(), admin)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = Principal(org.Admin, [Permissions.UsersManage]), RequestServices = sp } },
+        };
+
+        await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], self, [52]), default);
+        var kept = await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.KhorazmId, fixture.BukharaId], null), default);
+        Assert.Equal(self, kept.AgentId);
+        Assert.Equal(new[] { 52L }, kept.TeamIds);
+        Assert.Equal(2, kept.RegionIds.Count);
+        Assert.True((await sp.GetRequiredService<SalesAccess>().ScopeAsync(user.Id, default)).HasTeam);
+
+        var selfOnly = await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], other), default);
+        Assert.Equal(other, selfOnly.AgentId);
+        Assert.Equal(new[] { 52L }, selfOnly.TeamIds);
+
+        var cleared = await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], null, []), default);
+        Assert.Equal(((long?)null, 0), (cleared.AgentId, cleared.TeamIds!.Count));
+
+        // СВР → РМ → СВР без команды: команда не возвращается.
+        await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], self, [52]), default);
+        await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Rm, null, [fixture.BukharaId], null), default);
+        var again = await controller.Put(user.Id, new SalesScopeInput(SalesScopeLevel.Supervisor, null, [fixture.BukharaId], null), default);
+        Assert.Equal(((long?)null, 0), (again.AgentId, again.TeamIds!.Count));
     }
 
     [PostgresFact]
@@ -323,6 +497,39 @@ public class SalesScopeApiDbTests(DataManagerDb fixture) : IClassFixture<DataMan
         var permissions = (SalesController c) => c.HttpContext.RequestServices.GetRequiredService<OneBase.AI.Security.IUserPermissions>();
         Assert.True((await As(org.Rm1, c => c.Kpi(September, permissions(c), default))).Money);
         Assert.False((await As(org.Director, c => c.Kpi(September, permissions(c), default))).Money);
+    }
+
+    [PostgresFact]
+    public async Task Plan_execution_is_open_to_rm_for_own_regions_and_closed_to_supervisor_and_agent()
+    {
+        var org = await OrgAsync();
+        var db = (SalesController c) => c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Abstractions.IAppDbContext>();
+
+        // РМ — только регионы своего направления (Хорезм), в сумах — так же; итог — по его регионам.
+        foreach (var metric in new[] { "kg", "sum" })
+        {
+            var mine = Ok(await As(org.Rm1, c => c.PlanExecution(September, db(c), metric, default)));
+            Assert.Equal(metric, mine.Metric);
+            Assert.All(mine.Regions, r => Assert.Equal(fixture.KhorazmId.ToString(), r.Id));
+            Assert.DoesNotContain(fixture.BukharaId.ToString(), System.Text.Json.JsonSerializer.Serialize(mine), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(mine.Regions.Sum(r => r.Row.Fact), mine.Total.Fact);
+        }
+
+        // Вся организация — все регионы с данными, включая регионы РМ. Итог — как «Республика», а не сумма строк: в кг план и «факт в плане»
+        // (без плана — весь факт), в сумах — плитка «Выручка / план».
+        var all = Ok(await As(org.Director, c => c.PlanExecution(September, db(c), "kg", default)));
+        Assert.Contains(all.Regions, r => r.Id == fixture.KhorazmId.ToString());
+        var republic = (await As(org.Director, c => c.Republic(September, null, null))).Kpi;
+        Assert.Equal((republic.PlanKg, republic.PlanKg is null ? republic.FactKg : republic.PlanFactKg!.Value), (all.Total.Plan, all.Total.Fact));
+        var allSum = Ok(await As(org.Director, c => c.PlanExecution(September, db(c), "sum", default)));
+        Assert.Equal((republic.RevenuePlan?.Plan, republic.RevenuePlan?.Fact ?? republic.Revenue), (allSum.Total.Plan, allSum.Total.Fact));
+
+        // СВР и ТП — 403, как остальные разделы РМ.
+        foreach (var limited in new[] { org.Sv, org.Tp })
+        {
+            var denied = await As(limited, c => c.PlanExecution(September, db(c), "kg", default));
+            Assert.True(denied.Result is ObjectResult { StatusCode: StatusCodes.Status403Forbidden });
+        }
     }
 
     [PostgresFact]

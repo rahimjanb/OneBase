@@ -122,10 +122,16 @@ export function sortRows<T>(rows: T[], columns: Column<T>[], sort: Sort): T[] {
   });
 }
 
-/** Шапка с сортировкой по клику и поддержкой групп колонок. */
-export function TableHead<T>({ columns, sort, onSort }: { columns: Column<T>[]; sort: Sort; onSort: (key: string) => void }) {
+/**
+ * Шапка с сортировкой по клику и поддержкой групп колонок. sticky — шапка не уезжает при прокрутке таблицы (таблица — в своей области
+ * прокрутки, DataTable stickyHead); с группами колонок не закрепляется.
+ */
+export function TableHead<T>({ columns, sort, onSort, sticky = false }: { columns: Column<T>[]; sort: Sort; onSort: (key: string) => void; sticky?: boolean }) {
   const t = useT();
   const hasGroups = columns.some((c) => c.group);
+  const pin = sticky && !hasGroups
+    ? "sticky top-0 z-[2] bg-surface-solid shadow-[inset_0_-1px_0_var(--color-line)] first:left-0 first:z-[3]"
+    : "first:sticky first:left-0 first:z-[1] first:bg-surface-solid";
   const groups: { label: string; span: number }[] = [];
   for (const c of columns) {
     const label = c.group ?? "";
@@ -153,7 +159,7 @@ export function TableHead<T>({ columns, sort, onSort }: { columns: Column<T>[]; 
         {columns.map((c) => {
           const active = sort?.key === c.key;
           return (
-            <th key={c.key} className={`whitespace-nowrap px-3 py-2 font-semibold first:sticky first:left-0 first:z-[1] first:bg-surface-solid first:pl-4 last:pr-4 sm:first:pl-5 sm:last:pr-5 ${c.align === "right" ? "text-right" : "text-left"}`}>
+            <th key={c.key} className={`whitespace-nowrap px-3 py-2 font-semibold ${pin} first:pl-4 last:pr-4 sm:first:pl-5 sm:last:pr-5 ${c.align === "right" ? "text-right" : "text-left"}`}>
               <button
                 type="button"
                 onClick={() => onSort(c.key)}
@@ -190,6 +196,8 @@ export function DataTable<T>({
   rowHref,
   expand,
   footer,
+  total,
+  stickyHead = false,
   empty = "Нет данных за период",
   limit,
 }: {
@@ -204,6 +212,13 @@ export function DataTable<T>({
   /** Раскрываемое содержимое строки (клик по строке). */
   expand?: (row: T) => React.ReactNode | null;
   footer?: React.ReactNode;
+  /**
+   * Строка итога (с сервера) — внизу таблицы, вне сортировки и «Показать все»; входит в «Копировать» и Excel последней строкой.
+   * Со stickyHead не уезжает при прокрутке.
+   */
+  total?: T | null;
+  /** Таблица в своей области прокрутки (до 75% высоты экрана): шапка сверху и итог снизу видны всегда. */
+  stickyHead?: boolean;
   empty?: string;
   /** Сколько строк показать до «Показать все». Сортировка и «Копировать» — по всем строкам. */
   limit?: number;
@@ -216,6 +231,7 @@ export function DataTable<T>({
   const sorted = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
   const cut = limit != null && !showAll && sorted.length > limit;
   const visible = cut ? sorted.slice(0, limit) : sorted;
+  const exported = total ? [...sorted, total] : sorted;
 
   return (
     <Section
@@ -224,14 +240,14 @@ export function DataTable<T>({
       actions={
         <>
           {actions}
-          {rows.length > 0 && <CopyButton onCopy={() => toTsv(columns, sorted, t)} />}
-          {rows.length > 0 && <ExcelButton name={title} rows={() => tableRows(columns, sorted, t)} />}
+          {rows.length > 0 && <CopyButton onCopy={() => toTsv(columns, exported, t)} />}
+          {rows.length > 0 && <ExcelButton name={title} rows={() => tableRows(columns, exported, t)} />}
         </>
       }
     >
-      <div className="-mx-4 overflow-x-auto sm:-mx-5">
+      <div className={`-mx-4 sm:-mx-5 ${stickyHead ? "max-h-[75vh] overflow-auto overscroll-contain" : "overflow-x-auto"}`}>
         <table className="w-full min-w-max border-collapse text-sm">
-          <TableHead columns={columns} sort={sort} onSort={(key) => setSort((s) => nextSort(s, key))} />
+          <TableHead columns={columns} sort={sort} onSort={(key) => setSort((s) => nextSort(s, key))} sticky={stickyHead} />
           <tbody>
             {visible.map((row) => {
               const key = rowKey(row);
@@ -267,6 +283,20 @@ export function DataTable<T>({
               );
             })}
           </tbody>
+          {total && rows.length > 0 && (
+            <tfoot>
+              <tr>
+                {columns.map((c) => (
+                  <td
+                    key={c.key}
+                    className={`bg-muted-solid px-3 py-2.5 align-middle font-semibold shadow-[inset_0_1px_0_var(--color-line)] max-lg:py-3 first:left-0 first:pl-4 last:pr-4 sm:first:pl-5 sm:last:pr-5 ${stickyHead ? "sticky bottom-0 z-[2] first:z-[3]" : "first:sticky first:z-[1]"} ${c.align === "right" ? "text-right tabular-nums" : ""} ${c.className ?? ""}`}
+                  >
+                    {c.render ? c.render(total) : (c.value(total) ?? "—")}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
           {footer}
         </table>
       </div>

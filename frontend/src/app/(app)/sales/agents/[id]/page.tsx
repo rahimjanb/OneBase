@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import { AgentPeriodPanel } from "@/components/sales/AgentPeriodPanel";
+import { AgentReturnsTables } from "@/components/sales/AgentReturns";
 import { AgentTabs } from "@/components/sales/AgentTabs";
 import { AkbMonthsCard } from "@/components/sales/AkbMonthsCard";
 import { CollapsedSections, FlagPills, KpiTile, Section, levelTone } from "@/components/sales/bits";
@@ -10,12 +12,16 @@ import { SalesFrame } from "@/components/sales/SalesFrame";
 import { NewMarketsTable, SameDaysTable, SilentMarketsTable } from "@/components/sales/tables";
 import { getT } from "@/i18n/server";
 import type { T } from "@/i18n/core";
-import { apiGetOrNull } from "@/lib/server-api";
+import { apiGetOrNull, apiTry } from "@/lib/server-api";
 import { visibleBack, visibleCrumbs } from "@/lib/sales/access";
 import { mySalesScope } from "@/lib/sales/scope-server";
 import { kg, money, monthGenitive, monthName, num, paceDays, pct, plural } from "@/lib/sales/format";
 import { apiQuery, periodQuery, queryWith, withQuery, type SalesSearchParams } from "@/lib/sales/query";
 import type { AgentFlag, AgentView } from "@/lib/sales/types";
+import { readPeriod, type AgentPeriodView } from "@/lib/sales/agent-period";
+
+/** Сегодня по Ташкенту (UTC+5), yyyy-mm-dd. */
+const tashkentToday = () => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 
 const findingStyles = {
   Critical: "border-bad bg-bad-soft",
@@ -65,8 +71,17 @@ export default async function AgentPage({
   const scope = await mySalesScope(); // крошки и «Назад» — без страниц, закрытых охвату
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const path = `/sales/agents/${id}`;
-  const data = await apiGetOrNull<AgentView>(`/api/sales/agents/${id}${apiQuery(sp)}`, path);
+  // «Аналитика за период» — свой период (сегодня, вчера, неделя, месяц, свой) в адресе карточки; запрашивается вместе с карточкой месяца.
+  const today = tashkentToday();
+  const choice = readPeriod(sp, today);
+  const [data, periodData] = await Promise.all([
+    apiGetOrNull<AgentView>(`/api/sales/agents/${id}${apiQuery(sp)}`, path),
+    apiTry<AgentPeriodView>(`/api/sales/agents/${id}/period?from=${choice.from}&to=${choice.to}`),
+  ]);
   if (!data) notFound();
+  const pageQuery = new URLSearchParams(
+    Object.entries(sp).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : v != null ? [[k, v]] : [])),
+  ).toString();
 
   const q = periodQuery(sp);
   const { period } = data;
@@ -94,6 +109,7 @@ export default async function AgentPage({
       {/* Смена месяца уходит к региону ТП (DOC-filters §12). */}
       <ReportMonthExit to={regionHref} />
       <AgentTabs agentId={data.agentId} active="card" month={`year=${period.year}&month=${period.month}`} />
+      <AgentPeriodPanel data={periodData} choice={choice} path={path} query={pageQuery} today={today} />
       <div className="mb-4 flex flex-wrap items-center justify-end gap-2 empty:hidden">
         <FlagPills flags={data.flags.filter((f) => f.severity !== "Info")} empty={null} />
       </div>
@@ -141,6 +157,22 @@ export default async function AgentPage({
         <KpiTile label={t("Темп к своему среднему")} value={pct(data.tempo)}>
           {t("с поправкой на {worked} из {days} дней", { worked: paceDays(period), days: period.daysInMonth })}
         </KpiTile>
+        {/* Возвраты по его продажам — уже вычтены из факта и выручки выше; доля — от отгруженного по его заказам месяца. */}
+        {data.returns && (
+          <KpiTile
+            label={t("Возвраты за месяц")}
+            value={kg(data.returns.kg)}
+            unit={t("кг")}
+            title={t("Отгружено по его заказам {shipped} кг, возвращено {kg} кг — факт ТП уже без возвратов. Подробности — в блоке «Возвраты» ниже.", {
+              shipped: kg(data.returns.shippedKg),
+              kg: kg(data.returns.kg),
+            })}
+          >
+            {data.returns.documents === 0
+              ? t("возвратов нет")
+              : t("{sum} сум · {pct} отгруженного", { sum: money(data.returns.revenue, t), pct: pct(data.returns.shareKg, 1) })}
+          </KpiTile>
+        )}
       </div>
 
       <Findings flags={data.flags} />
@@ -160,6 +192,7 @@ export default async function AgentPage({
             <LaggingTable rows={data.assortment.lagging} />
           </>
         )}
+        {data.returns && <AgentReturnsTables data={data.returns} agentId={data.agentId} query={q} />}
         <SameDaysTable rows={[data.sameDays]} nameLabel={t("ТП")} hint={t("{month}, 1–{day} числа", { month: t(monthGenitive(prevMonth, t)), day: cutoffDay })} query={q} />
         <SilentMarketsTable
           rows={data.silent}

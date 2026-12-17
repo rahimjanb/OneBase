@@ -47,14 +47,27 @@ export function akbPlanTitle(kpi: KpiTiles, t: T): string {
  * План — РОП или «Завод» (переключатель в полосе раздела); если выбранного плана на месяц нет — сумма планов ТП из Linko, и плитка пишет,
  * какого плана нет. Прогноз есть только у идущего месяца (у закрытого сервер его не отдаёт).
  */
-export function KpiRow({ kpi, period }: { kpi: KpiTiles; period: Period }) {
+/** team — «Моя команда» СВР: план — только планы ТП команды из Linko, плана РОП у команды нет и о нём не пишем. */
+export function KpiRow({ kpi, period, team = false }: { kpi: KpiTiles; period: Period; team?: boolean }) {
   const t = useT();
   const hasPlan = kpi.planKg != null;
   const fromLinko = kpi.planSource === "linko";
   const missing = planMissingText(planOf(period.plan), t); // «плана РОП на этот месяц нет» / «плана «Завод» на этот месяц нет»
   const source = t(planSourceText[kpi.planSource]);
   const pace = t("по темпу {worked} из {days} дн.", { worked: paceDays(period), days: period.daysInMonth });
-  const planDetails = hasPlan
+  const teamNote = hasPlan
+    ? t("план — сумма планов {agents} ТП команды из Linko, факт к плану — их продажи", { agents: num(kpi.planAgents) })
+    : t("у ТП команды нет плана в кг в Linko");
+  const planDetails = team
+    ? [
+        teamNote,
+        hasPlan && kpi.planForecastKg != null
+          ? t("прогноз {kg} кг ({pct}) {pace}", { kg: kg(kpi.planForecastKg), pct: pct(kpi.forecastExecution), pace })
+          : kpi.forecastKg != null
+            ? t("прогноз {kg} кг {pace}", { kg: kg(kpi.forecastKg), pace })
+            : null,
+      ]
+    : hasPlan
     ? [
         fromLinko
           ? t("{missing} — план ТП из Linko: сумма планов {agents} ТП, факт — их продажи", { missing, agents: num(kpi.planAgents) })
@@ -74,7 +87,11 @@ export function KpiRow({ kpi, period }: { kpi: KpiTiles; period: Period }) {
         {hasPlan
           ? t("{fact} из {plan} кг", { fact: kg(kpi.planFactKg), plan: kg(kpi.planKg) })
           : t("факт {kg} кг · плана нет", { kg: kg(kpi.factKg) })}
-        {fromLinko && <span className="block">{hasPlan ? t("{missing} — план ТП из Linko", { missing }) : missing}</span>}
+        {team ? (
+          <span className="block">{teamNote}</span>
+        ) : (
+          fromLinko && <span className="block">{hasPlan ? t("{missing} — план ТП из Linko", { missing }) : missing}</span>
+        )}
         {/* Второй план стоит рядом, а не вместо: видно и «по своему плану», и «по плану другой стороны» без переключения (как «Полевой контроль»). */}
         {kpi.altPlan && (
           <span className="block" title={t("{source}: весь факт к нему, в выполнение не входит", { source: capitalize(t(planSourceText[kpi.altPlan.source])) })}>
@@ -381,11 +398,12 @@ const indicatorValue = (type: string, v: number, t: T) =>
   type === "product_sales_weight" ? kg(v) : type === "active_client_count" ? num(v) : money(v, t);
 
 /** KPI-показатели агента из Linko: план и факт так, как их считает Linko (кг по группам товаров, АКБ, суммы); цвет выполнения — с сервера. */
-export function IndicatorBars({ rows }: { rows: IndicatorPlan[] }) {
+/** hint — подпись секции (переведённая); по умолчанию — показатели ТП. */
+export function IndicatorBars({ rows, hint }: { rows: IndicatorPlan[]; hint?: string }) {
   const t = useT();
   if (rows.length === 0) return null;
   return (
-    <Section title={t("Планы Linko")} hint={t("KPI-показатели агента — план и факт по расчёту Linko")}>
+    <Section title={t("Планы Linko")} hint={hint ?? t("KPI-показатели агента — план и факт по расчёту Linko")}>
       <div className="space-y-2.5">
         {rows.map((r) => (
           <div

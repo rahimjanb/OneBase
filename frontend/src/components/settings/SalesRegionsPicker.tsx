@@ -99,3 +99,93 @@ export function SalesRegionsPicker({ roleName, userId, value, onChange }: { role
     </fieldset>
   );
 }
+
+/** Роль торгового представителя (SystemRoles.SalesAgentRole): в «Продажах» — только свой ТП Linko и «Мой рабочий график». */
+export const SALES_AGENT_ROLE = "Торговый представитель";
+export const isSalesAgentRole = (roleName: string | null | undefined) => roleName === SALES_AGENT_ROLE;
+
+/**
+ * ТП Linko для учётной записи с ролью «Торговый представитель» (обязательно): пользователь видит в «Продажах» только этого ТП и отмечает
+ * начало и окончание своего рабочего дня. ТП закрепляется только за одним пользователем — это проверяет сервер. value: null — ещё не
+ * загружен, "" — не выбран.
+ */
+export function SalesAgentPicker({ userId, value, onChange }: { userId: string | null; value: string | null; onChange: (id: string) => void }) {
+  const t = useT();
+  const [agents, setAgents] = useState<Option[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    bff<{ agents: Option[] }>("users/sales-scope/options")
+      .then((o) => live && setAgents(o.agents))
+      .catch((e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Текущий ТП пользователя — один раз при открытии.
+  useEffect(() => {
+    if (value !== null) return;
+    if (!userId) {
+      onChange("");
+      return;
+    }
+    let live = true;
+    bff<{ level: string | null; agentId: number | null }>(`users/${userId}/sales-scope`)
+      .then((v) => live && onChange(v.level === "Agent" && v.agentId != null ? String(v.agentId) : ""))
+      .catch(() => live && onChange(""));
+    return () => {
+      live = false;
+    };
+  }, [userId, value, onChange]);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = (agents ?? []).filter((a) => !q || a.name.toLowerCase().includes(q) || a.id.includes(q) || (a.hint ?? "").toLowerCase().includes(q));
+    return list.slice(0, 200);
+  }, [agents, query]);
+
+  if (error) return <p className="text-sm text-bad">{t(error)}</p>;
+  const chosen = agents?.find((a) => a.id === value) ?? null;
+
+  return (
+    <fieldset className="space-y-2 rounded-xl border border-line p-3">
+      <legend className="flex items-center gap-1.5 px-1 text-sm font-medium text-ink">
+        <MapPinned className="size-4 text-ink-3" aria-hidden />
+        {t("ТП в Linko")} <span className="text-bad">*</span>
+      </legend>
+      <p className="text-xs text-ink-3">
+        {t("В разделе «Продажи» пользователь видит только этого ТП и отмечает начало и окончание своего рабочего дня («Продажи → Рабочее время»).")}
+      </p>
+      {agents === null || value === null ? (
+        <p className="text-sm text-ink-3">{t("Загрузка…")}</p>
+      ) : agents.length === 0 ? (
+        <p className="text-sm text-warn">{t("ТП нет — они появляются после синхронизации с Linko.")}</p>
+      ) : (
+        <>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Найти ТП по имени или ID")}
+            aria-label={t("Найти ТП по имени или ID")}
+            className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-accent"
+          />
+          <div className="max-h-52 space-y-0.5 overflow-y-auto" role="radiogroup" aria-label={t("ТП в Linko")}>
+            {shown.map((a) => (
+              <label key={a.id} className={`flex items-center gap-2 rounded-md px-1.5 py-1 text-sm ${a.id === value ? "bg-accent-soft" : ""}`}>
+                <input type="radio" name="sales-agent" checked={a.id === value} onChange={() => onChange(a.id)} />
+                <span className="truncate text-ink">{a.name}</span>
+                <span className="shrink-0 text-xs text-ink-3">ID {a.id}</span>
+                {a.hint && <span className="truncate text-xs text-ink-3">· {a.hint}</span>}
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-ink-3">{chosen ? t("Выбран: {name}", { name: chosen.name }) : t("ТП не выбран")}</p>
+        </>
+      )}
+    </fieldset>
+  );
+}

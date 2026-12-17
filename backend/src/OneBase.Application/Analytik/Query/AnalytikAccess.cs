@@ -10,10 +10,11 @@ namespace OneBase.Application.Analytik.Query;
 
 /// <summary>
 /// Область строк продаж пользователя для движка: organization — вся организация; region — филиалы Linko своих регионов (со старыми
-/// филиалами, как в отчётах продаж), регионы и направления; agent — только свой ТП (linko.Users.Id).
+/// филиалами, как в отчётах продаж), регионы и направления; agent — только свой ТП (linko.Users.Id) или команда СВР (TeamIds — её ТП и он
+/// сам; AgentId тогда null: место, не знающее о команде, получит «нет строк», а не чужие).
 /// </summary>
 public sealed record SalesRowScope(string Level, IReadOnlyList<long> BranchIds, IReadOnlyList<Guid> RegionIds, IReadOnlyList<Guid> DirectionIds,
-    long? AgentId, string Description)
+    long? AgentId, string Description, IReadOnlyList<long>? TeamIds = null)
 {
     public const string OrganizationLevel = "organization";
     public const string RegionLevel = "region";
@@ -22,6 +23,15 @@ public sealed record SalesRowScope(string Level, IReadOnlyList<long> BranchIds, 
     public static readonly SalesRowScope Organization = new(OrganizationLevel, [], [], [], null, "вся организация");
 
     public bool Restricted => Level != OrganizationLevel;
+
+    /// <summary>ТП области уровня agent: команда СВР или один ТП.</summary>
+    public IReadOnlyList<long> Agents => TeamIds ?? (AgentId is { } a ? [a] : []);
+
+    /// <summary>Виден ли ТП: уровень agent — только свои (команда или он сам); другие уровни этим не ограничиваются.</summary>
+    public bool SeesAgent(long agent) => Level != AgentLevel || Agents.Contains(agent);
+
+    /// <summary>ТП области строкой — для ключей (снимки симулятора): один ТП — его id, как раньше; команда — «t:» и её ТП.</summary>
+    public string AgentKey => TeamIds is { } team ? "t:" + string.Join(",", team.Order()) : AgentId?.ToString() ?? "";
 }
 
 /// <summary>
@@ -75,6 +85,13 @@ public sealed class AnalytikAccess(IAppDbContext db, SalesAccess sales, SalesOpt
         {
             var agent = scope.AgentId ?? -1;
             return new SalesRowScope(SalesRowScope.AgentLevel, [], [], [], agent, $"только свои продажи (ТП {agent})");
+        }
+
+        // СВР со своей командой — строки её ТП и его самого, как ТП (регионы целиком — нет: в них и чужие ТП).
+        if (scope.HasTeam)
+        {
+            var team = scope.Team!.Concat(scope.SelfId is { } self ? [self] : []).Distinct().Order().ToList();
+            return new SalesRowScope(SalesRowScope.AgentLevel, [], [], [], null, $"только своя команда ({scope.Team!.Count} ТП)", team);
         }
 
         var regions = await db.SalesRegions.AsNoTracking()

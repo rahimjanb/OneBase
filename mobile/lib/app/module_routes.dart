@@ -9,6 +9,7 @@ import '../features/production/presentation/production_screens.dart';
 import '../features/sales/presentation/clients_screens.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/warehouse/presentation/warehouse_screens.dart';
+import '../features/worktime/presentation/worktime_screen.dart';
 import 'shell/app_tab.dart';
 
 /// Разделы из веера и с главной — внутри ветки «Главная» (`/home/<раздел>`): нижняя панель остаётся, «назад» ведёт на главную.
@@ -63,4 +64,9 @@ final List<RouteBase> moduleRoutes = [
   GoRoute(path: AppModule.notifications.segment, builder: (context, state) => const NotificationsScreen()),
   GoRoute(path: AppModule.departments.segment, builder: (context, state) => DepartmentsScreen(month: state.uri.queryParameters['month'])),
   GoRoute(path: AppModule.insights.segment, builder: (context, state) => const InsightsScreen()),
+  // «Рабочее время»: ТП — «Мой рабочий график», руководителю — день по его ТП (ссылки из уведомлений).
+  GoRoute(
+    path: 'worktime',
+    builder: (context, state) => WorkTimeScreen(date: state.uri.queryParameters['date'], agent: state.uri.queryParameters['agent']),
+  ),
 ];

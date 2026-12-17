@@ -153,13 +153,18 @@ public sealed record UnitRow(
     TargetLevel? ForecastExecutionLevel = null,
     bool IsChannel = false, // направление-канал (Sales:ChannelRegions — «Базар», «КА»): не РМ, в блоке «Региональные менеджеры» не показывается
     AkbPlanTile? AkbPlan = null, // план АКБ из Linko — сумма планов АКБ ТП (KpiTiles.AkbPlan)
-    decimal? InTransitKg = null) // «У курьера, кг»: заказы «отдан» идущего месяца в области (в факт не вошли); у закрытого месяца — null
+    decimal? InTransitKg = null, // «У курьера, кг»: заказы «отдан» идущего месяца в области (в факт не вошли); у закрытого месяца — null
+    decimal? PlanToDateKg = null, // «План на дату»: план × доля обычного месяца к дню плана (SalesAnalytics.PlanToDate); закрытый месяц, нет плана — null
+    decimal? DeviationKg = null, // «Отклонение»: факт в плане − план на дату (минус — отстаём)
+    decimal? ExecutionToDate = null, // «Вып. на дату»: факт в плане ÷ план на дату
+    TargetLevel? ExecutionToDateLevel = null) // цвет «на дату» и отклонения — те же пороги 90/60%, что у прогноза в таблицах (в начале месяца — без цвета)
 {
     /// <summary>
-    /// В строке есть что показать: план, продажи, точки, ТП или визиты. Строки из одних нулей (регион-канал в идущем месяце — его продажи
-    /// считаются по закрытому месяцу; филиал без продаж и ТП) в списках регионов не показываются.
+    /// В строке есть что показать: план, продажи, точки, ТП, визиты или заказы «у курьера». Строки из одних нулей (регион-канал в идущем месяце —
+    /// его продажи считаются по закрытому месяцу; филиал без продаж и ТП) в списках регионов не показываются. Регион только с заказами «отдан»
+    /// показывается: его «у курьера» входит в «Итого», иначе итог был бы больше суммы строк.
     /// </summary>
-    public bool HasData => PlanKg is > 0 || FactKg != 0 || Revenue != 0 || Akb > 0 || Agents > 0 || VisitsWithoutOrder > 0;
+    public bool HasData => PlanKg is > 0 || FactKg != 0 || Revenue != 0 || Akb > 0 || Agents > 0 || VisitsWithoutOrder > 0 || (InTransitKg ?? 0) != 0;
 }
 
 /// <summary>План региона на месяц и факт, с которым его сравнивают «Продажи» (PlanScope), и откуда план.</summary>
@@ -170,6 +175,9 @@ public static class UnitKinds
     public const string Republic = "republic";
     public const string Direction = "direction";
     public const string Region = "region";
+
+    /// <summary>Строка «Итого» таблицы регионов (GroupView.RegionsTotal).</summary>
+    public const string Total = "total";
 }
 
 public sealed record UnassignedFact(decimal Kg, decimal? Share);
@@ -267,6 +275,9 @@ public sealed record OverviewView(PeriodInfo Period, KpiTiles Kpi, int ActiveAge
 /// <summary>
 /// Уровни 1 и 2: республика и направление (РМ). VisitCalendarTotal — итог календаря визитов по строкам регионов (с сервера);
 /// Calendar — календарь месяца по регионам (те же меры, что у календаря по ТП региона: metric и category в запросе).
+/// RegionsTotal — «Итого» таблицы регионов: тот же расчёт строки (Kpi), что у региона, но по всему охвату страницы — кг, выручка, «без
+/// заказа», «у курьера» и флаги равны сумме строк, проценты (выполнение, прогноз выполнения, страйк, АКБ / план) — из общих сумм, АКБ —
+/// точки без повторов. PlanDay — день месяца, на который посчитан «План на дату» (null — месяц закрыт).
 /// </summary>
 public sealed record GroupView(
     PeriodInfo Period,
@@ -289,7 +300,9 @@ public sealed record GroupView(
     CategoryPlanFact? CategoryPlanTotal,
     VisitCalendarRow? VisitCalendarTotal = null,
     MonthCalendar? Calendar = null,
-    CategoryRest? CategoryRest = null);
+    CategoryRest? CategoryRest = null,
+    UnitRow? RegionsTotal = null,
+    int? PlanDay = null);
 
 /// <summary>
 /// Плитка «Прочее / Сети» рядом с карточками категорий: факт охвата, которого нет в карточках, — регионы-каналы и товары вне категорий
@@ -655,7 +668,8 @@ public sealed record AgentView(
     decimal? KgPerOutlet = null,
     TargetLevel? ExecutionLevel = null,
     TargetLevel? RevenueExecutionLevel = null,
-    AkbPlanTile? AkbPlan = null);
+    AkbPlanTile? AkbPlan = null,
+    AgentReturns? Returns = null);
 
 /// <summary>
 /// «Проблемный агент». Score — тяжесть (SalesMath.ProblemScore: 10 за критичное, 4 за риск, плюс (1 − страйк) × 3 у оцениваемых),

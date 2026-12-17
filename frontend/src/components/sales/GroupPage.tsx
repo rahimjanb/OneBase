@@ -84,6 +84,9 @@ export async function GroupPage({
       <CollapsedSections key={`${period.year}-${period.month}`}>
         <RegionsTable
           rows={data.regions}
+          total={data.regionsTotal}
+          planDay={data.planDay}
+          planSource={data.kpi.planSource}
           query={query}
           period={period}
           title={regionsTitle}

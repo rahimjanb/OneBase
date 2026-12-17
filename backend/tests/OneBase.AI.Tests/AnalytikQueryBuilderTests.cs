@@ -220,6 +220,21 @@ public sealed class AnalytikQueryBuilderTests
     }
 
     [Fact]
+    public void Supervisor_team_scope_sees_rows_of_team_agents_only()
+    {
+        var team = new AnalytikPrincipal(Guid.NewGuid(), new HashSet<string> { Permissions.AnalytikUse, Permissions.SalesRead },
+            new SalesRowScope(SalesRowScope.AgentLevel, [], [], [], null, "только своя команда (2 ТП)", [52, 90]));
+        var q = Build(new QueryPlan { From = "linko.Orders", Measures = [new PlanMeasure("sum", "TotalWeight")] }, team);
+        Assert.Contains("t0.\"AgentId\" = ANY(@scope_agents)", q.Sql);
+        Assert.DoesNotContain("@scope_agent)", q.Sql);
+        Assert.Contains(q.Parameters, p => p.Name == "scope_agents" && p.Value is long[] a && a.SequenceEqual(new long[] { 52, 90 }));
+        Assert.True(team.Sales.SeesAgent(52));
+        Assert.False(team.Sales.SeesAgent(51));
+        Assert.Equal("t:52,90", team.Sales.AgentKey);
+        Assert.Equal(QueryErrors.Denied, Fails(new QueryPlan { From = "sales.Regions" }, team).Code);
+    }
+
+    [Fact]
     public void Limits_are_capped_and_one_extra_row_detects_more()
     {
         var q = Build(new QueryPlan { From = "linko.Orders", Limit = 1_000_000 });

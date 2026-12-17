@@ -18,7 +18,7 @@ export async function generateMetadata() {
 export default async function MyRegionsPage({ searchParams }: { searchParams: Promise<SalesSearchParams> }) {
   const t = await getT();
   const sp = await searchParams;
-  const data = await apiGetOrNull<GroupView>(`/api/sales/my${apiQuery(sp, ["from", "to", "metric", "category"])}`, "/sales/my");
+  const data = await apiGetOrNull<GroupView>(`/api/sales/my${apiQuery(sp, ["from", "to", "metric", "category", "basis", "planDay"])}`, "/sales/my");
   if (!data) notFound();
   const q = periodQuery(sp);
   const regions = data.cards.filter((c) => c.kind !== "direction").length;

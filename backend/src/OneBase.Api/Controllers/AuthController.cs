@@ -206,7 +206,15 @@ public sealed class AuthController(
         CancellationToken ct)
     {
         var scope = await access.ScopeAsync(id, ct);
-        return new { Level = scope.Level?.ToString() ?? "Organization", Home = await admin.HomeAsync(scope, ct) };
+        // Team — СВР со своей командой: регионов целиком (и «Ассортимента» по регионам) у него нет, меню и ссылки их не показывают. Regions —
+        // сколько регионов целиком открыто (у СВР без команды с несколькими регионами крошка страны — «Мои регионы»).
+        return new
+        {
+            Level = scope.Level?.ToString() ?? "Organization",
+            Home = await admin.HomeAsync(scope, ct),
+            Team = scope.HasTeam,
+            Regions = scope.HasTeam || scope.IsAgent ? 0 : scope.RegionIds.Count,
+        };
     }
 
     /// <summary>

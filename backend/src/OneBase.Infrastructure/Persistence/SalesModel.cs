@@ -278,6 +278,47 @@ internal static class SalesModel
             e.HasIndex(x => new { x.RegionId, x.Kind, x.Year, x.Month, x.CategoryId }).IsUnique().AreNullsDistinct(false);
         });
 
+        // Рабочее время ТП: версии графика, разовые изменения, исправления начала и окончания дня, настройки, отправленные уведомления.
+        b.Entity<SalesWorkSchedule>(e =>
+        {
+            e.ToTable("WorkSchedules", "sales");
+            e.Property(x => x.DaysJson).HasColumnType("jsonb");
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => new { x.LinkoUserId, x.ValidFrom });
+        });
+
+        b.Entity<SalesWorkOverride>(e =>
+        {
+            e.ToTable("WorkOverrides", "sales");
+            e.Property(x => x.Reason).HasMaxLength(500);
+            e.HasIndex(x => new { x.LinkoUserId, x.Date }).IsUnique().HasFilter("\"RemovedAt\" IS NULL").HasDatabaseName("IX_WorkOverrides_Agent_Date_Active");
+            e.HasIndex(x => x.Date);
+        });
+
+        b.Entity<SalesWorkEvent>(e =>
+        {
+            e.ToTable("WorkEvents", "sales");
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Reason).HasMaxLength(500);
+            e.Property(x => x.CancelReason).HasMaxLength(500);
+            // На ТП, дату и вид — одно неотменённое исправление.
+            e.HasIndex(x => new { x.LinkoUserId, x.Date, x.Kind }).IsUnique().HasFilter("\"CancelledAt\" IS NULL").HasDatabaseName("IX_WorkEvents_Agent_Date_Kind_Active");
+            e.HasIndex(x => x.Date);
+        });
+
+        b.Entity<SalesWorkSettings>(e =>
+        {
+            e.ToTable("WorkSettings", "sales");
+            e.Property(x => x.Id).ValueGeneratedNever();
+        });
+
+        b.Entity<SalesWorkNotice>(e =>
+        {
+            e.ToTable("WorkNotices", "sales");
+            e.HasKey(x => new { x.LinkoUserId, x.Date, x.Kind });
+            e.Property(x => x.Kind).HasMaxLength(24);
+        });
+
         b.Entity<SalesChannelPlan>(e =>
         {
             e.ToTable("ChannelPlans", "sales");

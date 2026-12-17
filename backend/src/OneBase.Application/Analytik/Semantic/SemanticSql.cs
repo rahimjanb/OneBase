@@ -100,7 +100,9 @@ public sealed class SemanticSql(SemanticContext ctx, SalesOptions options, DateO
         string Scope(string branch, string agent) => scope.Level switch
         {
             SalesRowScope.RegionLevel => $" and {branch} = any({P(scope.BranchIds.ToArray(), "bigint[]")})",
-            SalesRowScope.AgentLevel => $" and {agent} = {P(scope.AgentId ?? -1, "bigint")}",
+            SalesRowScope.AgentLevel => scope.TeamIds is { } team
+                ? $" and {agent} = any({P(team.ToArray(), "bigint[]")})"
+                : $" and {agent} = {P(scope.AgentId ?? -1, "bigint")}",
             _ => "",
         };
 
@@ -165,7 +167,9 @@ public sealed class SemanticSql(SemanticContext ctx, SalesOptions options, DateO
         var scopeSql = scope.Level switch
         {
             SalesRowScope.RegionLevel => $" and mk.\"BranchId\" = any({P(scope.BranchIds.ToArray(), "bigint[]")})",
-            SalesRowScope.AgentLevel => $" and p.\"UserId\" = {P(scope.AgentId ?? -1, "bigint")}",
+            SalesRowScope.AgentLevel => scope.TeamIds is { } team
+                ? $" and p.\"UserId\" = any({P(team.ToArray(), "bigint[]")})"
+                : $" and p.\"UserId\" = {P(scope.AgentId ?? -1, "bigint")}",
             _ => "",
         };
         var baseP = Base("p.\"CurrencyName\"");
@@ -195,7 +199,9 @@ public sealed class SemanticSql(SemanticContext ctx, SalesOptions options, DateO
         var scopeSql = scope.Level switch
         {
             SalesRowScope.RegionLevel => $" and mk.\"BranchId\" = any({P(scope.BranchIds.ToArray(), "bigint[]")})",
-            SalesRowScope.AgentLevel => $" and v.\"UserId\" = {P(scope.AgentId ?? -1, "bigint")}",
+            SalesRowScope.AgentLevel => scope.TeamIds is { } team
+                ? $" and v.\"UserId\" = any({P(team.ToArray(), "bigint[]")})"
+                : $" and v.\"UserId\" = {P(scope.AgentId ?? -1, "bigint")}",
             _ => "",
         };
         var fromP = P(from, "date");

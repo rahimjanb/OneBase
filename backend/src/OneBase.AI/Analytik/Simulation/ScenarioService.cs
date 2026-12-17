@@ -494,7 +494,7 @@ public sealed class ScenarioService(
         return c.Principal.Sales.Level switch
         {
             SalesRowScope.RegionLevel => level == SalesRowScope.RegionLevel && regions.All(r => c.Principal.Sales.RegionIds.Any(x => x.ToString() == r)),
-            SalesRowScope.AgentLevel => level == SalesRowScope.AgentLevel && agent == c.Principal.Sales.AgentId?.ToString(),
+            SalesRowScope.AgentLevel => level == SalesRowScope.AgentLevel && agent == c.Principal.Sales.AgentKey,
             _ => false,
         };
     }

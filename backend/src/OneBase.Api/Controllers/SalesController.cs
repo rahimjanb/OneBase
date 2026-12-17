@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using OneBase.Api.Auth;
+using OneBase.Application.Abstractions;
 using OneBase.Application.Sales;
 using OneBase.Application.Sales.Access;
 using OneBase.Application.Sales.Metrics;
@@ -9,6 +10,7 @@ using OneBase.Application.Sales.Primary;
 using OneBase.Application.Sales.SkuSales;
 using OneBase.Application.Sales.Stock;
 using OneBase.Application.Security;
+using OneBase.Domain.Sales;
 
 namespace OneBase.Api.Controllers;
 
@@ -37,7 +39,9 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
 
     /// <summary>
     /// from/to — диапазон дней для календаря визитов (по умолчанию с 1-го по последний день данных; from=to — один день);
-    /// metric и category — календарь месяца по регионам, как у региона.
+    /// metric и category — календарь месяца по регионам, как у региона; planDay — день месяца для «Плана на дату» таблицы регионов
+    /// (по умолчанию — отчётный день; SalesAnalytics.WithPlanDay); basis — календарь месяца по доставленному (по умолчанию) или «orders» — по
+    /// заявкам (дата ввода заказа; так же у направления и «Моих регионов»).
     /// </summary>
     [SalesOrganizationOnly]
     [HttpGet("republic")]
@@ -47,10 +51,14 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] int? to,
         [FromQuery] string metric = "kg",
         [FromQuery] long? category = null,
+        [FromQuery] int? planDay = null,
+        [FromQuery] string? basis = null,
         CancellationToken ct = default)
     {
         metric = metric is "sum" or "akb" ? metric : "kg";
-        return (await Load(q, ct)).CachedRepublic(from, to, metric, metric == "akb" ? category : null);
+        var analytics = await Load(q, ct);
+        return analytics.WithCalendarBasis(
+            analytics.WithPlanDay(analytics.CachedRepublic(from, to, metric, metric == "akb" ? category : null), planDay), basis, wholeCountry: true);
     }
 
     [SalesScoped]
@@ -62,6 +70,8 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] int? to,
         [FromQuery] string metric = "kg",
         [FromQuery] long? category = null,
+        [FromQuery] int? planDay = null,
+        [FromQuery] string? basis = null,
         CancellationToken ct = default)
     {
         // Чужое направление — 404, как будто его нет (РМ видит только свои; СВР и ТП — ни одного).
@@ -73,12 +83,15 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
 
         var analytics = await Load(q, ct);
         metric = metric is "sum" or "akb" ? metric : "kg";
-        return analytics.HasDirection(id) ? OwnQuality(analytics.CachedDirection(id, from, to, metric, metric == "akb" ? category : null), scope) : NotFound();
+        return analytics.HasDirection(id)
+            ? OwnQuality(analytics.WithCalendarBasis(
+                analytics.WithPlanDay(analytics.CachedDirection(id, from, to, metric, metric == "akb" ? category : null), planDay), basis), scope)
+            : NotFound();
     }
 
     /// <summary>
     /// «Мои регионы»: РМ и супервайзер — все регионы своего охвата одним экраном (у РМ — и регионы его направлений), как страница направления.
-    /// Вся организация и ТП — 404: у них своя страница (страна, карточка ТП).
+    /// Вся организация, ТП и СВР со своей командой — 404: у них своя страница (страна, карточка ТП, «Моя команда»).
     /// </summary>
     [SalesScoped]
     [HttpGet("my")]
@@ -88,17 +101,20 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] int? to,
         [FromQuery] string metric = "kg",
         [FromQuery] long? category = null,
+        [FromQuery] int? planDay = null,
+        [FromQuery] string? basis = null,
         CancellationToken ct = default)
     {
         var scope = await ScopeAsync(ct);
-        if (!(scope.IsRm || scope.IsSupervisor) || scope.RegionIds.Count == 0)
+        if (!(scope.IsRm || scope.IsSupervisor) || scope.RegionIds.Count == 0 || scope.HasTeam)
         {
             return NotFound();
         }
 
         var analytics = await Load(q, ct);
         metric = metric is "sum" or "akb" ? metric : "kg";
-        return OwnQuality(analytics.CachedMyRegions(scope.RegionIds.ToList(), from, to, metric, metric == "akb" ? category : null), scope);
+        return OwnQuality(analytics.WithCalendarBasis(
+            analytics.WithPlanDay(analytics.CachedMyRegions(scope.RegionIds.ToList(), from, to, metric, metric == "akb" ? category : null), planDay), basis), scope);
     }
 
     /// <summary>Ответ кэшируется один на всех; РМ, СВР и ТП получают его без счётчиков качества всей выгрузки (DataQualityView.ScopeOnly).</summary>
@@ -106,7 +122,10 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
 
     private static RegionView OwnQuality(RegionView view, SalesScope scope) => scope.IsOrganization ? view : view with { Quality = view.Quality.ScopeOnly() };
 
-    /// <summary>metric — календарь месяца: kg | sum | akb; category — для АКБ по категории.</summary>
+    /// <summary>
+    /// metric — календарь месяца: kg | sum | akb; category — для АКБ по категории; basis — календарь по доставленному (по умолчанию) или
+    /// «orders» — по заявкам (дата ввода заказа; SalesAnalytics.OrdersRegionCalendar).
+    /// </summary>
     [SalesScoped]
     [HttpGet("regions/{id:guid}")]
     public async Task<ActionResult<RegionView>> Region(
@@ -116,6 +135,7 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         [FromQuery] int? to,
         [FromQuery] string metric = "kg",
         [FromQuery] long? category = null,
+        [FromQuery] string? basis = null,
         CancellationToken ct = default)
     {
         var scope = await ScopeAsync(ct);
@@ -126,7 +146,9 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
 
         var analytics = await Load(q, ct);
         metric = metric is "sum" or "akb" ? metric : "kg";
-        return analytics.HasRegion(id) ? OwnQuality(analytics.CachedRegion(id, from, to, metric, metric == "akb" ? category : null), scope) : NotFound();
+        return analytics.HasRegion(id)
+            ? OwnQuality(analytics.WithCalendarBasis(analytics.CachedRegion(id, from, to, metric, metric == "akb" ? category : null), id, basis), scope)
+            : NotFound();
     }
 
     /// <summary>
@@ -245,6 +267,48 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         return view is null ? NotFound() : view;
     }
 
+    /// <summary>
+    /// «Аналитика за период» карточки ТП: посещено точек, из них с продажей и без, конверсия посещений в продажу, проданный вес и продажи по
+    /// категориям отчёта (доля категории = её вес ÷ весь вес), АКБ по правилу «Продаж» и клиентская база ТП. from/to — YYYY-MM-DD, не больше
+    /// 92 дней, to не позже сегодня; по умолчанию — с 1-го числа по сегодня. Охват — как у «Маршрута ТП» (ТП виден в месяце конца периода или его
+    /// начала).
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("agents/{id:long}/period")]
+    public async Task<ActionResult<OneBase.Application.Sales.Visits.AgentPeriodView>> AgentPeriod(
+        long id,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromServices] OneBase.Application.Sales.Visits.AgentPeriodService service,
+        [FromServices] IMemoryCache cache,
+        [FromServices] SalesCacheSignal signal,
+        CancellationToken ct)
+    {
+        var today = OneBase.Application.Field.FieldClock.Today;
+        var end = to ?? today;
+        var start = from ?? new DateOnly(end.Year, end.Month, 1);
+        const int maxDays = OneBase.Application.Sales.Visits.AgentPeriodService.MaxDays;
+        if (end > today || end < start || end.DayNumber - start.DayNumber + 1 > maxDays)
+        {
+            return BadRequest(new { error = end > today ? "Период не может заканчиваться позже сегодняшнего дня." : $"Период — от 1 до {maxDays} дней." });
+        }
+
+        var sameMonth = start.Year == end.Year && start.Month == end.Month;
+        if (!await CanSeeAgentOnAsync(id, end, ct) && (sameMonth || !await CanSeeAgentOnAsync(id, start, ct)))
+        {
+            return NotFound();
+        }
+
+        // Прошедший отрезок меняется только с загрузкой Linko — кэш до сброса данных продаж или на 30 минут; с сегодняшним днём — на 2 минуты.
+        var view = await cache.GetOrCreateAsync(("sales.agent-period", id, start, end), entry =>
+        {
+            entry.AddExpirationToken(signal.Token);
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(end < today ? 30 : 2);
+            return service.BuildAsync(id, start, end, ct);
+        });
+        return view is null ? NotFound() : view;
+    }
+
     /// <summary>ТП виден пользователю в месяце этого дня (регион ТП — по месяцу, как у страницы ТП); вся организация видит всех.</summary>
     private async Task<bool> CanSeeAgentOnAsync(long id, DateOnly day, CancellationToken ct)
     {
@@ -294,6 +358,40 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     [HttpGet("plans")]
     public async Task<PlansView> Plans([FromQuery] PeriodQuery q, CancellationToken ct) =>
         (await LoadDefaultPlan(q, ct)).CachedPlans((await ScopeAsync(ct)).Visibility);
+
+    /// <summary>
+    /// «Выполнение плана»: отставание от плана по регионам и их ТП — план, план в день и на дату по рабочим дням (пн–сб без праздников
+    /// справочника), факт, отставание, сколько нужно в день, прогноз. Вся организация — все регионы, РМ — свои; СВР и ТП — 403.
+    /// metric — kg | sum; plan=rop|factory — какой план регионов (как у «Вторички»). Праздники и пороги цвета («Настройки продаж → Цели») —
+    /// из базы на каждый запрос: правка видна сразу.
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("plan-execution")]
+    public async Task<ActionResult<PlanExecutionView>> PlanExecution(
+        [FromQuery] PeriodQuery q,
+        [FromServices] IAppDbContext db,
+        [FromQuery] string metric = "kg",
+        CancellationToken ct = default)
+    {
+        var (denied, regions) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var analytics = await Load(q, ct);
+        var start = new DateOnly(analytics.Period.Year, analytics.Period.Month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var holidays = (await db.SalesHolidays.AsNoTracking()
+                .Where(h => h.Date >= start && h.Date <= end)
+                .Select(h => new { h.Date, h.Name })
+                .ToListAsync(ct))
+            .GroupBy(h => h.Date)
+            .ToDictionary(g => g.Key, g => g.First().Name);
+        var keys = new[] { SalesTargetKeys.PlanPaceGood, SalesTargetKeys.PlanPaceBad };
+        var targets = await db.SalesTargets.AsNoTracking().Where(t => keys.Contains(t.Key)).ToDictionaryAsync(t => t.Key, t => t.Value, ct);
+        return analytics.CachedPlanExecution(regions, metric == "sum" ? "sum" : "kg", holidays, PlanThresholds.From(targets));
+    }
 
     /// <summary>
     /// «KPI»: показатели Linko по людям — выполнение, премии и фонд оплаты по регионам и направлениям. Оклад, бонусы и премии — только с
@@ -364,6 +462,68 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         CancellationToken ct = default) =>
         (await LoadDefaultPlan(q, ct)).CachedProblems(string.IsNullOrEmpty(direction) ? null : direction, criterion, vacancies, (await ScopeAsync(ct)).Visibility);
 
+    /// <summary>
+    /// «Моя команда» супервайзера за месяц: его ТП (отмеченные в окне пользователя или все ТП его регионов), плитки по ним (план — планы ТП
+    /// из Linko), таблица ТП, категории, точки «ещё не купили» и новые, свой KPI СВР из Linko, регионы (территория). Не СВР — 404.
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("team")]
+    public async Task<ActionResult<TeamView>> Team([FromQuery] PeriodQuery q, CancellationToken ct)
+    {
+        var scope = await ScopeAsync(ct);
+        if (!scope.IsSupervisor)
+        {
+            return NotFound();
+        }
+
+        return (await LoadDefaultPlan(q, ct)).CachedTeam(scope.Team, scope.RegionIds.ToList(), scope.SelfId);
+    }
+
+    /// <summary>
+    /// «Аналитика за период» команды СВР — как в карточке ТП (категории, АКБ, база, посещения), по ТП команды каждого месяца отрезка. from и
+    /// to — YYYY-MM-DD (по умолчанию с 1-го числа месяца to по сегодня), не позже сегодня, до 92 дней. Не СВР — 404.
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("team/period")]
+    public async Task<ActionResult<OneBase.Application.Sales.Visits.AgentPeriodView>> TeamPeriod(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromServices] OneBase.Application.Sales.Visits.AgentPeriodService periods,
+        [FromServices] IMemoryCache cache,
+        [FromServices] SalesCacheSignal signal,
+        CancellationToken ct)
+    {
+        var scope = await ScopeAsync(ct);
+        if (!scope.IsSupervisor)
+        {
+            return NotFound();
+        }
+
+        var today = OneBase.Application.Field.FieldClock.Today;
+        var end = to ?? today;
+        var start = from ?? new DateOnly(end.Year, end.Month, 1);
+        if (end > today)
+        {
+            return BadRequest(new { error = "Период не может заканчиваться позже сегодняшнего дня." });
+        }
+
+        if (start > end || end.DayNumber - start.DayNumber + 1 > OneBase.Application.Sales.Visits.AgentPeriodService.MaxDays)
+        {
+            return BadRequest(new { error = $"Период — от 1 до {OneBase.Application.Sales.Visits.AgentPeriodService.MaxDays} дней." });
+        }
+
+        // Кэш — по составу охвата (команда, регионы, сам СВР): два СВР одного региона с разными командами не делят ответ.
+        var team = scope.Team is null ? "" : string.Join(',', scope.Team.Order());
+        var regions = string.Join(',', scope.RegionIds.Order());
+        var view = await cache.GetOrCreateAsync(("sales.team-period", team, regions, scope.SelfId, start, end), entry =>
+        {
+            entry.AddExpirationToken(signal.Token);
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(end < today ? 30 : 2);
+            return periods.BuildTeamAsync(scope.Team, scope.RegionIds.ToList(), scope.SelfId, "Моя команда", start, end, ct);
+        });
+        return view!;
+    }
+
     /// <summary>Магазин за месяц; agent — только продажи этого ТП в магазин.</summary>
     [SalesScoped]
     [HttpGet("stores/{id:long}")]
@@ -387,8 +547,43 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
             return sold || responsible ? mine : NotFound();
         }
 
+        if (scope.HasTeam)
+        {
+            return await TeamStoreAsync(analytics, scope.Team!, id, agent, db, ct);
+        }
+
         var view = analytics.CachedStore(id, agent);
         return scope.CanSeeRegion(GuidOf(view.RegionId)) ? view : NotFound();
+    }
+
+    /// <summary>
+    /// Магазин для СВР со своей командой: точка закреплена в Linko за ТП команды — она его целиком; иначе — продажами ТП команды в ней (в этом
+    /// или прошлом месяце): agent — только ТП команды, без agent — того ТП команды, кто продал в неё больше. Чужие точки и чужие ТП — 404.
+    /// </summary>
+    private static async Task<ActionResult<StoreView>> TeamStoreAsync(SalesAnalytics analytics, IReadOnlySet<long> team, long id, long? agent,
+        OneBase.Application.Abstractions.IAppDbContext? db, CancellationToken ct)
+    {
+        static bool Sold(StoreView v) => v.Orders > 0 || v.FactKg != 0 || v.PrevMonthKg != 0;
+        var responsible = db is null ? null : await db.LinkoMarkets.AsNoTracking().Where(m => m.Id == id).Select(m => m.ResponsibleAgentId).FirstOrDefaultAsync(ct);
+        var own = responsible is { } r && team.Contains(r);
+        if (agent is { } asked)
+        {
+            if (!team.Contains(asked))
+            {
+                return new NotFoundResult();
+            }
+
+            var view = analytics.CachedStore(id, asked);
+            return own || Sold(view) ? view : new NotFoundResult();
+        }
+
+        if (own)
+        {
+            return analytics.CachedStore(id, null);
+        }
+
+        var best = team.Order().Select(a => analytics.CachedStore(id, a)).Where(Sold).OrderByDescending(v => v.FactKg + v.PrevMonthKg).FirstOrDefault();
+        return best is null ? new NotFoundResult() : best;
     }
 
     /// <summary>Экспорт и опт — филиал «Завод»: отдельно от вторички.</summary>
@@ -439,6 +634,51 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         }
 
         var view = analytics.CachedCategory(id, scoped);
+        return view is null ? NotFound() : view;
+    }
+
+    /// <summary>
+    /// «Неделя к неделе по категориям» в охвате (как у категории): АКБ, кг, сумма и заказы недели (пн–вс; идущая — по последний день данных)
+    /// и прошлой недели за те же дни. week — любой день недели; без него — последняя полная неделя месяца страницы (year, month). Неделя
+    /// считается расчётом месяца, в котором она кончается (в нём есть и прошлый месяц), — две соседние недели всегда в данных.
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("category-weeks")]
+    public async Task<ActionResult<CategoryWeeksView>> CategoryWeeks(
+        [FromQuery] PeriodQuery q,
+        [FromQuery] DateOnly? week,
+        [FromQuery] string? direction,
+        [FromQuery] Guid? region,
+        [FromQuery] long? agent,
+        [FromQuery] bool export = false,
+        CancellationToken ct = default)
+    {
+        var months = await loader.MonthsAsync(ct);
+        if (await loader.LastDataAsync(ct) is not { } last || months.Count == 0)
+        {
+            return NotFound();
+        }
+
+        // Самая ранняя неделя — та, у которой прошлая неделя целиком в месяцах с данными; самая поздняя — с последним днём данных.
+        var first = new DateOnly(months[^1].Year, months[^1].Month, 1);
+        var earliest = SalesAnalytics.MondayOf(first.AddDays(6)).AddDays(7);
+        var latest = SalesAnalytics.MondayOf(last);
+        if (earliest > latest)
+        {
+            return NotFound();
+        }
+
+        var monday = week is { } w ? SalesAnalytics.MondayOf(w) : (await LoadDefaultPlan(q, ct)).DefaultWeek();
+        monday = monday < earliest ? earliest : monday > latest ? latest : monday;
+
+        var end = monday.AddDays(6) < last ? monday.AddDays(6) : last;
+        var analytics = await loader.LoadAsync(end.Year, end.Month, ct);
+        if (await CatalogScopeAsync(analytics, direction, region, agent, export, ct) is not { } scoped)
+        {
+            return NotFound();
+        }
+
+        var view = analytics.CategoryWeeks(scoped, monday, monday > earliest ? monday.AddDays(-7) : null, monday < latest ? monday.AddDays(7) : null);
         return view is null ? NotFound() : view;
     }
 
@@ -866,10 +1106,13 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     private static AssortmentScope Scope(string? direction, Guid? region, long? agent, bool export, IReadOnlyList<Guid>? regions = null) =>
         new(string.IsNullOrEmpty(direction) ? null : direction, region, agent, export, regions);
 
-    /// <summary>Свои регионы РМ и СВР без выбора: один — он сам (регион), несколько — «Мои регионы»; ТП и вся организация — ничего.</summary>
+    /// <summary>
+    /// Свои регионы РМ и СВР без выбора: один — он сам (регион), несколько — «Мои регионы»; ТП и вся организация — ничего; СВР со своей
+    /// командой — ни одного (регионы у него не целиком: Guid.Empty, чтобы проверка охвата дала 404).
+    /// </summary>
     private static (Guid? Region, IReadOnlyList<Guid>? Regions) OwnRegions(SalesScope scope)
     {
-        if (!(scope.IsRm || scope.IsSupervisor) || scope.RegionIds.Count == 0)
+        if (!(scope.IsRm || scope.IsSupervisor) || scope.RegionIds.Count == 0 || scope.HasTeam)
         {
             return (scope.IsAgent || scope.IsOrganization ? null : Guid.Empty, null);
         }

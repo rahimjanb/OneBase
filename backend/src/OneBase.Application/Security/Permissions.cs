@@ -21,6 +21,13 @@ public static class Permissions
     /// пользователя (SalesScope): выгрузки по всей стране — только с охватом «вся организация».
     /// </summary>
     public const string SalesExport = "sales.export";
+
+    /// <summary>
+    /// Рабочее время ТП: назначать графики (каждому и массово), разовые изменения на дату, исправлять отметки начала и окончания дня — только
+    /// ТП своего охвата продаж (РМ — своих регионов, СВР — своих ТП); настройки допусков и уведомлений — с охватом «вся организация».
+    /// Смотреть рабочее время — sales.read в пределах охвата.
+    /// </summary>
+    public const string SalesWorkTime = "sales.worktime";
     public const string IntegrationsManage = "integrations.manage";
 
     /// <summary>Финансовые данные (оплаты и др.) — в том числе в ответах AI.</summary>
@@ -161,6 +168,7 @@ public static class Permissions
         SalesRead,
         SalesManage,
         SalesExport,
+        SalesWorkTime,
         FinanceRead,
         HrRead,
         FieldUse,

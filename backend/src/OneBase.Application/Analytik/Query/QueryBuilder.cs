@@ -701,7 +701,9 @@ public static partial class QueryBuilder
                 case "direction":
                     return $"{expr} = ANY({ScopeParam("directions", s.DirectionIds.ToArray())})";
                 case "agent":
-                    return $"{expr} = {ScopeParam("agent", s.AgentId ?? -1L)}";
+                    return s.TeamIds is { } team
+                        ? $"{expr} = ANY({ScopeParam("agents", team.ToArray())})"
+                        : $"{expr} = {ScopeParam("agent", s.AgentId ?? -1L)}";
                 case "market":
                 {
                     var markets = catalog.Find("linko.Markets") ?? throw Invalid("Нет таблицы точек linko.Markets для области продаж.");

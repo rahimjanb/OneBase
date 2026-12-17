@@ -218,6 +218,26 @@ public class SecondarySalesTests
         Assert.Equal(19m, result.Lines.Sum(l => l.Kg));
     }
 
+    /// <summary>«Возвраты» карточки ТП: Returns — ровно те строки возвратов, что вычтены из факта, с документом и заказом строки Linko.</summary>
+    [Fact]
+    public void Returns_list_the_subtracted_return_lines_with_their_document_and_order()
+    {
+        var result = Build([Order(1, kg: 20)],
+        [
+            Return(9, 2, status: "not_delivered") with { OrderId = 1 },
+            Return(10, 3, created: "2026-08-31") with { OrderId = 1 },
+            Return(11, 1) with { OrderId = 1 },
+            Return(12, 4, branch: "Завод") with { OrderId = 7 }, // экспорт и опт — в Excluded, не в возвраты вторички
+            Return(13, 5, branch: "К К Мерч") with { OrderId = 8 }, // пропускаемый филиал — никуда
+        ]);
+
+        var returned = Assert.Single(result.Returns!);
+        Assert.Equal((11L, 1L, 1m, 1000m, 1L, 100L), (returned.ReturnId, returned.OrderId!.Value, returned.Kg, returned.Revenue, returned.AgentId!.Value,
+            returned.MarketId!.Value));
+        Assert.Equal(-result.Lines.Where(l => l.OrderId == null).Sum(l => l.Kg), result.Returns!.Sum(r => r.Kg));
+        Assert.Equal(-4m, result.Excluded.Sum(l => l.Kg));
+    }
+
     [Fact]
     public void Outlet_that_returned_the_whole_purchase_is_not_in_akb()
     {

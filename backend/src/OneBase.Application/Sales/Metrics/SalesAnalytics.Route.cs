@@ -48,20 +48,23 @@ public sealed partial class SalesAnalytics
     /// (DOC-rules §9.1): заказ «по маршруту», если в день его ввода в эту точку был выполненный визит по плану, «вне маршрута» — если только
     /// визит без плана, иначе «без визита»; визит «с заказом» — у этого ТП в этой точке в этот день есть заказ (по дню ввода).
     /// Область: агент, иначе регион, иначе направление (РМ), иначе республика. Строки ТП — у региона и одного ТП; withAgents — и у шире.
+    /// agents — несколько ТП (команда СВР): как у одного ТП — только их строки, по регионам, где они работают (пусто — ничего).
     /// </summary>
-    public RouteSplitView RouteSplit(DateOnly from, DateOnly to, Guid? region = null, Guid? direction = null, long? agent = null, bool withAgents = false)
+    public RouteSplitView RouteSplit(DateOnly from, DateOnly to, Guid? region = null, Guid? direction = null, long? agent = null, bool withAgents = false,
+        IReadOnlyCollection<long>? agents = null)
     {
         (from, to) = ClipToMonth(from, to);
-        var regions = ScopeRegions(region, direction, agent);
-        var keep = agent is not null || region is not null || withAgents;
+        var only = OnlyAgents(agent, agents);
+        var regions = ScopeRegions(region, direction, only);
+        var keep = only is not null || region is not null || withAgents;
         var rows = new List<RouteSplitRow>();
         var scopeLines = new List<SaleLine>();
         var scopeAgents = new List<long>();
-        var counted = CountedAgents(agent);
+        var counted = CountedAgents(only);
         var outside = new List<SaleLine>();
         foreach (var id in regions)
         {
-            var (team, lines, extra) = RegionLines(id, from, to, agent, counted);
+            var (team, lines, extra) = RegionLines(id, from, to, only, counted);
             var agentRows = team.Select(x => RouteAgent(x, from, to))
                 .Where(x => x.Plan + x.DoneInPlan + x.DoneOffPlan + x.Total.Orders > 0 || x.ReturnsKg != 0)
                 .OrderByDescending(x => x.Total.Revenue)
@@ -70,7 +73,7 @@ public sealed partial class SalesAnalytics
             scopeLines.AddRange(lines);
             scopeAgents.AddRange(team);
             var row = Combine(id.ToString(), _regions.TryGetValue(id, out var info) ? info.Name : "Без региона", null, agentRows, lines, keep);
-            if (row.Plan + row.DoneInPlan + row.DoneOffPlan + row.Total.Orders > 0 || agent is not null || region is not null)
+            if (row.Plan + row.DoneInPlan + row.DoneOffPlan + row.Total.Orders > 0 || only is not null || region is not null)
             {
                 rows.Add(row);
             }
@@ -78,6 +81,7 @@ public sealed partial class SalesAnalytics
 
         var regionRows = rows.OrderByDescending(x => x.Total.Revenue).ToList();
         var name = agent is { } ag ? AgentName(ag)
+            : agents is not null ? "Команда"
             : region is { } rg ? (_regions.TryGetValue(rg, out var ri) ? ri.Name : "Без региона")
             : direction is { } dg && _directions.TryGetValue(dg, out var di) ? di.Name
             : "Республика";
@@ -99,11 +103,13 @@ public sealed partial class SalesAnalytics
     /// Чистый вес по точкам за дни from–to месяца в той же области, что итог RouteSplit (те же строки). Для АКБ периода через границу месяца:
     /// веса точек по месяцам складываются, АКБ периода — точки с суммой больше нуля (SalesMath.MarketKg), а не сумма АКБ месяцев.
     /// </summary>
-    public Dictionary<long, decimal> MarketKg(DateOnly from, DateOnly to, Guid? region = null, Guid? direction = null, long? agent = null)
+    public Dictionary<long, decimal> MarketKg(DateOnly from, DateOnly to, Guid? region = null, Guid? direction = null, long? agent = null,
+        IReadOnlyCollection<long>? agents = null)
     {
         (from, to) = ClipToMonth(from, to);
-        var counted = CountedAgents(agent);
-        return SalesMath.MarketKg(ScopeRegions(region, direction, agent).SelectMany(id => RegionLines(id, from, to, agent, counted).Lines));
+        var only = OnlyAgents(agent, agents);
+        var counted = CountedAgents(only);
+        return SalesMath.MarketKg(ScopeRegions(region, direction, only).SelectMany(id => RegionLines(id, from, to, only, counted).Lines));
     }
 
     /// <summary>Отрезок внутри месяца отчёта: не раньше 1-го числа и не позже последнего дня данных.</summary>
@@ -114,26 +120,34 @@ public sealed partial class SalesAnalytics
         return (from < _d.MonthStart ? _d.MonthStart : from, to > last ? last : to);
     }
 
-    /// <summary>Регионы области: регион ТП, регион или регионы направления, иначе все (без «Без региона»).</summary>
-    private IReadOnlyList<Guid> ScopeRegions(Guid? region, Guid? direction, long? agent) =>
-        agent is { } a
-            ? [_agentRegion.GetValueOrDefault(a, NoRegionId)]
+    /// <summary>ТП области: один (agent) или несколько (agents — команда СВР); null — область региона, направления или республики.</summary>
+    private static IReadOnlySet<long>? OnlyAgents(long? agent, IReadOnlyCollection<long>? agents) =>
+        agent is { } one ? new HashSet<long> { one } : agents?.ToHashSet();
+
+    /// <summary>Регионы области: регионы её ТП (only), регион или регионы направления, иначе все (без «Без региона»).</summary>
+    private IReadOnlyList<Guid> ScopeRegions(Guid? region, Guid? direction, IReadOnlySet<long>? only) =>
+        only is not null
+            ? only.Select(a => _agentRegion.GetValueOrDefault(a, NoRegionId)).Distinct().ToList()
             : region is { } r
                 ? [r]
                 : _regions.Keys.Where(id => id != NoRegionId && (direction is not { } d || _regions[id].DirectionId == d)).ToList();
 
-    /// <summary>ТП команды с регионом — их продажи считаются по ним самим; null — область одного ТП.</summary>
-    private HashSet<long>? CountedAgents(long? agent) =>
-        agent is null ? AgentsIn(null).Where(x => InTeam(x) && _agentRegion.GetValueOrDefault(x, NoRegionId) != NoRegionId).ToHashSet() : null;
+    /// <summary>ТП команды с регионом — их продажи считаются по ним самим; null — область ТП (only: только их строки).</summary>
+    private HashSet<long>? CountedAgents(IReadOnlySet<long>? only) =>
+        only is null ? AgentsIn(null).Where(x => InTeam(x) && _agentRegion.GetValueOrDefault(x, NoRegionId) != NoRegionId).ToHashSet() : null;
 
     /// <summary>
     /// Строки факта региона за дни отрезка: продажи ТП команды (у одного ТП — только его) и продажи вне команды — по филиалу в итоге региона,
     /// как в «Продажах»: иначе факт дней меньше факта страниц (Самарканд — «Филиал Оператор», Термез — «Офис»). ТП команды считаются по себе
-    /// (в любом филиале), поэтому их строки во «вне команды» не попадают. Outside — эти строки отдельно.
+    /// (в любом филиале), поэтому их строки во «вне команды» не попадают. Outside — эти строки отдельно. only — ТП области (один или команда СВР):
+    /// в регионе — те из них, кто в нём работает, только их строки.
     /// </summary>
-    private (List<long> Team, List<SaleLine> Lines, List<SaleLine> Outside) RegionLines(Guid id, DateOnly from, DateOnly to, long? agent, HashSet<long>? counted)
+    private (List<long> Team, List<SaleLine> Lines, List<SaleLine> Outside) RegionLines(Guid id, DateOnly from, DateOnly to, IReadOnlySet<long>? only,
+        HashSet<long>? counted)
     {
-        List<long> team = agent is { } one ? [one] : AgentsIn(new HashSet<Guid> { id }).Where(InTeam).ToList();
+        var team = only is not null
+            ? only.Where(a => _agentRegion.GetValueOrDefault(a, NoRegionId) == id).ToList()
+            : AgentsIn(new HashSet<Guid> { id }).Where(InTeam).ToList();
         var lines = team.SelectMany(x => AgentLines(x, from, to)).ToList();
         var outside = counted is null
             ? []
@@ -152,9 +166,17 @@ public sealed partial class SalesAnalytics
     /// </summary>
     public IReadOnlyList<SaleLine> ScopeLines(DateOnly from, DateOnly to, Guid? region = null, long? agent = null)
     {
-        var counted = CountedAgents(agent);
-        return ScopeRegions(region, null, agent).SelectMany(id => RegionLines(id, from, to, agent, counted).Lines).ToList();
+        var only = OnlyAgents(agent, null);
+        var counted = CountedAgents(only);
+        return ScopeRegions(region, null, only).SelectMany(id => RegionLines(id, from, to, only, counted).Lines).ToList();
     }
+
+    /// <summary>
+    /// Точки ТП с заказами «отдан» (у курьера, Sales:InTransitStatuses) за дни отрезка идущего месяца: в факт и АКБ они ещё не вошли — войдут
+    /// после доставки. У закрытого месяца таких строк нет — «отдан» там уже продажа.
+    /// </summary>
+    public IReadOnlySet<long> AgentInTransitMarkets(long agent, DateOnly from, DateOnly to) =>
+        _d.InTransit.Where(l => l.AgentId == agent && l.MarketId != null && l.Date >= from && l.Date <= to).Select(l => l.MarketId!.Value).ToHashSet();
 
     /// <summary>Строки факта ТП за дни отрезка (по дате реализации — как в «Продажах»).</summary>
     private IEnumerable<SaleLine> AgentLines(long agent, DateOnly from, DateOnly to) =>

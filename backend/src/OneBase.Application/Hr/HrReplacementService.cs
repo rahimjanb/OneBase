@@ -226,7 +226,9 @@ public sealed class HrReplacementService(
                     : latest.Action == HrReplacementActions.Kept && (latest.Year, latest.Month).CompareTo((windowYear, windowMonth)) < 0 ? "new"
                     : latest.Action;
                 var node = MatchRegion(last.RegionName, orgRegions.Select(n => (n.Id, n.Title)));
-                var people = assignees.Where(a => (a.Region is { } r && r == last.RegionId) || (a.Direction is { } d && d == last.DirectionId))
+                var people = assignees.Where(a => a.Team is { } team
+                        ? team.Contains(id)
+                        : (a.Region is { } r && r == last.RegionId) || (a.Direction is { } d && d == last.DirectionId))
                     .Select(a => a.View).DistinctBy(a => a.Id).ToList();
                 return new HrReplacementCandidate(
                     id, last.Name, last.RegionId, last.RegionName, last.Supervisor, last.DirectionName, last.Manager, monthsOf,
@@ -249,9 +251,13 @@ public sealed class HrReplacementService(
         return months.Count == 0 ? [] : months[^1].Keys.Where(id => months.All(m => Failed(m.GetValueOrDefault(id)))).ToList();
     }
 
-    private sealed record ScopeUser(Guid? Region, Guid? Direction, HrReplacementAssignee View);
+    /// <summary>
+    /// Ответственный за замену: СВР — по региону, СВР со своей командой — за её ТП в любом регионе (как его охват «Продаж»: ТП команды, переведённый
+    /// в другой регион, остаётся его), РМ — по направлению.
+    /// </summary>
+    private sealed record ScopeUser(Guid? Region, Guid? Direction, HrReplacementAssignee View, IReadOnlySet<long>? Team = null);
 
-    /// <summary>Пользователи с охватом СВР региона или РМ направления — кому можно поставить задачу.</summary>
+    /// <summary>Пользователи с охватом СВР региона (или со своей командой) или РМ направления — кому можно поставить задачу.</summary>
     private async Task<List<ScopeUser>> AssigneesAsync(IReadOnlyCollection<Guid> regions, CancellationToken ct)
     {
         var scopes = await db.SalesUserScopes.AsNoTracking().Where(s => s.Level == SalesScopeLevel.Supervisor || s.Level == SalesScopeLevel.Rm).ToListAsync(ct);
@@ -269,7 +275,15 @@ public sealed class HrReplacementService(
         {
             if (s.Level == SalesScopeLevel.Supervisor)
             {
-                result.AddRange(s.RegionIds.Where(regions.Contains).Select(r => new ScopeUser(r, null, new HrReplacementAssignee(s.UserId, users[s.UserId], "СВР"))));
+                var view = new HrReplacementAssignee(s.UserId, users[s.UserId], "СВР");
+                if (s.TeamAgentIds.Count > 0)
+                {
+                    result.Add(new ScopeUser(null, null, view, s.TeamAgentIds.ToHashSet()));
+                }
+                else
+                {
+                    result.AddRange(s.RegionIds.Where(regions.Contains).Select(r => new ScopeUser(r, null, view)));
+                }
             }
             else
             {

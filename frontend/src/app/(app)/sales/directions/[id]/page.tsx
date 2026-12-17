@@ -19,7 +19,7 @@ export default async function DirectionPage({
   const scope = await mySalesScope(); // крошки и «Назад» — без страниц, закрытых охвату
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const path = `/sales/directions/${id}`;
-  const data = await apiGetOrNull<GroupView>(`/api/sales/directions/${id}${apiQuery(sp, ["from", "to", "metric", "category"])}`, path);
+  const data = await apiGetOrNull<GroupView>(`/api/sales/directions/${id}${apiQuery(sp, ["from", "to", "metric", "category", "basis", "planDay"])}`, path);
   if (!data) notFound();
   const q = periodQuery(sp);
   // Служебная группа «Без направления» (id none): имя и подпись — тексты сервера, переводятся; у направления это данные.

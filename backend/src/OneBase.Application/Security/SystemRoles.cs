@@ -72,6 +72,12 @@ public static class SystemRoles
 
     public const string SalesSupervisor = "Супервайзер продаж";
 
+    /// <summary>
+    /// Торговый представитель в OneBase (веб и OneBase Mobile): свой ТП Linko выбирается в окне пользователя (обязательно) — охват продаж
+    /// уровня «ТП»: в «Продажах» только свои данные, «Мой рабочий график» (начало и окончание дня — по визитам Linko).
+    /// </summary>
+    public const string SalesAgentRole = "Торговый представитель";
+
     /// <summary>Роли Sales Base (sales.1base.uz).</summary>
     public const string FieldRm = "РМ (Sales Base)";
 
@@ -96,6 +102,7 @@ public static class SystemRoles
             Permissions.FilesWrite, Permissions.FilesReadAll,
             Permissions.AgentsRun, Permissions.ApprovalsDecide, Permissions.AuditRead, Permissions.FieldPlan, Permissions.WorkTasks,
             Permissions.ProcurementRequest, Permissions.ProcurementRead, Permissions.ProcurementSettings, Permissions.HrRecruitmentRead,
+            Permissions.SalesWorkTime,
         ]),
         new(DataAdmin, "Файлы отдела продаж и AI Data Manager: загрузка отчётов, изменение планов, целей и дилеров регионов с подтверждением. "
                        + "В «Настройках» — только AI Data Manager.", "sales",
@@ -130,9 +137,12 @@ public static class SystemRoles
                                   + "свои задачи, консультант, файлы.", null,
             Employee),
         new(SalesRm, "Региональный менеджер: раздел «Продажи» по своим регионам (выбираются в окне пользователя) — СВР, ТП, магазины, продажи, планы и KPI; консультант, файлы.",
-            "sales", [Permissions.SalesRead, .. Employee]),
+            "sales", [Permissions.SalesRead, Permissions.SalesWorkTime, .. Employee]),
         new(SalesSupervisor, "Супервайзер продаж: раздел «Продажи» по своим регионам (выбираются в окне пользователя) — ТП региона, магазины, продажи, планы и KPI; консультант, файлы.",
-            "sales", [Permissions.SalesRead, .. Employee]),
+            "sales", [Permissions.SalesRead, Permissions.SalesWorkTime, .. Employee]),
+        new(SalesAgentRole, "Торговый представитель: свой ТП Linko (выбирается в окне пользователя) — в «Продажах» только свои продажи, план и KPI; "
+                            + "«Мой рабочий график» — начало и окончание дня по первому и последнему визиту Linko.",
+            "sales", [Permissions.SalesRead]),
         new(FieldRm, "Sales Base: вся структура полевых продаж — команды, точки, маршруты, задачи, KPI, решения по рекомендациям AI; консультант.", null,
             [Permissions.FieldUse, Permissions.FieldManage, Permissions.AgentsRun, Permissions.WorkTasks]),
         new(FieldSupervisor, "Sales Base: своя команда — агенты, точки, маршруты, визиты, задачи и KPI команды.", null, [Permissions.FieldUse]),
@@ -146,6 +156,10 @@ public static class SystemRoles
     public static readonly IReadOnlyList<(string Role, string Permission)> Upgrades =
     [
         (Director, Permissions.FieldPlan),
+        // «Рабочее время ТП»: графики и исправления отметок — директору, РМ и супервайзеру продаж (в пределах их охвата).
+        (Director, Permissions.SalesWorkTime),
+        (SalesRm, Permissions.SalesWorkTime),
+        (SalesSupervisor, Permissions.SalesWorkTime),
         // Выгрузки Excel «Продаж» стали отдельным правом — у кого был раздел «Продажи», у того выгрузки остаются.
         (Director, Permissions.SalesExport),
         ("Продажи", Permissions.SalesExport),

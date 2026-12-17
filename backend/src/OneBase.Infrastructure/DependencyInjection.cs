@@ -115,6 +115,9 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Sales.Visits.AgentDayService>();
         // «Маршрут ТП» за неделю и месяц и проверка сопоставления Linko ↔ OneBase (сотрудники, точки) — тоже только чтение.
         services.AddScoped<OneBase.Application.Sales.Visits.AgentDaysService>();
+        services.AddScoped<OneBase.Application.Sales.Visits.AgentPeriodService>();
+        services.AddScoped<OneBase.Application.Sales.WorkTime.SalesWorkTimeService>();
+        services.AddScoped<OneBase.Application.Sales.WorkTime.SalesWorkTimeNotifier>();
         services.AddScoped<OneBase.Application.Sales.Visits.LinkoMappingService>();
         // Охват пользователя в «Продажах» (РМ / СВР / ТП) и его назначение.
         services.AddScoped<OneBase.Application.Sales.Access.SalesAccess>();
@@ -452,6 +455,11 @@ public static class DependencyInjection
         if (isolation.AllowOutbound<Work.WorkTaskReminderWorker>("Задачи и снабжение: напоминания о сроках"))
         {
             services.AddHostedService<Work.WorkTaskReminderWorker>();
+        }
+
+        if (isolation.AllowOutbound<Sales.SalesWorkTimeWorker>("Рабочее время ТП: напоминания и уведомления руководителям"))
+        {
+            services.AddHostedService<Sales.SalesWorkTimeWorker>();
         }
 
         // HR: Verifix — сотрудники, отметки и табель (только чтение API Verifix). client_secret — в «Настройки → Интеграции → HR → Verifix»

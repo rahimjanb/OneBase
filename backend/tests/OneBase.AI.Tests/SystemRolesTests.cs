@@ -34,13 +34,21 @@ public class SystemRolesTests
     public void Every_department_has_a_role_without_settings(string department)
     {
         // У отдела продаж ролей несколько: «Продажи», «РМ» и «Супервайзер продаж» (свои регионы) — у всех нет настроек и есть консультант.
+        // «Торговый представитель» — только свои данные «Продаж» и рабочий график, без консультанта.
         var roles = SystemRoles.All.Where(r => r.DepartmentCode == department && r.Name != SystemRoles.DataAdmin).ToList();
         Assert.NotEmpty(roles);
         Assert.All(roles, role =>
         {
             Assert.DoesNotContain(role.Permissions, SystemRoles.SettingsPermissions.Contains);
-            Assert.Contains(Permissions.AgentsRun, role.Permissions);
+            if (role.Name != SystemRoles.SalesAgentRole)
+            {
+                Assert.Contains(Permissions.AgentsRun, role.Permissions);
+            }
         });
+        if (department == "sales")
+        {
+            Assert.Equal([Permissions.SalesRead], SystemRoles.All.Single(r => r.Name == SystemRoles.SalesAgentRole).Permissions);
+        }
     }
 
     [Fact]

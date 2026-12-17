@@ -1920,5 +1920,169 @@
   "srTasks": "Задачи",
   "srPeople": "Сотрудники",
   "srNothing": "Ничего не найдено",
-  "srClear": "Очистить"
+  "srClear": "Очистить",
+  "wtTitle": "Мой рабочий график",
+  "wtTeamTitle": "Рабочее время ТП",
+  "wtHomeTitle": "Рабочий день",
+  "wtToday": "Сегодня, {date}",
+  "@wtToday": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "wtShift": "Смена",
+  "wtNoSchedule": "График не назначен — обратитесь к руководителю.",
+  "wtDayOff": "Выходной",
+  "wtDayOffOnce": "Выходной (разово)",
+  "wtHoliday": "Праздник: {name}",
+  "@wtHoliday": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "wtOverride": "разовое изменение",
+  "wtBreak": "перерыв {time}",
+  "@wtBreak": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "wtFactStart": "Факт. начало",
+  "wtFactEnd": "Факт. окончание",
+  "wtLate": "Опоздание",
+  "wtLateNow": "уже {d}",
+  "@wtLateNow": {
+    "placeholders": {
+      "d": {
+        "type": "String"
+      }
+    }
+  },
+  "wtRemaining": "Осталось до конца смены",
+  "wtMin": "{n} мин",
+  "@wtMin": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "wtHours": "{h} ч",
+  "@wtHours": {
+    "placeholders": {
+      "h": {
+        "type": "String"
+      }
+    }
+  },
+  "wtHoursMin": "{h} ч {m} мин",
+  "@wtHoursMin": {
+    "placeholders": {
+      "h": {
+        "type": "String"
+      },
+      "m": {
+        "type": "String"
+      }
+    }
+  },
+  "wtTimeNote": "Время — по Ташкенту. Опоздание — позже начала смены больше чем на {n} мин.",
+  "@wtTimeNote": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "wtOffline": "Нет связи: показать день не получилось.",
+  "wtFactNote": "Начало дня — первый визит в Linko, окончание — последний визит (после конца смены).",
+  "wtMonth": "Этот месяц",
+  "wtWeek": "Мой график",
+  "wtValidFrom": "Действует с {date}",
+  "@wtValidFrom": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "wtWeekdays": "Пн,Вт,Ср,Чт,Пт,Сб,Вс",
+  "wtLateHistory": "История опозданий",
+  "wtNoLate": "Опозданий за месяц нет.",
+  "wtShiftFrom": "смена с {time}",
+  "@wtShiftFrom": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "wtWorkedDays": "Отработанные дни",
+  "wtNoWorked": "Отметок начала дня за месяц нет.",
+  "wtPlannedDays": "Рабочих дней",
+  "wtFullDays": "Полных дней",
+  "wtLateCount": "Опозданий",
+  "wtEarlyCount": "Ранних уходов",
+  "wtWorked": "Отработано",
+  "wtAbsences": "Отсутствий",
+  "wtEarlyLeave": "ранний уход {d}",
+  "@wtEarlyLeave": {
+    "placeholders": {
+      "d": {
+        "type": "String"
+      }
+    }
+  },
+  "wtOvertime": "переработка {d}",
+  "@wtOvertime": {
+    "placeholders": {
+      "d": {
+        "type": "String"
+      }
+    }
+  },
+  "wtLastVisit": "последний визит {time}",
+  "@wtLastVisit": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "wtArrived": "дошло в {time}",
+  "@wtArrived": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "wtStNoSchedule": "Нет графика",
+  "wtStDayOff": "Выходной",
+  "wtStDayOffWork": "Работа в выходной",
+  "wtStFuture": "Впереди",
+  "wtStUpcoming": "Смена не началась",
+  "wtStNotStarted": "Не начал",
+  "wtStWaiting": "Ждём данные Linko",
+  "wtStWorking": "Работает",
+  "wtStFinished": "Завершил",
+  "wtStNoEnd": "Нет окончания",
+  "wtStAbsent": "Отсутствовал",
+  "wtSrcCorrection": "исправление",
+  "wtSrcLinko": "визит Linko",
+  "wtAgents": "ТП",
+  "wtWorking": "Работают",
+  "wtFinished": "Завершили",
+  "wtNotStarted": "Не начали",
+  "wtLateAgents": "Опоздали",
+  "wtAbsent": "Отсутствуют",
+  "wtNoAgents": "В охвате нет ТП с данными за этот день.",
+  "wtPrevDay": "Предыдущий день",
+  "wtNextDay": "Следующий день"
 }

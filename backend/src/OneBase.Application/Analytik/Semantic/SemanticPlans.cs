@@ -138,7 +138,7 @@ public sealed class SemanticPlans(IAppDbContext db, SalesOptions options, SalesD
 
             foreach (var agent in monthStaff.GroupBy(s => s.LinkoUserId))
             {
-                if (scope.Level == SalesRowScope.AgentLevel && agent.Key != scope.AgentId)
+                if (!scope.SeesAgent(agent.Key))
                 {
                     continue;
                 }

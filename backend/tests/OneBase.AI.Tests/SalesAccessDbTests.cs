@@ -101,6 +101,33 @@ public class SalesAccessDbTests(DataManagerDb fixture) : IClassFixture<DataManag
         Assert.True(SalesScope.Organization.CanSeeAgent(1, null));
     }
 
+    [Fact]
+    public void Supervisor_with_a_team_sees_team_and_himself_but_not_whole_regions()
+    {
+        var (r1, r2) = (Guid.NewGuid(), Guid.NewGuid());
+        var sv = new SalesScope(SalesScopeLevel.Supervisor, new HashSet<Guid>(), new HashSet<Guid> { r1 }, null, new HashSet<long> { 5, 6 }, 99);
+        Assert.True(sv.HasTeam);
+        Assert.True(sv.CanSeeAgent(5, r2));   // ТП команды — где бы ни продавал
+        Assert.True(sv.CanSeeAgent(99, null)); // сам СВР
+        Assert.False(sv.CanSeeAgent(7, r1));  // ТП его региона вне команды
+        Assert.False(sv.CanSeeRegion(r1));    // регион целиком — нет
+        var seen = sv.Visibility;
+        Assert.False(seen.IsAll);
+        Assert.True(seen.Sees(6, r2));
+        Assert.True(seen.Sees(99, r2));
+        Assert.False(seen.Sees(7, r1));
+        Assert.False(seen.Region(r1));
+
+        // Без команды — как раньше: регионы целиком, плюс он сам в Linko.
+        var regional = new SalesScope(SalesScopeLevel.Supervisor, new HashSet<Guid>(), new HashSet<Guid> { r1 }, null, null, 99);
+        Assert.False(regional.HasTeam);
+        Assert.True(regional.CanSeeAgent(7, r1));
+        Assert.True(regional.CanSeeAgent(99, null));
+        Assert.False(regional.CanSeeAgent(7, r2));
+        Assert.True(regional.CanSeeRegion(r1));
+        Assert.True(regional.Visibility.Region(r1));
+    }
+
     [PostgresFact]
     public async Task Rm_sees_regions_of_own_directions_only_and_a_moved_region_leaves_at_once()
     {

@@ -50,9 +50,15 @@ public partial class SalesAnalyticsTests
         IReadOnlyList<StaffIndicator>? indicators = null,
         IReadOnlyDictionary<long, Guid>? kpiRegions = null,
         IReadOnlyList<AkbPlanRow>? akbPlans = null,
-        FlagThresholds? thresholds = null) => new()
+        FlagThresholds? thresholds = null,
+        IReadOnlyList<SaleLine>? inTransit = null,
+        IReadOnlyList<ReturnLine>? returns = null,
+        IReadOnlyDictionary<long, DateOnly>? returnOrderDates = null) => new()
     {
         Today = today ?? DateOnly.MaxValue,
+        InTransit = inTransit ?? [],
+        Returns = returns ?? [],
+        ReturnOrderDates = returnOrderDates ?? new Dictionary<long, DateOnly>(),
         AkbPlans = akbPlans ?? [],
         Indicators = indicators ?? [],
         KpiRegions = kpiRegions ?? new Dictionary<long, Guid>(),

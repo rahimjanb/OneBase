@@ -221,7 +221,7 @@ export type UnitRow = {
   regionNames: string[];
   flags: FlagCounts;
   planFactKg: number | null;
-  kind: "republic" | "direction" | "region";
+  kind: "republic" | "direction" | "region" | "total";
   executionLevel: TargetLevel | null;
   forecastExecutionLevel: TargetLevel | null;
   /** Направление-канал (Sales:ChannelRegions — «Базар», «КА»): не региональный менеджер. */
@@ -230,6 +230,14 @@ export type UnitRow = {
   akbPlan?: AkbPlanTile | null;
   /** «У курьера, кг»: заказы «отдан» идущего месяца в области — в факт не вошли (у закрытого месяца — null). */
   inTransitKg?: number | null;
+  /** «План на дату»: план × доля обычного месяца к дню плана (сервер, как у прогноза); закрытый месяц или нет плана — null. */
+  planToDateKg?: number | null;
+  /** «Отклонение»: факт в плане − план на дату (минус — отстаём). */
+  deviationKg?: number | null;
+  /** «Вып. на дату»: факт в плане ÷ план на дату. */
+  executionToDate?: number | null;
+  /** Цвет «на дату» и отклонения — уровень сервера (пороги таблиц 90/60%, в начале месяца — без цвета). */
+  executionToDateLevel?: TargetLevel | null;
 };
 
 /**
@@ -351,6 +359,10 @@ export type GroupView = {
   visitCalendarTotal: VisitCalendarRow;
   /** Календарь месяца по регионам (metric и category в адресе — как у региона). */
   calendar: MonthCalendar;
+  /** «Итого» таблицы регионов — с сервера: суммы строк, проценты из общих сумм (не среднее регионов). */
+  regionsTotal?: UnitRow | null;
+  /** День месяца, на который посчитан «План на дату» (planDay в адресе, по умолчанию — отчётный); закрытый месяц — null. */
+  planDay?: number | null;
 };
 
 /** Мера «по месяцам» (кг или сум): итог, те же категории, что у АКБ, среднее за месяц — с сервера. */
@@ -560,6 +572,51 @@ export type AgentView = {
   revenueExecutionLevel: TargetLevel | null;
   /** План АКБ ТП из Linko и его выполнение; null — плана нет. */
   akbPlan?: AkbPlanTile | null;
+  /** Возвраты по его продажам за месяц — те же строки, что вычтены из факта (отгружено − возвраты = факт). */
+  returns?: AgentReturns | null;
+};
+
+/**
+ * «Возвраты» карточки ТП: документы возврата Linko, где он ТП (принятые, в месяце по отчётный день, без «Завода»). shareKg и shareRevenue —
+ * возвраты ÷ отгружено по его заказам месяца (нет отгрузок — null).
+ */
+export type AgentReturns = {
+  documents: number;
+  orders: number;
+  markets: number;
+  kg: number;
+  revenue: number;
+  shippedKg: number;
+  shippedRevenue: number;
+  shareKg: number | null;
+  shareRevenue: number | null;
+  docs: AgentReturnDoc[];
+  products: AgentReturnProduct[];
+};
+
+/** Документ возврата: orders — заказы, из которых вернули товар (date — день ввода заказа; заказа нет в копии Linko — null). */
+export type AgentReturnDoc = {
+  returnId: number;
+  date: string;
+  marketId: number | null;
+  marketName: string;
+  orders: { orderId: number; date: string | null }[];
+  products: { productId: number | null; name: string; kg: number; revenue: number }[];
+  kg: number;
+  revenue: number;
+};
+
+/** Возвращённый товар за месяц: shippedKg — отгружено по заказам ТП, share — возвращено ÷ отгружено. */
+export type AgentReturnProduct = {
+  productId: number | null;
+  name: string;
+  code: string | null;
+  category: string;
+  kg: number;
+  revenue: number;
+  documents: number;
+  shippedKg: number;
+  share: number | null;
 };
 
 /** score — тяжесть замечаний (сервер): список отсортирован по ней, rank — место в списке. */

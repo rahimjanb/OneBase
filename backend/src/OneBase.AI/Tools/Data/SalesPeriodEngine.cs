@@ -2,10 +2,13 @@ using OneBase.Application.Sales.Metrics;
 
 namespace OneBase.AI.Tools.Data;
 
-/// <summary>Область продаж: ТП, иначе регион, иначе направление РМ, иначе республика.</summary>
-public sealed record SalesScope(Guid? Region = null, Guid? Direction = null, long? Agent = null)
+/// <summary>Область продаж: ТП (Agents — несколько ТП, команда СВР), иначе регион, иначе направление РМ, иначе республика.</summary>
+public sealed record SalesScope(Guid? Region = null, Guid? Direction = null, long? Agent = null, IReadOnlyList<long>? Agents = null)
 {
-    public bool Republic => Region is null && Direction is null && Agent is null;
+    public bool Republic => Region is null && Direction is null && !OfAgents;
+
+    /// <summary>Область — ТП: один или команда; строки только их, не регионы целиком.</summary>
+    public bool OfAgents => Agent is not null || Agents is not null;
 }
 
 /// <summary>Слагаемые продаж части периода: заказы, выручка (сум), кг (заказы − возвраты), возвраты (кг). АКБ — отдельно: она не складывается.</summary>
@@ -109,7 +112,7 @@ public static class SalesPeriodEngine
 
             dataThrough = to;
             covered.Add((new DateRange(part.From, to), m));
-            var slice = m.Slice(part.From, to, scope, agents || scope.Region is not null || scope.Agent is not null);
+            var slice = m.Slice(part.From, to, scope, agents || scope.Region is not null || scope.OfAgents);
             total = total.Add(slice.Total);
             var partMarkets = m.Markets(part.From, to, scope);
             Merge(markets, partMarkets);
@@ -117,7 +120,7 @@ public static class SalesPeriodEngine
             days.AddRange(slice.Days);
 
             // Строки регионов — у республики и направления (у региона и ТП строка региона — это вся область, не регион целиком).
-            if (regions && scope.Region is null && scope.Agent is null)
+            if (regions && scope.Region is null && !scope.OfAgents)
             {
                 foreach (var r in slice.Regions.Where(r => Guid.TryParse(r.Id, out _)))
                 {
@@ -205,7 +208,7 @@ internal sealed class AnalyticsMonth(SalesAnalytics analytics) : ISalesMonth
 
     public SalesSlice Slice(DateOnly from, DateOnly to, SalesScope scope, bool agents)
     {
-        var view = analytics.RouteSplit(from, to, scope.Region, scope.Direction, scope.Agent, agents);
+        var view = analytics.RouteSplit(from, to, scope.Region, scope.Direction, scope.Agent, agents, scope.Agents);
         static SalesFigures Figures(RouteSplitRow r) => new(r.Total.Orders, r.Total.Revenue, r.Total.Kg, r.ReturnsKg);
         return new SalesSlice(
             Figures(view.Total),
@@ -215,5 +218,5 @@ internal sealed class AnalyticsMonth(SalesAnalytics analytics) : ISalesMonth
     }
 
     public IReadOnlyDictionary<long, decimal> Markets(DateOnly from, DateOnly to, SalesScope scope) =>
-        analytics.MarketKg(from, to, scope.Region, scope.Direction, scope.Agent);
+        analytics.MarketKg(from, to, scope.Region, scope.Direction, scope.Agent, scope.Agents);
 }

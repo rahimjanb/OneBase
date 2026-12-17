@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { bff } from "@/lib/bff";
@@ -16,35 +17,109 @@ const withQuery = (path: string, query: string) => (query ? `${path}?${query}` :
 
 // ---------- Регионы ----------
 
+const dayControl = "h-8 rounded-lg border border-line bg-surface px-2 text-xs text-ink shadow-sm max-lg:h-10";
+
 /**
- * period — идущий месяц: «План на дату» (план × доля прошедших дней месяца), «Отклонение» (факт в плане − план на дату) и «У курьера, кг»
- * (заказы «отдан» — в факт ещё не вошли), как «Все регионы» «Полевого контроля»; у закрытого месяца этих колонок нет.
+ * День «Плана на дату» по умолчанию — как на сервере (SalesAnalytics.PlanDayOf): отчётный день этого месяца, а пока данных за месяц нет — 1-е.
+ * Не день dataThrough: в начале месяца это последний день прошлого месяца (31.01 в феврале).
  */
-export function RegionsTable({ rows, query, title, hint, period }: { rows: UnitRow[]; query: string; title: string; hint?: string; period?: Period }) {
+const defaultPlanDay = (period: Pick<Period, "workedDays">) => (period.workedDays > 0 ? period.workedDays : 1);
+
+/**
+ * «План на дату»: день месяца, к которому считается план таблицы регионов (planDay в адресе). День по умолчанию — без параметра.
+ * Факт не меняется — он всегда на отчётный день; сервер пересчитывает только колонки «на дату» и «Итого».
+ */
+function PlanDayPicker({ period, planDay }: { period: Period; planDay: number }) {
   const t = useT();
-  const open = !!period && !period.closed && period.daysInMonth > 0;
-  const share = open ? Math.min(1, (period!.elapsedDays ?? period!.workedDays) / period!.daysInMonth) : null;
-  const toDate = (r: UnitRow) => (share != null && r.planKg != null ? r.planKg * share : null);
-  const deviation = (r: UnitRow) => {
-    const plan = toDate(r);
-    return plan === null ? null : (r.planFactKg ?? r.factKg) - plan;
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const ym = `${period.year}-${String(period.month).padStart(2, "0")}`;
+  const set = (value: string) => {
+    const day = Number(value.slice(8, 10));
+    if (!value.startsWith(ym) || !day) return;
+    const next = new URLSearchParams(params);
+    if (day === defaultPlanDay(period)) next.delete("planDay");
+    else next.set("planDay", String(day));
+    router.replace(`${pathname}?${next}`, { scroll: false });
+  };
+  return (
+    <label className="inline-flex items-center gap-1.5 text-xs text-ink-3">
+      {t("План на")}
+      <input
+        key={`${ym}-${planDay}`}
+        type="date"
+        aria-label={t("День, на который считается план")}
+        className={dayControl}
+        min={`${ym}-01`}
+        max={`${ym}-${String(period.daysInMonth).padStart(2, "0")}`}
+        defaultValue={`${ym}-${String(planDay).padStart(2, "0")}`}
+        onChange={(e) => set(e.target.value)}
+      />
+    </label>
+  );
+}
+
+/**
+ * «Все регионы»: строка — регион, внизу «Итого» (с сервера: суммы строк, проценты — из общих сумм). period — идущий месяц: «План на дату»
+ * (план × доля обычного хода месяца к дню плана — та же, что у прогноза), «Отклонение» (факт в плане − план на дату), «Вып. на дату»
+ * и «У курьера, кг» (заказы «отдан» — в факт ещё не вошли), как «Все регионы» «Полевого контроля»; у закрытого месяца этих колонок нет.
+ * Все цифры и цвета — с сервера, страница только показывает.
+ */
+export function RegionsTable({
+  rows,
+  total,
+  query,
+  title,
+  hint,
+  period,
+  planDay,
+  planSource,
+}: {
+  rows: UnitRow[];
+  total?: UnitRow | null;
+  query: string;
+  title: string;
+  hint?: string;
+  period?: Period;
+  planDay?: number | null;
+  planSource?: string;
+}) {
+  const t = useT();
+  const open = !!period && !period.closed && period.daysInMonth > 0 && planDay != null;
+  // День плана — в пределах месяца: поле даты с «31» в 30-дневном месяце было бы пустым (сервер присылает день этого месяца).
+  const shownDay = open ? Math.min(planDay!, period!.daysInMonth) : 0;
+  const dayLabel = open ? `${String(shownDay).padStart(2, "0")}.${String(period!.month).padStart(2, "0")}` : "";
+  const isTotal = (r: UnitRow) => r.kind === "total";
+  const devCell = (r: UnitRow) => {
+    const d = r.deviationKg ?? null;
+    if (d === null) return kg(null);
+    return <span className={r.executionToDateLevel ? levelClass(r.executionToDateLevel) : "text-ink-2"}>{`${d > 0 ? "+" : ""}${kg(d)}`}</span>;
   };
   const columns: Column<UnitRow>[] = [
-    { key: "name", label: t("Регион"), value: (r) => r.name, render: (r) => <NameCell name={r.id === NO_REGION ? t(r.name) : r.name} sub={r.subtitle} /> },
+    {
+      key: "name",
+      label: t("Регион"),
+      value: (r) => (isTotal(r) ? t("Итого") : r.name),
+      render: (r) =>
+        isTotal(r) ? (
+          <NameCell name={t("Итого")} />
+        ) : (
+          <NameCell name={r.id === NO_REGION ? t(r.name) : r.name} sub={r.subtitle} />
+        ),
+    },
     { key: "plan", label: t("План, кг"), align: "right", value: (r) => r.planKg, render: (r) => kg(r.planKg) },
     { key: "planFact", label: t("Факт в плане, кг"), align: "right", value: (r) => r.planFactKg, render: (r) => kg(r.planFactKg) },
     ...(open
       ? ([
-          { key: "planToDate", label: t("План на дату, кг"), align: "right", value: (r) => toDate(r), render: (r) => kg(toDate(r)) },
+          { key: "planToDate", label: t("План на {date}, кг", { date: dayLabel }), align: "right", value: (r) => r.planToDateKg ?? null, render: (r) => kg(r.planToDateKg ?? null) },
+          { key: "deviation", label: t("Отклонение, кг"), align: "right", value: (r) => r.deviationKg ?? null, render: devCell },
           {
-            key: "deviation",
-            label: t("Отклонение, кг"),
+            key: "execToDate",
+            label: t("Вып. на дату"),
             align: "right",
-            value: (r) => deviation(r),
-            render: (r) => {
-              const d = deviation(r);
-              return d === null ? kg(null) : <span className={d < 0 ? "text-bad" : "text-ok"}>{`${d > 0 ? "+" : ""}${kg(d)}`}</span>;
-            },
+            value: (r) => r.executionToDate ?? null,
+            render: (r) => <span className={r.executionToDateLevel ? levelClass(r.executionToDateLevel) : ""}>{pct(r.executionToDate ?? null)}</span>,
           },
         ] satisfies Column<UnitRow>[])
       : []),
@@ -88,15 +163,34 @@ export function RegionsTable({ rows, query, title, hint, period }: { rows: UnitR
     },
   ];
 
+  // Регионы с фактом без своего плана (план РОП / «Завод»): их факт входит в «Факт в плане» итога, а план — нет (как подпись под «Итого»
+  // в «Полевом контроле»). У планов ТП из Linko такие регионы в выполнение не входят — подписи нет.
+  const noPlan = planSource && planSource !== "linko" ? rows.filter((r) => r.planKg == null && r.factKg !== 0 && r.id !== NO_REGION) : [];
+  const note = (
+    <>
+      {t("План — РОП или «Завод» (переключатель «План» вверху), «факт в плане» — все продажи региона; если планов регионов на месяц нет — план и факт ТП с планом в Linko. «Вып.» — факт в плане ÷ план месяца. «План на дату» — часть плана, которая к этому дню должна быть набрана по обычному ходу месяца (та же доля, что у прогноза: начало месяца медленнее конца, воскресенье — полдня); «Отклонение» — факт в плане − план на дату, «Вып. на дату» — факт в плане ÷ план на дату (на отчётный день совпадает с прогнозом выполнения). «Факт всего» — все продажи региона. Прогноз — факт, растянутый на месяц по обычному ходу месяца; у закрытого месяца прогноза нет. Страйк — заказы ТП региона, принятые в месяце ÷ их выполненные визиты (бывает больше 100%); «без заказа» — визиты минус заказы. АКБ / план — точки с чистой покупкой и сумма планов АКБ ТП из Linko (процент — по АКБ ТП с планом). «Итого» — те же правила по всем регионам: кг, выручка, «без заказа», «у курьера» и флаги — суммы строк, проценты — из общих сумм (не среднее регионов), АКБ — точки без повторов. Строки из одних нулей (канал в идущем месяце, филиал без продаж и ТП) не показываются.")}
+      {noPlan.length > 0 && (
+        <span className="mt-1 block">
+          {t("Без плана: {list} — их факт входит в «Факт в плане» итога, план — нет.", {
+            list: noPlan.map((r) => `${r.name} ${kg(r.factKg)} ${t("кг")}`).join(", "),
+          })}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <DataTable
       title={title}
       hint={hint}
       columns={columns}
       rows={rows}
+      total={total}
+      stickyHead
+      actions={open ? <PlanDayPicker period={period!} planDay={shownDay} /> : undefined}
       rowKey={(r) => r.id}
       rowHref={(r) => (r.id === NO_REGION ? null : withQuery(`/sales/regions/${r.id}`, query))}
-      note={t("План — РОП или «Завод» (переключатель «План» вверху), «факт в плане» — все продажи региона; если планов регионов на месяц нет — план и факт ТП с планом в Linko. Выполнение считается по «факту в плане». «Факт всего» — все продажи региона. Прогноз — факт всего, растянутый на месяц по текущему темпу; у закрытого месяца прогноза нет. Страйк — заказы ТП региона, принятые в месяце ÷ их выполненные визиты (бывает больше 100%); «без заказа» — визиты минус заказы. АКБ / план — точки с чистой покупкой и сумма планов АКБ ТП из Linko (процент — по АКБ ТП с планом). Строки из одних нулей (канал в идущем месяце, филиал без продаж и ТП) не показываются.")}
+      note={note}
     />
   );
 }

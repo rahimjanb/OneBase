@@ -13,7 +13,7 @@ export async function generateMetadata() {
 export default async function RepublicPage({ searchParams }: { searchParams: Promise<SalesSearchParams> }) {
   const t = await getT();
   const sp = await searchParams;
-  const data = await apiGet<GroupView>(`/api/sales/republic${apiQuery(sp, ["from", "to", "metric", "category"])}`, "/sales/republic");
+  const data = await apiGet<GroupView>(`/api/sales/republic${apiQuery(sp, ["from", "to", "metric", "category", "basis", "planDay"])}`, "/sales/republic");
   const q = periodQuery(sp);
 
   return (

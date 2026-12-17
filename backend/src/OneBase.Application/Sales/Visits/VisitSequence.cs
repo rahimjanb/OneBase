@@ -414,14 +414,16 @@ public sealed class VisitSequenceService(IAppDbContext db, SalesOptions options,
         }
 
         var context = await contextLoader.LoadAsync(ct);
+        // ТП: уровень agent — свой ТП или ТП команды СВР (без выбора — вся команда), иначе — выбранный ТП или все.
+        IReadOnlyList<long>? onlyAgents = agentId is { } one ? [one] : null;
         if (scope.Level == SalesRowScope.AgentLevel)
         {
-            if (agentId is { } asked && asked != scope.AgentId)
+            if (agentId is { } asked && !scope.SeesAgent(asked))
             {
                 throw new UnauthorizedAccessException("Чужой ТП недоступен: видны только свои точки.");
             }
 
-            agentId = scope.AgentId ?? -1;
+            onlyAgents ??= scope.Agents.Count > 0 ? scope.Agents : [-1];
         }
 
         IReadOnlyList<long>? branches = null;
@@ -442,8 +444,8 @@ public sealed class VisitSequenceService(IAppDbContext db, SalesOptions options,
         }
 
         var start = from.AddDays(-LookbackDays);
-        var visits = await VisitsAsync(start, to, agentId, branches, ct);
-        var orders = await OrdersAsync(start, to, agentId, branches, ct);
+        var visits = await VisitsAsync(start, to, onlyAgents, branches, ct);
+        var orders = await OrdersAsync(start, to, onlyAgents, branches, ct);
 
         var byPair = new Dictionary<(long Agent, long Market), SortedDictionary<DateOnly, (bool Visited, bool Ordered, decimal Kg)>>();
         var branchOf = new Dictionary<long, long?>();
@@ -534,14 +536,15 @@ public sealed class VisitSequenceService(IAppDbContext db, SalesOptions options,
 
     private sealed record Row(long Agent, long Market, DateOnly Day, long? Branch, decimal Kg = 0);
 
-    private async Task<List<Row>> VisitsAsync(DateOnly from, DateOnly to, long? agentId, IReadOnlyList<long>? branches, CancellationToken ct)
+    private async Task<List<Row>> VisitsAsync(DateOnly from, DateOnly to, IReadOnlyList<long>? agents, IReadOnlyList<long>? branches, CancellationToken ct)
     {
         // Точки «Завода» и мерча — не вторичка: их заказы не считаются, значит и визиты туда не в счёте (иначе вечные «серии без заказа»).
         var excluded = options.NotSecondaryBranchesLower();
         var visits = db.LinkoVisits.AsNoTracking().Where(v => v.Status == "done" && v.Day >= from && v.Day <= to && v.UserId != null && v.MarketId != null);
-        if (agentId is { } a)
+        if (agents is not null)
         {
-            visits = visits.Where(v => v.UserId == a);
+            var ids = agents.ToArray();
+            visits = visits.Where(v => ids.Contains(v.UserId!.Value));
         }
 
         var rows = from v in visits
@@ -558,15 +561,16 @@ public sealed class VisitSequenceService(IAppDbContext db, SalesOptions options,
         return (await rows.Distinct().ToListAsync(ct)).Select(x => new Row(x.Agent, x.Market, x.Day, x.Branch)).ToList();
     }
 
-    private async Task<List<Row>> OrdersAsync(DateOnly from, DateOnly to, long? agentId, IReadOnlyList<long>? branches, CancellationToken ct)
+    private async Task<List<Row>> OrdersAsync(DateOnly from, DateOnly to, IReadOnlyList<long>? agents, IReadOnlyList<long>? branches, CancellationToken ct)
     {
         var sold = options.SoldStatuses;
         var excluded = options.NotSecondaryBranchesLower();
         var orders = db.LinkoOrders.AsNoTracking().Where(o => sold.Contains(o.Status) && o.CreatedDate >= from && o.CreatedDate <= to && o.AgentId != null
             && o.MarketId != null && !excluded.Contains((o.BranchName ?? "").ToLower()));
-        if (agentId is { } a)
+        if (agents is not null)
         {
-            orders = orders.Where(o => o.AgentId == a);
+            var ids = agents.ToArray();
+            orders = orders.Where(o => ids.Contains(o.AgentId!.Value));
         }
 
         var rows = from o in orders

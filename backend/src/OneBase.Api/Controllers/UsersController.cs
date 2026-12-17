@@ -47,7 +47,17 @@ public sealed partial class UsersController(
         bool NoVerifix = false,
         IReadOnlyList<string>? Rights = null,
         /// <summary>Регионы РМ / супервайзера продаж (роли «РМ», «Супервайзер продаж»): что пользователь видит в «Продажах». Другим ролям не нужны.</summary>
-        IReadOnlyList<Guid>? SalesRegionIds = null);
+        IReadOnlyList<Guid>? SalesRegionIds = null,
+        /// <summary>
+        /// Сотрудник Linko — сам пользователь: роль «Торговый представитель» — его ТП (в «Продажах» только его данные, «Мой рабочий график»);
+        /// «Супервайзер продаж» — он сам (его KPI супервайзера, необязательно). Другим ролям не нужен.
+        /// </summary>
+        long? SalesAgentId = null,
+        /// <summary>
+        /// ТП команды супервайзера (роль «Супервайзер продаж»): пусто — все ТП его регионов, иначе — только эти ТП. null — окно команду не
+        /// прислало: команда и «он сам в Linko» не меняются.
+        /// </summary>
+        IReadOnlyList<long>? SalesTeamIds = null);
 
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
@@ -129,8 +139,9 @@ public sealed partial class UsersController(
         });
     }
 
-    /// <summary>Регионы для роли «РМ» / «Супервайзер продаж» — проверка до сохранения пользователя; null — всё в порядке.</summary>
-    private async Task<string?> SalesRegionsErrorAsync(string roleName, IReadOnlyList<Guid>? regionIds, CancellationToken ct)
+    /// <summary>Регионы для роли «РМ» / «Супервайзер продаж», ТП для роли «Торговый представитель» — проверка до сохранения пользователя; null — всё в порядке.</summary>
+    private async Task<string?> SalesRegionsErrorAsync(string roleName, IReadOnlyList<Guid>? regionIds, CancellationToken ct, long? agentId = null, Guid? userId = null,
+        IReadOnlyList<long>? teamIds = null)
     {
         if (salesScopes is null)
         {
@@ -139,7 +150,7 @@ public sealed partial class UsersController(
 
         try
         {
-            await salesScopes.ValidateRoleAsync(roleName, regionIds, ct);
+            await salesScopes.ValidateRoleAsync(roleName, regionIds, ct, agentId, userId, teamIds);
             return null;
         }
         catch (OneBase.Application.Field.FieldValidationException e)
@@ -167,7 +178,7 @@ public sealed partial class UsersController(
             return BadRequest(new { error = "Выберите сотрудника в Verifix или отметьте «Без привязки к Verifix»." });
         }
 
-        if (await SalesRegionsErrorAsync(values.Role.Name, input.SalesRegionIds, ct) is { } regionsError)
+        if (await SalesRegionsErrorAsync(values.Role.Name, input.SalesRegionIds, ct, input.SalesAgentId, teamIds: input.SalesTeamIds) is { } regionsError)
         {
             return BadRequest(new { error = regionsError });
         }
@@ -187,7 +198,8 @@ public sealed partial class UsersController(
             new { role = values.Role.Name, sections = values.Sections, rights = values.Rights, verifix = values.HrEmployee }, ct);
         if (salesScopes is not null)
         {
-            await salesScopes.ApplyRoleAsync(User.GetUserId(), user.Id, values.Role.Name, input.SalesRegionIds, ct); // регионы РМ / СВР
+            // регионы РМ / СВР (и команда СВР), ТП
+            await salesScopes.ApplyRoleAsync(User.GetUserId(), user.Id, values.Role.Name, input.SalesRegionIds, ct, input.SalesAgentId, teamIds: input.SalesTeamIds);
         }
 
         return Ok(new { user.Id });
@@ -250,7 +262,7 @@ public sealed partial class UsersController(
             return BadRequest(new { error = $"Пароль — не короче {MinPasswordLength} символов." });
         }
 
-        if (await SalesRegionsErrorAsync(values.Role.Name, input.SalesRegionIds, ct) is { } regionsError)
+        if (await SalesRegionsErrorAsync(values.Role.Name, input.SalesRegionIds, ct, input.SalesAgentId, user.Id, input.SalesTeamIds) is { } regionsError)
         {
             return BadRequest(new { error = regionsError });
         }
@@ -278,7 +290,8 @@ public sealed partial class UsersController(
         if (salesScopes is not null && (!isMe || roleChanged))
         {
             // Регионы РМ / супервайзера продаж — по роли; свои не меняет никто (у себя роль и регионы не правятся).
-            await salesScopes.ApplyRoleAsync(User.GetUserId(), user.Id, values.Role.Name, input.SalesRegionIds, ct);
+            await salesScopes.ApplyRoleAsync(User.GetUserId(), user.Id, values.Role.Name, input.SalesRegionIds, ct, input.SalesAgentId,
+                current.Count == 1 ? current[0].Name : null, input.SalesTeamIds);
         }
         if (passwordChanged)
         {

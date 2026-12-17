@@ -5263,6 +5263,384 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Очистить'**
   String get srClear;
+
+  /// No description provided for @wtTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мой рабочий график'**
+  String get wtTitle;
+
+  /// No description provided for @wtTeamTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Рабочее время ТП'**
+  String get wtTeamTitle;
+
+  /// No description provided for @wtHomeTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Рабочий день'**
+  String get wtHomeTitle;
+
+  /// No description provided for @wtToday.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сегодня, {date}'**
+  String wtToday(String date);
+
+  /// No description provided for @wtShift.
+  ///
+  /// In ru, this message translates to:
+  /// **'Смена'**
+  String get wtShift;
+
+  /// No description provided for @wtNoSchedule.
+  ///
+  /// In ru, this message translates to:
+  /// **'График не назначен — обратитесь к руководителю.'**
+  String get wtNoSchedule;
+
+  /// No description provided for @wtDayOff.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выходной'**
+  String get wtDayOff;
+
+  /// No description provided for @wtDayOffOnce.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выходной (разово)'**
+  String get wtDayOffOnce;
+
+  /// No description provided for @wtHoliday.
+  ///
+  /// In ru, this message translates to:
+  /// **'Праздник: {name}'**
+  String wtHoliday(String name);
+
+  /// No description provided for @wtOverride.
+  ///
+  /// In ru, this message translates to:
+  /// **'разовое изменение'**
+  String get wtOverride;
+
+  /// No description provided for @wtBreak.
+  ///
+  /// In ru, this message translates to:
+  /// **'перерыв {time}'**
+  String wtBreak(String time);
+
+  /// No description provided for @wtFactStart.
+  ///
+  /// In ru, this message translates to:
+  /// **'Факт. начало'**
+  String get wtFactStart;
+
+  /// No description provided for @wtFactEnd.
+  ///
+  /// In ru, this message translates to:
+  /// **'Факт. окончание'**
+  String get wtFactEnd;
+
+  /// No description provided for @wtLate.
+  ///
+  /// In ru, this message translates to:
+  /// **'Опоздание'**
+  String get wtLate;
+
+  /// No description provided for @wtLateNow.
+  ///
+  /// In ru, this message translates to:
+  /// **'уже {d}'**
+  String wtLateNow(String d);
+
+  /// No description provided for @wtRemaining.
+  ///
+  /// In ru, this message translates to:
+  /// **'Осталось до конца смены'**
+  String get wtRemaining;
+
+  /// No description provided for @wtMin.
+  ///
+  /// In ru, this message translates to:
+  /// **'{n} мин'**
+  String wtMin(int n);
+
+  /// No description provided for @wtHours.
+  ///
+  /// In ru, this message translates to:
+  /// **'{h} ч'**
+  String wtHours(String h);
+
+  /// No description provided for @wtHoursMin.
+  ///
+  /// In ru, this message translates to:
+  /// **'{h} ч {m} мин'**
+  String wtHoursMin(String h, String m);
+
+  /// No description provided for @wtTimeNote.
+  ///
+  /// In ru, this message translates to:
+  /// **'Время — по Ташкенту. Опоздание — позже начала смены больше чем на {n} мин.'**
+  String wtTimeNote(int n);
+
+  /// No description provided for @wtOffline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет связи: показать день не получилось.'**
+  String get wtOffline;
+
+  /// No description provided for @wtFactNote.
+  ///
+  /// In ru, this message translates to:
+  /// **'Начало дня — первый визит в Linko, окончание — последний визит (после конца смены).'**
+  String get wtFactNote;
+
+  /// No description provided for @wtMonth.
+  ///
+  /// In ru, this message translates to:
+  /// **'Этот месяц'**
+  String get wtMonth;
+
+  /// No description provided for @wtWeek.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мой график'**
+  String get wtWeek;
+
+  /// No description provided for @wtValidFrom.
+  ///
+  /// In ru, this message translates to:
+  /// **'Действует с {date}'**
+  String wtValidFrom(String date);
+
+  /// No description provided for @wtWeekdays.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пн,Вт,Ср,Чт,Пт,Сб,Вс'**
+  String get wtWeekdays;
+
+  /// No description provided for @wtLateHistory.
+  ///
+  /// In ru, this message translates to:
+  /// **'История опозданий'**
+  String get wtLateHistory;
+
+  /// No description provided for @wtNoLate.
+  ///
+  /// In ru, this message translates to:
+  /// **'Опозданий за месяц нет.'**
+  String get wtNoLate;
+
+  /// No description provided for @wtShiftFrom.
+  ///
+  /// In ru, this message translates to:
+  /// **'смена с {time}'**
+  String wtShiftFrom(String time);
+
+  /// No description provided for @wtWorkedDays.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отработанные дни'**
+  String get wtWorkedDays;
+
+  /// No description provided for @wtNoWorked.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отметок начала дня за месяц нет.'**
+  String get wtNoWorked;
+
+  /// No description provided for @wtPlannedDays.
+  ///
+  /// In ru, this message translates to:
+  /// **'Рабочих дней'**
+  String get wtPlannedDays;
+
+  /// No description provided for @wtFullDays.
+  ///
+  /// In ru, this message translates to:
+  /// **'Полных дней'**
+  String get wtFullDays;
+
+  /// No description provided for @wtLateCount.
+  ///
+  /// In ru, this message translates to:
+  /// **'Опозданий'**
+  String get wtLateCount;
+
+  /// No description provided for @wtEarlyCount.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ранних уходов'**
+  String get wtEarlyCount;
+
+  /// No description provided for @wtWorked.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отработано'**
+  String get wtWorked;
+
+  /// No description provided for @wtAbsences.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отсутствий'**
+  String get wtAbsences;
+
+  /// No description provided for @wtEarlyLeave.
+  ///
+  /// In ru, this message translates to:
+  /// **'ранний уход {d}'**
+  String wtEarlyLeave(String d);
+
+  /// No description provided for @wtOvertime.
+  ///
+  /// In ru, this message translates to:
+  /// **'переработка {d}'**
+  String wtOvertime(String d);
+
+  /// No description provided for @wtLastVisit.
+  ///
+  /// In ru, this message translates to:
+  /// **'последний визит {time}'**
+  String wtLastVisit(String time);
+
+  /// No description provided for @wtArrived.
+  ///
+  /// In ru, this message translates to:
+  /// **'дошло в {time}'**
+  String wtArrived(String time);
+
+  /// No description provided for @wtStNoSchedule.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет графика'**
+  String get wtStNoSchedule;
+
+  /// No description provided for @wtStDayOff.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выходной'**
+  String get wtStDayOff;
+
+  /// No description provided for @wtStDayOffWork.
+  ///
+  /// In ru, this message translates to:
+  /// **'Работа в выходной'**
+  String get wtStDayOffWork;
+
+  /// No description provided for @wtStFuture.
+  ///
+  /// In ru, this message translates to:
+  /// **'Впереди'**
+  String get wtStFuture;
+
+  /// No description provided for @wtStUpcoming.
+  ///
+  /// In ru, this message translates to:
+  /// **'Смена не началась'**
+  String get wtStUpcoming;
+
+  /// No description provided for @wtStNotStarted.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не начал'**
+  String get wtStNotStarted;
+
+  /// No description provided for @wtStWaiting.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ждём данные Linko'**
+  String get wtStWaiting;
+
+  /// No description provided for @wtStWorking.
+  ///
+  /// In ru, this message translates to:
+  /// **'Работает'**
+  String get wtStWorking;
+
+  /// No description provided for @wtStFinished.
+  ///
+  /// In ru, this message translates to:
+  /// **'Завершил'**
+  String get wtStFinished;
+
+  /// No description provided for @wtStNoEnd.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет окончания'**
+  String get wtStNoEnd;
+
+  /// No description provided for @wtStAbsent.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отсутствовал'**
+  String get wtStAbsent;
+
+  /// No description provided for @wtSrcCorrection.
+  ///
+  /// In ru, this message translates to:
+  /// **'исправление'**
+  String get wtSrcCorrection;
+
+  /// No description provided for @wtSrcLinko.
+  ///
+  /// In ru, this message translates to:
+  /// **'визит Linko'**
+  String get wtSrcLinko;
+
+  /// No description provided for @wtAgents.
+  ///
+  /// In ru, this message translates to:
+  /// **'ТП'**
+  String get wtAgents;
+
+  /// No description provided for @wtWorking.
+  ///
+  /// In ru, this message translates to:
+  /// **'Работают'**
+  String get wtWorking;
+
+  /// No description provided for @wtFinished.
+  ///
+  /// In ru, this message translates to:
+  /// **'Завершили'**
+  String get wtFinished;
+
+  /// No description provided for @wtNotStarted.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не начали'**
+  String get wtNotStarted;
+
+  /// No description provided for @wtLateAgents.
+  ///
+  /// In ru, this message translates to:
+  /// **'Опоздали'**
+  String get wtLateAgents;
+
+  /// No description provided for @wtAbsent.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отсутствуют'**
+  String get wtAbsent;
+
+  /// No description provided for @wtNoAgents.
+  ///
+  /// In ru, this message translates to:
+  /// **'В охвате нет ТП с данными за этот день.'**
+  String get wtNoAgents;
+
+  /// No description provided for @wtPrevDay.
+  ///
+  /// In ru, this message translates to:
+  /// **'Предыдущий день'**
+  String get wtPrevDay;
+
+  /// No description provided for @wtNextDay.
+  ///
+  /// In ru, this message translates to:
+  /// **'Следующий день'**
+  String get wtNextDay;
 }
 
 class _AppLocalizationsDelegate

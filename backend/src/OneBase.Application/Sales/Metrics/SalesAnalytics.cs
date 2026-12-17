@@ -340,7 +340,8 @@ public sealed partial class SalesAnalytics
             SalesMath.Ratio(stats.Kg, akb),
             SalesMath.ExecutionLevelOf(execution),
             SalesMath.ExecutionLevelOf(revenueExecution),
-            AgentAkbPlan(id, akb));
+            AgentAkbPlan(id, akb),
+            AgentReturnsOf(id, lines));
     }
 
     /// <summary>
@@ -443,7 +444,7 @@ public sealed partial class SalesAnalytics
             Unassigned(set),
             cards,
             // Строки из одних нулей (регион-канал в идущем месяце, филиал без продаж и ТП) — не показываются (UnitRow.HasData).
-            regionIds.Select(RegionUnit).Where(r => r.HasData).OrderBy(r => r.Name).ToList(),
+            TableRegionIds(scope, regionIds).Select(RegionUnit).Where(r => r.HasData).OrderBy(r => r.Name).ToList(),
             visitRows,
             regionIds.Select(r => Compare(r.ToString(), _regions[r].Name, DirectionName(r), _currentByRegion[r], _previousByRegion[r]))
                 .Where(r => r.KgNow != 0 || r.KgBefore != 0 || r.SumNow != 0 || r.SumBefore != 0)
@@ -459,7 +460,10 @@ public sealed partial class SalesAnalytics
             CategoryPlanTotal(categoryPlans),
             Sum("total", "Итого", null, visitRows),
             GroupCalendarOf(set, calendarRows, calendarMetric, calendarCategory),
-            CategoryRestOf(set, categories));
+            CategoryRestOf(set, categories),
+            // «Итого» таблицы регионов — тот же расчёт, что у строки региона, по всему охвату страницы: строки регионов его делят без остатка.
+            Unit("total", "Итого", null, scope, UnitKinds.Total),
+            PlanDayOf());
     }
 
     /// <summary>
@@ -785,6 +789,13 @@ public sealed partial class SalesAnalytics
 
     private UnitRow RegionUnit(Guid id) => Unit(id.ToString(), _regions[id].Name, DirectionName(id), [id]);
 
+    /// <summary>
+    /// Строки таблицы регионов: регионы страницы, а у республики — и «Без региона», даже без продаж: ТП без региона с визитами входят
+    /// в «Итого» (визиты, «без заказа», страйк), значит, и в строки — иначе сумма строк не сходилась бы с итогом (декабрь 2026: 6 визитов без заказа).
+    /// </summary>
+    private IEnumerable<Guid> TableRegionIds(IReadOnlyCollection<Guid>? scope, IReadOnlyList<Guid> regionIds) =>
+        scope is null && !regionIds.Contains(NoRegionId) ? regionIds.Append(NoRegionId) : regionIds;
+
     private UnitRow Unit(string id, string name, string? subtitle, IReadOnlyCollection<Guid>? scope, string kind = UnitKinds.Region)
     {
         var set = scope?.ToHashSet();
@@ -792,10 +803,10 @@ public sealed partial class SalesAnalytics
         var agents = AgentsIn(set).ToList();
         var regionNames = RegionIds(scope).Where(r => r != NoRegionId).Select(r => _regions[r].Name).OrderBy(n => n).ToList();
 
-        return new UnitRow(id, name, subtitle, kpi.PlanKg, kpi.FactKg, kpi.Execution, kpi.ForecastKg, kpi.ForecastExecution,
+        return PlanToDate(new UnitRow(id, name, subtitle, kpi.PlanKg, kpi.FactKg, kpi.Execution, kpi.ForecastKg, kpi.ForecastExecution,
             kpi.Revenue, kpi.Akb, kpi.Conversion.Value, kpi.VisitsWithoutOrder, agents.Count(a => !IsVacancy(a) && IsSalesRep(a)),
             regionNames.Count, regionNames, FlagCountsOf(agents), kpi.PlanFactKg, kind, kpi.ExecutionLevel, ForecastColor(kpi.ForecastExecution),
-            AkbPlan: kpi.AkbPlan, InTransitKg: InTransitKg(set));
+            AkbPlan: kpi.AkbPlan, InTransitKg: InTransitKg(set)), PlanShareAt(null) ?? _share); // на день по умолчанию (PlanDayOf)
     }
 
     /// <summary>«У курьера, кг» области (null — вся страна): строки «отдан» идущего месяца по региону строки; закрытый месяц — null.</summary>
@@ -1408,9 +1419,11 @@ public sealed partial class SalesAnalytics
             .Where(InTeam)
             .ToList();
 
-    private Func<long, TeamRow> TeamRowOf(Guid region) => agent =>
+    private Func<long, TeamRow> TeamRowOf(Guid region) => agent => TeamRowFrom(agent, _currentByRegion[region].Where(l => l.AgentId == agent).ToList());
+
+    /// <summary>Строка ТП в таблице команды; lines — его продажи месяца в подразделении (у региона — в регионе, у команды СВР — все).</summary>
+    private TeamRow TeamRowFrom(long agent, List<SaleLine> lines)
     {
-        var lines = _currentByRegion[region].Where(l => l.AgentId == agent).ToList();
         var stats = StatsOf(agent);
         var fact = lines.Sum(l => l.Kg);
         var plan = SalesMath.PlanTotal(_d.Plans.Where(p => p.AgentId == agent));
@@ -1427,7 +1440,7 @@ public sealed partial class SalesAnalytics
             _akbPlanByAgent.TryGetValue(agent, out var akbPlan) ? akbPlan : null,
             _akbPlanByAgent.TryGetValue(agent, out var p) ? SalesMath.Ratio(SalesMath.Akb(lines), p) : null,
             revenuePlan, SalesMath.Ratio(revenue, revenuePlan), PlanColor(revenue, revenuePlan));
-    };
+    }
 
     private List<NotInDirectoryRow> NotInDirectory(Guid region) =>
         _currentByRegion[region].Where(l => l.AgentId != null && !SalesOptions.IsChannelBranch(l.BranchId)) // каналы оформляет офис, это не ТП

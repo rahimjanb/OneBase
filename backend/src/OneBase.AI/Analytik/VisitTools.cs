@@ -265,7 +265,7 @@ public sealed class AgentDayTool(QueryEngine engine, IAppDbContext db, SemanticC
 
         if (scope.Level == SalesRowScope.AgentLevel)
         {
-            return scope.AgentId == agent;
+            return scope.SeesAgent(agent);
         }
 
         var analytics = await loader.LoadAsync(day.Year, day.Month, ct);

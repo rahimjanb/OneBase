@@ -2890,4 +2890,223 @@ class AppLocalizationsUz extends AppLocalizations {
 
   @override
   String get srClear => 'Tozalash';
+
+  @override
+  String get wtTitle => 'Mening ish jadvalim';
+
+  @override
+  String get wtTeamTitle => 'TP ish vaqti';
+
+  @override
+  String get wtHomeTitle => 'Ish kuni';
+
+  @override
+  String wtToday(String date) {
+    return 'Bugun, $date';
+  }
+
+  @override
+  String get wtShift => 'Smena';
+
+  @override
+  String get wtNoSchedule =>
+      'Jadval belgilanmagan — rahbaringizga murojaat qiling.';
+
+  @override
+  String get wtDayOff => 'Dam olish kuni';
+
+  @override
+  String get wtDayOffOnce => 'Dam olish kuni (bir martalik)';
+
+  @override
+  String wtHoliday(String name) {
+    return 'Bayram: $name';
+  }
+
+  @override
+  String get wtOverride => 'bir martalik o\'zgarish';
+
+  @override
+  String wtBreak(String time) {
+    return 'tanaffus $time';
+  }
+
+  @override
+  String get wtFactStart => 'Haqiqiy boshlanish';
+
+  @override
+  String get wtFactEnd => 'Haqiqiy tugash';
+
+  @override
+  String get wtLate => 'Kechikish';
+
+  @override
+  String wtLateNow(String d) {
+    return 'allaqachon $d';
+  }
+
+  @override
+  String get wtRemaining => 'Smena tugashiga qoldi';
+
+  @override
+  String wtMin(int n) {
+    return '$n daq.';
+  }
+
+  @override
+  String wtHours(String h) {
+    return '$h soat';
+  }
+
+  @override
+  String wtHoursMin(String h, String m) {
+    return '$h soat $m daq.';
+  }
+
+  @override
+  String wtTimeNote(int n) {
+    return 'Vaqt — Toshkent bo\'yicha. Kechikish — smena boshlanishidan $n daqiqadan ko\'proq keyin.';
+  }
+
+  @override
+  String get wtOffline => 'Aloqa yo\'q: kunni ko\'rsatib bo\'lmadi.';
+
+  @override
+  String get wtFactNote =>
+      'Kun boshlanishi — Linko\'dagi birinchi tashrif, tugashi — oxirgi tashrif (smena tugagandan keyin).';
+
+  @override
+  String get wtMonth => 'Shu oy';
+
+  @override
+  String get wtWeek => 'Mening jadvalim';
+
+  @override
+  String wtValidFrom(String date) {
+    return '$date dan amal qiladi';
+  }
+
+  @override
+  String get wtWeekdays => 'Du,Se,Ch,Pa,Ju,Sh,Ya';
+
+  @override
+  String get wtLateHistory => 'Kechikishlar tarixi';
+
+  @override
+  String get wtNoLate => 'Shu oyda kechikishlar yo\'q.';
+
+  @override
+  String wtShiftFrom(String time) {
+    return 'smena $time dan';
+  }
+
+  @override
+  String get wtWorkedDays => 'Ishlangan kunlar';
+
+  @override
+  String get wtNoWorked => 'Shu oyda kun boshlanishi belgilari yo\'q.';
+
+  @override
+  String get wtPlannedDays => 'Ish kunlari';
+
+  @override
+  String get wtFullDays => 'To\'liq kunlar';
+
+  @override
+  String get wtLateCount => 'Kechikishlar';
+
+  @override
+  String get wtEarlyCount => 'Erta ketishlar';
+
+  @override
+  String get wtWorked => 'Ishlangan';
+
+  @override
+  String get wtAbsences => 'Kelmasliklar';
+
+  @override
+  String wtEarlyLeave(String d) {
+    return 'erta ketish $d';
+  }
+
+  @override
+  String wtOvertime(String d) {
+    return 'qo\'shimcha ish $d';
+  }
+
+  @override
+  String wtLastVisit(String time) {
+    return 'oxirgi tashrif $time';
+  }
+
+  @override
+  String wtArrived(String time) {
+    return '$time da yetib keldi';
+  }
+
+  @override
+  String get wtStNoSchedule => 'Jadval yo\'q';
+
+  @override
+  String get wtStDayOff => 'Dam olish kuni';
+
+  @override
+  String get wtStDayOffWork => 'Dam olish kunida ish';
+
+  @override
+  String get wtStFuture => 'Oldinda';
+
+  @override
+  String get wtStUpcoming => 'Smena boshlanmagan';
+
+  @override
+  String get wtStNotStarted => 'Boshlamagan';
+
+  @override
+  String get wtStWaiting => 'Linko ma\'lumotlari kutilmoqda';
+
+  @override
+  String get wtStWorking => 'Ishlaydi';
+
+  @override
+  String get wtStFinished => 'Yakunlagan';
+
+  @override
+  String get wtStNoEnd => 'Tugash belgisi yo\'q';
+
+  @override
+  String get wtStAbsent => 'Kelmagan';
+
+  @override
+  String get wtSrcCorrection => 'tuzatish';
+
+  @override
+  String get wtSrcLinko => 'Linko tashrifi';
+
+  @override
+  String get wtAgents => 'TP';
+
+  @override
+  String get wtWorking => 'Ishlaydi';
+
+  @override
+  String get wtFinished => 'Yakunlaganlar';
+
+  @override
+  String get wtNotStarted => 'Boshlamaganlar';
+
+  @override
+  String get wtLateAgents => 'Kechikkanlar';
+
+  @override
+  String get wtAbsent => 'Kelmaganlar';
+
+  @override
+  String get wtNoAgents => 'Qamrovda shu kun uchun ma\'lumotli TP yo\'q.';
+
+  @override
+  String get wtPrevDay => 'Oldingi kun';
+
+  @override
+  String get wtNextDay => 'Keyingi kun';
 }

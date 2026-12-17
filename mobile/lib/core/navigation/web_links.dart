@@ -18,6 +18,8 @@ String appRouteForWeb(String? href) {
         'supervisors' when id(2) != null => '/analytics/sales/supervisors/${id(2)}$q',
         'points' || 'clients' || 'stores' when id(2) != null => '/home/sales/points/${id(2)}',
         'points' || 'clients' => '/home/sales',
+        // «Рабочее время»: напоминания ТП о смене и «не начал / ранний уход» руководителю.
+        'worktime' => '/home/worktime$q',
         _ => '/analytics/sales$q',
       };
     case 'tasks':

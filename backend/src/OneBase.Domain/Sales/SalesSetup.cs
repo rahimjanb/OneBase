@@ -158,12 +158,20 @@ public static class SalesTargetKeys
     public const string AkbPerAgent = "akb_per_agent";
     public const string CategoriesPerOutlet = "categories_per_outlet";
 
+    /// <summary>«Выполнение плана»: зелёный — прогноз (факт ÷ план на дату) от этой доли: план выполняется или опережается.</summary>
+    public const string PlanPaceGood = "plan_pace_good";
+
+    /// <summary>«Выполнение плана»: красный — прогноз ниже этой доли (существенное отставание); между порогами — жёлтый.</summary>
+    public const string PlanPaceBad = "plan_pace_bad";
+
     public static readonly IReadOnlyDictionary<string, decimal> Defaults = new Dictionary<string, decimal>
     {
         [VisitConversion] = 0.70m,
         [RevenuePerOutlet] = 1_439_000m,
         [AkbPerAgent] = 125m,
         [CategoriesPerOutlet] = 4m,
+        [PlanPaceGood] = 1.00m,
+        [PlanPaceBad] = 0.90m,
     };
 }
 

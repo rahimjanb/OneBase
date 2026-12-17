@@ -10,6 +10,7 @@ import { OverviewSkeleton } from "@/components/hr/overview/OverviewStates";
 import layout from "@/components/hr/overview/overview.module.css";
 import { ReportSkeleton } from "@/components/hr/reports/ReportSkeleton";
 import ts from "@/components/hr/timesheet/timesheet.module.css";
+import { PlanExecutionSkeleton } from "@/components/sales/plan-execution-skeleton";
 import { salesTabs } from "@/components/sales/tabs";
 import { useT } from "@/i18n/client";
 import { useHomeKind } from "./HomeKind";
@@ -143,13 +144,14 @@ function crumbsOf(pathname: string, title: string | undefined): Crumb[] | undefi
 }
 
 /** Шапка страницы — та же, что у страниц (PageHeader): настоящее название, подзаголовок — плашкой. */
-function Header({ pathname }: { pathname: string }) {
+function Header({ pathname, actions }: { pathname: string; actions?: React.ReactNode }) {
   const title = titleOf(pathname);
   return (
     <PageHeader
       title={title ?? <Sk className="h-[1.25em] w-64 max-w-full" />}
       subtitle={<Sk className="h-5 w-[26rem] max-w-full" />}
       breadcrumbs={crumbsOf(pathname, title)}
+      actions={actions}
     />
   );
 }
@@ -264,13 +266,24 @@ function SalesSkeleton({ pathname, outside }: { pathname: string; outside: boole
           </div>
         </div>
       )}
-      <Header pathname={pathname} />
+      <Header
+        pathname={pathname}
+        // Чип «данные по ДД.ММ» (SalesFrame): на телефоне — своей строкой под подзаголовком, без места под него шапка «прыгает».
+        actions={pathname === "/sales/plan-execution" ? <Sk className="h-[calc(1.3333em+0.5rem+2px)] w-[7.5rem] rounded-full text-xs max-lg:h-[calc(1.3333em+0.75rem+2px)]" /> : undefined}
+      />
       <PageBody>
-        <Tiles count={6} className="grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6" />
-        <div className="mt-5 grid gap-4 md:grid-cols-2">
-          <Block rows={6} />
-          <Block rows={6} />
-        </div>
+        {pathname === "/sales/plan-execution" ? (
+          // «Выполнение плана»: фильтры, плитки, таблица регионов с ТП — свой макет, чтобы при приходе данных ничего не прыгало.
+          <PlanExecutionSkeleton />
+        ) : (
+          <>
+            <Tiles count={6} className="grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6" />
+            <div className="mt-5 grid gap-4 md:grid-cols-2">
+              <Block rows={6} />
+              <Block rows={6} />
+            </div>
+          </>
+        )}
       </PageBody>
     </Busy>
   );

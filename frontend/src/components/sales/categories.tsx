@@ -71,7 +71,7 @@ function Trend({ value }: { value: number | null }) {
  * Карточка категории: факт крупно, план и выполнение (план «регион × категория» или планы ТП — из «План и факт по категориям»),
  * доля по весу, выручка, АКБ, дистрибуция, прогноз, динамика к прошлому месяцу и алерты «молчат / пропало».
  */
-function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact | undefined; href: string }) {
+function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact | undefined; href: string | null }) {
   const t = useT();
   const planned = plan?.planKg != null;
   // План ТП из Linko (месяц без плана регионов): план есть только у части ТП, выполнение — факт этих ТП к их плану. Рядом с полным
@@ -80,11 +80,8 @@ function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact
   const bar = planned ? plan!.execution : card.weightShare;
   // Доля категории в общем весе подразделения (не выполнение плана). Меньше 10% — с десятыми: иначе 0,4% выглядит как «0%».
   const share = pct(card.weightShare, card.weightShare != null && Math.abs(card.weightShare) < 0.1 ? 1 : 0);
-  return (
-    <Link
-      href={href}
-      className="group flex h-full flex-col rounded-2xl border border-line bg-surface p-5 text-left shadow-sm backdrop-blur-md transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-accent/50 hover:shadow-md max-lg:active:opacity-75"
-    >
+  const body = (
+    <>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-base font-semibold text-ink">{card.id === "none" ? t(card.name) : card.name}</h3>
@@ -92,7 +89,7 @@ function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact
             {t("продаётся {sold} из {total} SKU", { sold: num(card.skuSold), total: num(card.skuTotal) })}
           </div>
         </div>
-        <ArrowUpRight className="size-4 shrink-0 text-ink-3 transition-colors group-hover:text-accent-strong" strokeWidth={1.75} />
+        {href && <ArrowUpRight className="size-4 shrink-0 text-ink-3 transition-colors group-hover:text-accent-strong" strokeWidth={1.75} />}
       </div>
 
       <div className="mt-4 flex items-end justify-between gap-3">
@@ -146,7 +143,18 @@ function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact
         )}
         {card.lost > 0 && <Chip tone="bad">{t("пропало {n}", { n: num(card.lost) })}</Chip>}
       </div>
+    </>
+  );
+  // Без ссылки (href = null — охват, у которого страницы категории нет, например команда СВР) — та же карточка без перехода.
+  return href ? (
+    <Link
+      href={href}
+      className="group flex h-full flex-col rounded-2xl border border-line bg-surface p-5 text-left shadow-sm backdrop-blur-md transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:border-accent/50 hover:shadow-md max-lg:active:opacity-75"
+    >
+      {body}
     </Link>
+  ) : (
+    <div className="flex h-full flex-col rounded-2xl border border-line bg-surface p-5 text-left shadow-sm backdrop-blur-md">{body}</div>
   );
 }
 
@@ -164,7 +172,8 @@ export function CategoryCards({
 }: {
   cards: CategoryCard[];
   scope: string;
-  query: string;
+  /** Запрос для ссылки на страницу категории; null — карточки без перехода. */
+  query: string | null;
   plans?: CategoryPlanFact[];
   /** «Прочее / Сети» — факт охвата вне карточек (регионы-каналы, товары вне категорий); карточки + плитка = итог охвата. */
   rest?: CategoryRest | null;
@@ -172,13 +181,18 @@ export function CategoryCards({
   const t = useT();
   const byCategory = new Map((plans ?? []).filter((p) => p.categoryId != null).map((p) => [String(p.categoryId), p]));
   return (
-    <Section title={t("Категории")} hint={t("клик — артикулы категории")}>
+    <Section title={t("Категории")} hint={query == null ? undefined : t("клик — артикулы категории")}>
       {cards.length === 0 ? (
         <p className="py-6 text-center text-sm text-ink-3">{t("Продаж за период нет")}</p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {cards.map((c) => (
-            <Card key={c.id} card={c} plan={byCategory.get(c.id)} href={withQuery(`/sales/assortment/category/${encodeURIComponent(c.id)}`, query)} />
+            <Card
+              key={c.id}
+              card={c}
+              plan={byCategory.get(c.id)}
+              href={query == null ? null : withQuery(`/sales/assortment/category/${encodeURIComponent(c.id)}`, query)}
+            />
           ))}
           {rest && <RestCard rest={rest} />}
         </div>

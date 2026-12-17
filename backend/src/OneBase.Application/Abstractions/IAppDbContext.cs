@@ -97,6 +97,11 @@ public interface IAppDbContext
     DbSet<SalesDealerSchedule> SalesDealerSchedules { get; }
     DbSet<SalesStockMorning> SalesStockMornings { get; }
     DbSet<SalesChannelPlan> SalesChannelPlans { get; }
+    DbSet<SalesWorkSchedule> SalesWorkSchedules { get; }
+    DbSet<SalesWorkOverride> SalesWorkOverrides { get; }
+    DbSet<SalesWorkEvent> SalesWorkEvents { get; }
+    DbSet<SalesWorkSettings> SalesWorkSettings { get; }
+    DbSet<SalesWorkNotice> SalesWorkNotices { get; }
 
     DbSet<FieldMember> FieldMembers { get; }
     DbSet<FieldTeam> FieldTeams { get; }

@@ -57,6 +57,9 @@ public static class UserRights
             [Permissions.ProductionRead]),
         new(Permissions.SalesExport, Sales, "Выгрузки Excel",
             "Скачивать остатки, акт автозаказа и обзор первички в Excel — только в пределах своего охвата продаж.", [], Permissions.SalesRead, UserSections.Sales),
+        new(Permissions.SalesWorkTime, Sales, "Графики работы ТП",
+            "Назначать графики работы ТП и разовые изменения на дату, исправлять отметки начала и окончания дня, выгружать отчёт о рабочем времени — "
+            + "только ТП своего охвата продаж.", [], Permissions.SalesRead, UserSections.Sales),
         new(Permissions.HrRecruitmentHhContacts, Recruitment, "Платные контакты HeadHunter",
             "Открывать контакты найденных в базе резюме hh.uz — каждое открытие списывает контакт из услуги HH, только с подтверждением.", [],
             Permissions.HrRecruitmentRead, UserSections.Hr),

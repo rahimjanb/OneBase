@@ -53,14 +53,15 @@ public sealed class IncentiveWebService(IAppDbContext db, ReportEngine engine, I
         return programs.Select(IncentiveSettings.From).FirstOrDefault(s => s.Offers.Goals is not null);
     }
 
-    /// <summary>ТП оргструктуры месяца в охвате: регион — команда региона; ТП-пользователь — только он.</summary>
+    /// <summary>ТП оргструктуры месяца в охвате: регион — команда региона; СВР со своей командой — её ТП (в любом регионе); ТП-пользователь — только он.</summary>
     public async Task<IReadOnlyList<(BattleAgentRef Agent, ReportRegionTeam Team)>> AgentsAsync(SalesScope scope, DateOnly date, CancellationToken ct)
     {
         var (teams, _) = await engine.StructureAsync(date, ct);
         return teams
-            .Where(t => scope.IsOrganization || scope.IsAgent || (scope.IsRm ? t.DirectionId is { } d && scope.DirectionIds.Contains(d) : scope.RegionIds.Contains(t.Id)))
+            .Where(t => scope.IsOrganization || scope.IsAgent || scope.HasTeam
+                        || (scope.IsRm ? t.DirectionId is { } d && scope.DirectionIds.Contains(d) : scope.RegionIds.Contains(t.Id)))
             .SelectMany(t => t.Agents.Select(a => (Agent: new BattleAgentRef(a.Id, a.Name, t.Name), Team: t)))
-            .Where(x => !scope.IsAgent || x.Agent.Id == scope.AgentId)
+            .Where(x => !(scope.IsAgent || scope.HasTeam) || scope.CanSeeAgent(x.Agent.Id, x.Team.Id))
             .DistinctBy(x => x.Agent.Id)
             .ToList();
     }

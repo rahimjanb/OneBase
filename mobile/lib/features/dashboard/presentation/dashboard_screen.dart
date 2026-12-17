@@ -14,6 +14,8 @@ import '../../../core/auth/auth_controller.dart';
 import '../../../shared/extensions/context_ext.dart';
 import '../../../shared/widgets/pills.dart';
 import '../../notifications/presentation/notifications_screen.dart';
+import '../../worktime/presentation/worktime_providers.dart';
+import '../../worktime/presentation/worktime_screen.dart';
 import 'dashboard_providers.dart';
 import 'widgets/home_body.dart';
 import 'widgets/home_extras.dart';
@@ -36,6 +38,8 @@ class DashboardScreen extends ConsumerWidget {
     final children = <Widget>[
       const OfflineNote(),
       HomeGreeting(name: name),
+      // Торговый представитель: рабочий день (начало и окончание — по визитам Linko) — первым после приветствия.
+      if (isSalesAgent(profile)) const WorkTodayCard(onHome: true),
       if (access.procurement) const HomeAttention(),
       const HomeFiltersBar(),
       const KpiHero(),
