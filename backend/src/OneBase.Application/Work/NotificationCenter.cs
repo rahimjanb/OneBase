@@ -31,8 +31,12 @@ public static class NotificationCatalog
         UserNotificationKind.TaskAssigned or UserNotificationKind.TaskChanged or UserNotificationKind.TaskReview or UserNotificationKind.TaskReturned
             or UserNotificationKind.TaskDeadlineChanged => ("task_assigned", Tasks),
         UserNotificationKind.CalendarInvite => ("calendar", Tasks),
-        UserNotificationKind.ProcurementRequest or UserNotificationKind.ProcurementStatus => ("procurement", Tasks),
-        UserNotificationKind.HiringRequest or UserNotificationKind.HiringRequestStatus or UserNotificationKind.RecruitmentAlert => ("hr_event", Hr),
+        UserNotificationKind.ProcurementRequest or UserNotificationKind.ProcurementStatus or UserNotificationKind.ProductionPlan
+            or UserNotificationKind.ProductionShift or UserNotificationKind.MaterialNeed or UserNotificationKind.MaterialSubstitution
+            or UserNotificationKind.ProductQuality or UserNotificationKind.ProductionEvaporation
+            or UserNotificationKind.ProductionWaste => ("procurement", Tasks),
+        UserNotificationKind.HiringRequest or UserNotificationKind.HiringRequestStatus or UserNotificationKind.RecruitmentAlert
+            or UserNotificationKind.StaffRequest or UserNotificationKind.StaffRequestStatus => ("hr_event", Hr),
         UserNotificationKind.TaskSuggestion => ("ai_insight", Ai),
         UserNotificationKind.AiBudget => ("ai_budget", Ai),
         UserNotificationKind.AgentAlert => ("ai_insight", Ai),
@@ -45,10 +49,18 @@ public static class NotificationCatalog
     public static IReadOnlyList<UserNotificationKind> KindsOf(string category) =>
         Enum.GetValues<UserNotificationKind>().Where(k => Of(k).Category == category).ToList();
 
-    /// <summary>Важность: critical — просрочка, сбой обмена; warning — срок скоро, план не загружен, бюджет AI; info — остальное.</summary>
+    /// <summary>
+    /// Важность: critical — просрочка, сбой обмена; warning — срок скоро, план не загружен, бюджет AI, производство под угрозой (план не выполнен,
+    /// нехватка или брак сырья под план, отходы выше нормы, испарение вне нормы); info — остальное.
+    /// </summary>
     public static string Severity(UserNotificationKind kind, string title) => kind switch
     {
         UserNotificationKind.TaskOverdue => "critical",
+        UserNotificationKind.ProductionWaste => "warning",
+        UserNotificationKind.ProductionPlan when title.StartsWith("Не выполнен план", StringComparison.Ordinal) => "warning",
+        UserNotificationKind.ProductionShift when title.StartsWith("Не выполнен план смены", StringComparison.Ordinal) => "warning",
+        UserNotificationKind.ProductionEvaporation when title.StartsWith("Испарение вне нормы", StringComparison.Ordinal) => "warning",
+        UserNotificationKind.MaterialNeed when !title.StartsWith("Сырьё поступило", StringComparison.Ordinal) => "warning",
         UserNotificationKind.DataSyncProblem => title.Contains("восстановлен", StringComparison.OrdinalIgnoreCase) ? "info" : "critical",
         UserNotificationKind.TaskDueSoon or UserNotificationKind.MonthPlanMissing or UserNotificationKind.AiBudget or UserNotificationKind.FieldTaskPostponed => "warning",
         _ => "info",

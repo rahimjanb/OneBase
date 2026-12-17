@@ -560,6 +560,13 @@ public sealed class ProcurementQualityService(IAppDbContext db, ProcurementStock
             await ProcurementArrivalEffects.CheckDecidedAsync(db, notifier, check, ctx.UserId, ct);
         }
 
+        if (!approved)
+        {
+            // Сырьё нужно по плану производства — начальнику производства (план под угрозой).
+            var what = check.Batch is { } b ? $"партия {b.Number}" : check.Arrival is { } a ? $"поставка {a.Number}" : check.Number;
+            await OneBase.Application.Production.ProductionNeedService.RejectedAsync(db, notifier, check.ItemId, item.Name, what, ctx.UserId, ledger.Today, ct);
+        }
+
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "procurement.quality.decided", "procurement_quality_check", check.Id.ToString(),
             new { check.Number, batch = check.Batch?.Number, arrival = check.Arrival?.Number, decision = decision.ToString(), comment }, ct);

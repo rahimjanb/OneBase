@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { Suspense } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, UsersRound } from "lucide-react";
 import { LinkTelegramButton } from "@/components/telegram/LinkTelegramButton";
 import { WhatsNewMenuItem } from "@/components/whats-new/WhatsNew";
 import { Tr } from "@/i18n/client";
@@ -17,15 +18,17 @@ import { Breadcrumbs, TopbarSearch } from "./TopbarSearch";
 /**
  * Верхняя панель — одна на все страницы (живёт в layout, поэтому не перерисовывается и не пропадает при переходах).
  * На компьютере (ТЗ dashboard): высота 64, название раздела, в модулях с разделами — «‹», название модуля и вкладки с «Ещё» (ModuleNav), поиск по центру,
- * справа тема, язык, уведомления, разделитель и меню пользователя с градиентным аватаром.
+ * справа «Мой отдел» (руководителю подразделения), тема, язык, уведомления, разделитель и меню пользователя с градиентным аватаром.
  * На телефоне это тёмная шапка приложения (ТЗ 1base-mobile-home): логотип и справа три круглые кнопки 40×40 — поиск, уведомления, аватар;
- * тема и язык — в «Профиле» нижней панели; кнопки разделов — второй строкой.
+ * тема и язык — в «Профиле» нижней панели, «Мой отдел» — в меню аватара; кнопки разделов — второй строкой.
  * Отступ сверху — под вырез экрана и строку состояния в установленном приложении (safe area). Панель стоит над областью прокрутки.
  * Слой выше нижней панели (z-40 против z-30): уведомления и меню аватара, открытые вниз, не прячутся под неё.
  */
 export function Topbar({ me, permissions }: { me: Me | null; permissions: readonly string[] | null }) {
   // Отделы в поиске — только доступные пользователю.
   const openDepartments = me && permissions ? departmentCodes.filter((code) => departmentOpen(code, permissions, me.departments)) : null;
+  // «Мой отдел» — руководителю подразделения (отделы из /api/auth/me).
+  const myDepartment = Boolean(me?.myDepartments?.length);
   return (
     <div data-topbar className="relative z-40 shrink-0 bg-sidebar pt-[env(safe-area-inset-top)] text-sidebar-text lg:border-b lg:border-line lg:bg-transparent lg:pt-0 lg:text-ink-2">
       {/* На компьютере — одна строка: не помещающиеся кнопки разделов прокручиваются, а не уезжают отдельной строкой над меню. */}
@@ -42,6 +45,17 @@ export function Topbar({ me, permissions }: { me: Me | null; permissions: readon
         {/* Справа всегда у края: в разделах с кнопками в шапке (Продажи, HR, Задачи) поиска нет, и без ml-auto блок вставал сразу за кнопками. */}
         <div className="ml-auto flex h-[52px] shrink-0 items-center gap-[6px] lg:h-16 lg:gap-1.5">
           <MobileSearch permissions={permissions} departments={openDepartments} />
+          {myDepartment && (
+            <Link
+              href="/my-department"
+              className="hidden h-9 items-center gap-2 rounded-[9px] border border-line px-3 text-[13px] font-medium text-ink-2 transition-colors duration-150 hover:bg-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:inline-flex"
+            >
+              <UsersRound aria-hidden className="size-4" />
+              <span className="[[data-crowded]_&]:hidden">
+                <Tr>Мой отдел</Tr>
+              </span>
+            </Link>
+          )}
           <span className="hidden lg:contents">
             <ThemeToggle />
             <LanguageToggle />
@@ -67,6 +81,12 @@ export function Topbar({ me, permissions }: { me: Me | null; permissions: readon
                     <span className="block truncate text-ink-2">{me.name || me.login}</span>
                     <span className="block truncate">{me.position ?? me.roles[0] ?? me.login}</span>
                   </div>
+                  {myDepartment && (
+                    <Link href="/my-department" className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-ink hover:bg-muted lg:hidden">
+                      <UsersRound aria-hidden className="size-4 text-ink-3" />
+                      <Tr>Мой отдел</Tr>
+                    </Link>
+                  )}
                   <LinkTelegramButton />
                   <WhatsNewMenuItem me={me} permissions={permissions} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-ink hover:bg-muted" />
                   {/* Обычная ссылка: /logout при загрузке удаляет сессию, заранее его загружать нельзя. */}

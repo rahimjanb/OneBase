@@ -7,16 +7,19 @@ import {
   ChartLine,
   History,
   Network,
+  UserMinus,
   UserRoundX,
   TrendingUp,
   TriangleAlert,
   Wallet,
   FlaskConical,
   SlidersHorizontal,
+  ClipboardCheck,
   ClipboardList,
   Building,
   Factory,
   CalendarClock,
+  CalendarRange,
   ChartColumn,
   DoorOpen,
   FileBarChart,
@@ -34,6 +37,7 @@ import {
   Table2,
   Truck,
   Tags,
+  Trash2,
   UserPlus,
   UserRound,
   Users,
@@ -99,6 +103,7 @@ const hrTabs: SectionTab[] = [
   { key: "reports", label: "Отчёты", href: "/hr/reports", icon: ChartColumn, permission: hrData, description: "отчёты по дисциплине" },
   { key: "requests", label: "Заявки на сотрудника", short: "Заявки", href: "/hr/recruitment/requests", icon: ClipboardList, permission: ["hr.requests"], description: "вакансии оргструктуры и заявки отделов" },
   { key: "replacements", label: "Заявки на замену", short: "Замены", href: "/hr/replacements", icon: UserRoundX, permission: ["hr.requests", "hr.read"], description: "кого заменить: план ниже 30% или выбор руководителя" },
+  { key: "dismissals", label: "Заявки на увольнение", short: "Увольнения", href: "/hr/dismissals", icon: UserMinus, permission: ["hr.read", "my.department"], description: "заявки руководителей: в работу, согласовать, отклонить" },
   { key: "recruitment", label: "Подбор", href: "/hr/recruitment", icon: UserPlus, permission: ["hr.recruitment.read", "hr.recruitment.manage"], description: "вакансии, кандидаты, Telegram, HH, собеседования" },
 ];
 
@@ -135,6 +140,15 @@ export const requestTabs: SectionTab[] = [
 export const procurementTabs: SectionTab[] = [
   { key: "overview", label: "Обзор", href: "/procurement", icon: LayoutDashboard, description: "путь закупки и показатели" },
   { key: "buy", label: "К закупке", href: "/procurement/buy", icon: ShoppingBag, permission: "procurement.read", description: "согласованные заявки" },
+  // Потребности — сырьё под утверждённые планы производства: снабжение закупает, кладовщик видит, что придёт и когда нужно.
+  {
+    key: "needs",
+    label: "Потребности",
+    href: "/procurement/needs",
+    icon: ClipboardCheck,
+    permission: ["procurement.read", "procurement.manage", "procurement.warehouse"],
+    description: "сырьё под план производства",
+  },
   // Тендеры видит и кладовщик: принимает поставку по тендеру на склад.
   {
     key: "tenders",
@@ -170,10 +184,14 @@ const productionViewers = ["production.read", "production.manage", "production.r
  */
 export const productionTabs: SectionTab[] = [
   { key: "overview", label: "Обзор", href: "/production", icon: LayoutDashboard, permission: productionViewers, description: "сырьё и производство на сегодня" },
+  { key: "plan", label: "План", href: "/production/plan", icon: CalendarRange, permission: [...productionViewers, "production.plan", "production.planview"], description: "недельный план цехов, дневные задания и смены" },
   { key: "orders", label: "Задания", href: "/production/orders", icon: Factory, permission: productionViewers, description: "задания на выпуск и расход сырья" },
   { key: "recipes", label: "Технолог", href: "/production/technologist", icon: FlaskConical, permission: productionViewers, description: "техкарты, этапы, брак и расчёт сырья" },
-  { key: "shifts", label: "Смены", href: "/production/shifts", icon: ClipboardList, permission: productionViewers, description: "сменные отчёты: замесы, выпечка, брак, упаковка" },
-  { key: "quality", label: "Качество", href: "/production/quality", icon: ShieldCheck, description: "контроль качества партий сырья" },
+  { key: "shifts", label: "Смены", href: "/production/shifts", icon: ClipboardList, permission: [...productionViewers, "production.plan", "production.shiftview"], description: "смены цехов: открытие, состав и явка, сменные отчёты, закрытие" },
+  { key: "dashboard", label: "Показатели", href: "/production/dashboard", icon: ChartColumn, permission: [...productionViewers, "production.plan", "production.shiftview"], description: "план и факт недели по цехам и сменам, брак, отходы, испарение, сырьё, простои, работники" },
+  { key: "waste", label: "Отходы", href: "/production/waste", icon: Trash2, permission: [...productionViewers, "production.plan", "production.planview", "production.waste.norms"], description: "нормативы отходов цехов и факт смен" },
+  // Страница открывается только тем, кому открыт раздел по правам (мастер и работник по закреплению — без «Качества»).
+  { key: "quality", label: "Качество", href: "/production/quality", icon: ShieldCheck, permission: productionViewers, description: "контроль качества партий сырья" },
   { key: "reports", label: "Отчёты", href: "/production/reports", icon: FileBarChart, permission: productionViewers, description: "партии, качество, расход и норма" },
 ];
 

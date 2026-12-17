@@ -82,6 +82,8 @@ const titles: Record<string, string> = {
   "/procurement/receipts/new": "Приёмка по заказу",
   "/production": "Производство",
   "/production/quality": "Качество",
+  "/production/waste": "Отходы",
+  "/production/dashboard": "Показатели",
   "/production/orders": "Задания",
   "/production/recipes": "Техкарты",
   "/production/technologist": "Технолог",

@@ -4650,6 +4650,123 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("AttendanceEvents", "hr");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Hr.HrDismissalRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("DesiredDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EmployeeName")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("ManagerComment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<bool>("NeedReplacement")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Number")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Number"));
+
+                    b.Property<string>("Position")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("ReasonKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid?>("ReplacementRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReviewStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReviewerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("PK_HrDismissalRequests");
+
+                    b.HasIndex("EmployeeId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HrDismissalRequests_ActiveEmployee")
+                        .HasFilter("\"EmployeeId\" IS NOT NULL AND \"Status\" IN ('Submitted', 'InReview')");
+
+                    b.HasIndex("Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_HrDismissalRequests_Number");
+
+                    b.HasIndex("ReplacementRequestId");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HrDismissalRequests_ActiveUser")
+                        .HasFilter("\"UserId\" IS NOT NULL AND \"Status\" IN ('Submitted', 'InReview')");
+
+                    b.HasIndex("DepartmentId", "CreatedAt")
+                        .HasDatabaseName("IX_HrDismissalRequests_DepartmentId_CreatedAt");
+
+                    b.HasIndex("Status", "CreatedAt")
+                        .HasDatabaseName("IX_HrDismissalRequests_Status_CreatedAt");
+
+                    b.ToTable("DismissalRequests", "hr");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Hr.HrEmployee", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4932,6 +5049,58 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_HrReplacementDecisions_LinkoUserId_CreatedAt");
 
                     b.ToTable("ReplacementDecisions", "hr");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrStaffRequestEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FromStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ToStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id")
+                        .HasName("PK_HrStaffRequestEvents");
+
+                    b.HasIndex("DepartmentId", "At")
+                        .HasDatabaseName("IX_HrStaffRequestEvents_DepartmentId_At");
+
+                    b.HasIndex("Type", "RequestId", "At")
+                        .HasDatabaseName("IX_HrStaffRequestEvents_Type_RequestId_At");
+
+                    b.ToTable("StaffRequestEvents", "hr");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Hr.HrSyncRun", b =>
@@ -9056,6 +9225,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ResponsibleId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ShippedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(24)
@@ -10434,6 +10606,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ResponsibleId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ShippedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -10660,6 +10835,116 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("WarehouseKeepers", "procurement");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionDayPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("LineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProductName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("RecipeCode")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid?>("RecipeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionDayPlans");
+
+                    b.HasIndex("LineId")
+                        .HasDatabaseName("IX_ProductionDayPlans_LineId");
+
+                    b.HasIndex("RecipeId")
+                        .HasDatabaseName("IX_ProductionDayPlans_RecipeId");
+
+                    b.HasIndex("PlanId", "Key")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionDayPlans_PlanId_Key");
+
+                    b.HasIndex("PlanId", "LineId", "Date")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionDayPlans_PlanId_LineId_Date")
+                        .HasFilter("\"LineId\" IS NOT NULL");
+
+                    b.ToTable("DayPlans", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionDayPlans_Product", "(\"LineId\" IS NULL) = (\"RecipeId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_ProductionDayPlans_Quantity", "\"Quantity\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionDayPlanShift", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DayPlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<int>("ShiftNo")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionDayPlanShifts");
+
+                    b.HasIndex("DayPlanId", "ShiftNo")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionDayPlanShifts_DayPlanId_ShiftNo");
+
+                    b.ToTable("DayPlanShifts", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionDayPlanShifts_Quantity", "\"Quantity\" >= 0");
+
+                            t.HasCheckConstraint("CK_ProductionDayPlanShifts_ShiftNo", "\"ShiftNo\" BETWEEN 1 AND 4");
+                        });
+                });
+
             modelBuilder.Entity("OneBase.Domain.Production.ProductionDefectType", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10715,6 +11000,252 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionEvaporation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("ActualKg")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("ActualPercent")
+                        .HasPrecision(9, 2)
+                        .HasColumnType("numeric(9,2)");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<decimal>("DeviationPercent")
+                        .HasPrecision(9, 2)
+                        .HasColumnType("numeric(9,2)");
+
+                    b.Property<decimal>("InputKg")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal?>("MaxPercent")
+                        .HasPrecision(9, 2)
+                        .HasColumnType("numeric(9,2)");
+
+                    b.Property<decimal?>("MinPercent")
+                        .HasPrecision(9, 2)
+                        .HasColumnType("numeric(9,2)");
+
+                    b.Property<decimal>("NormPercent")
+                        .HasPrecision(9, 2)
+                        .HasColumnType("numeric(9,2)");
+
+                    b.Property<bool>("OutOfRange")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("OutputKg")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RecordedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ResponsibleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("StageName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("StageNo")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionEvaporations");
+
+                    b.HasIndex(new[] { "DecidedById" }, "IX_ProductionEvaporations_DecidedById");
+
+                    b.HasIndex(new[] { "RecordedById" }, "IX_ProductionEvaporations_RecordedById");
+
+                    b.HasIndex(new[] { "ResponsibleId" }, "IX_ProductionEvaporations_ResponsibleId");
+
+                    b.HasIndex(new[] { "ShiftId", "StageNo" }, "IX_ProductionEvaporations_ShiftId_StageNo")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "Status" }, "IX_ProductionEvaporations_Status");
+
+                    b.ToTable("Evaporations", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionEvaporations_Values", "\"StageNo\" >= 1 AND \"InputKg\" > 0 AND \"OutputKg\" >= 0 AND (\"MinPercent\" IS NULL OR \"MaxPercent\" IS NULL OR \"MinPercent\" <= \"MaxPercent\")");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionMaterialNeed", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AvailableQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<DateTimeOffset>("CalculatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Days")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateOnly?>("ExpectedDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("InRequestsQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("InTransitQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("IssuedQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Late")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateOnly?>("NeededBy")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("NotifiedUncoveredQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("OnSiteQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("OrderedQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("PlannedQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal>("RemainingQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("ReservedQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("ShortageQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTimeOffset>("StatusChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("UncoveredQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Workshops")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionMaterialNeeds");
+
+                    b.HasIndex(new[] { "ItemId" }, "IX_ProductionMaterialNeeds_ItemId");
+
+                    b.HasIndex(new[] { "RequestId" }, "IX_ProductionMaterialNeeds_RequestId");
+
+                    b.HasIndex(new[] { "WeekStart", "ItemId" }, "IX_ProductionMaterialNeeds_WeekStart_ItemId")
+                        .IsUnique();
+
+                    b.ToTable("MaterialNeeds", "production");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Production.ProductionOrder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10738,6 +11269,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DayPlanId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("DepartmentId")
@@ -10790,6 +11324,11 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("PK_ProductionOrders");
+
+                    b.HasIndex("DayPlanId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionOrders_DayPlanId")
+                        .HasFilter("\"DayPlanId\" IS NOT NULL AND \"Status\" <> 'Cancelled'");
 
                     b.HasIndex("DepartmentId");
 
@@ -10865,6 +11404,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 3)
                         .HasColumnType("numeric(18,3)");
 
+                    b.Property<Guid?>("SubstituteForItemId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -10878,9 +11420,246 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_ProductionOrderLines_OrderId_ItemId");
 
+                    b.HasIndex(new[] { "SubstituteForItemId" }, "IX_ProductionOrderLines_SubstituteForItemId");
+
                     b.ToTable("OrderLines", "production", t =>
                         {
                             t.HasCheckConstraint("CK_ProductionOrderLines_Issued", "\"IssuedQty\" >= 0 AND \"ReturnedQty\" >= 0 AND \"ReturnedQty\" <= \"IssuedQty\"");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionOutputCheck", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AppearanceNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool?>("AppearanceOk")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("CheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CheckedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("QualityNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool?>("QualityOk")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("RecipeNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool?>("RecipeOk")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("RequestComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("RequestedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Round")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<string>("VolumeNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool?>("VolumeOk")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("VolumeQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("WeightNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool?>("WeightOk")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("WeightValue")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionOutputChecks");
+
+                    b.HasIndex(new[] { "CheckedById" }, "IX_ProductionOutputChecks_CheckedById");
+
+                    b.HasIndex(new[] { "DecidedById" }, "IX_ProductionOutputChecks_DecidedById");
+
+                    b.HasIndex(new[] { "Number" }, "IX_ProductionOutputChecks_Number")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "OrderId", "Round" }, "IX_ProductionOutputChecks_OrderId_Round")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "RequestedById" }, "IX_ProductionOutputChecks_RequestedById");
+
+                    b.HasIndex(new[] { "Status" }, "IX_ProductionOutputChecks_Status");
+
+                    b.ToTable("OutputChecks", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionOutputChecks_Values", "\"Round\" >= 1 AND \"Quantity\" >= 0 AND (\"WeightValue\" IS NULL OR \"WeightValue\" > 0) AND (\"VolumeQty\" IS NULL OR \"VolumeQty\" >= 0)");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionPlanProposal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AuthorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly?>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("DayKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DeciderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid?>("LineKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("PreviousQuantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal?>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid?>("RecipeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateOnly?>("ToDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionPlanProposals");
+
+                    b.HasIndex("AuthorId");
+
+                    b.HasIndex("DeciderId");
+
+                    b.HasIndex("PlanId")
+                        .HasDatabaseName("IX_ProductionPlanProposals_PlanId");
+
+                    b.HasIndex("RecipeId");
+
+                    b.HasIndex("DepartmentId", "WeekStart", "Status")
+                        .HasDatabaseName("IX_ProductionPlanProposals_DepartmentId_WeekStart_Status");
+
+                    b.ToTable("PlanProposals", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionPlanProposals_Quantity", "\"Quantity\" IS NULL OR \"Quantity\" >= 0");
                         });
                 });
 
@@ -11022,6 +11801,93 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ProductionRecipes_Packaging", "(\"PieceKg\" IS NULL OR \"PieceKg\" > 0) AND (\"PackKg\" IS NULL OR \"PackKg\" > 0) AND (\"PacksPerBox\" IS NULL OR \"PacksPerBox\" > 0)");
 
                             t.HasCheckConstraint("CK_ProductionRecipes_VersionNo", "\"VersionNo\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionRecipeAlternative", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AltItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Conditions")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Factor")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Limits")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("MainItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("MaxPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<decimal?>("MaxQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("RecipeCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("UnitCode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal>("UnitFactor")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionRecipeAlternatives");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("UpdatedById");
+
+                    b.HasIndex(new[] { "AltItemId" }, "IX_ProductionRecipeAlternatives_AltItemId");
+
+                    b.HasIndex(new[] { "RecipeCode", "MainItemId", "AltItemId" }, "IX_ProductionRecipeAlternatives_Code_Main_Alt")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "MainItemId" }, "IX_ProductionRecipeAlternatives_MainItemId");
+
+                    b.ToTable("RecipeAlternatives", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionRecipeAlternatives_Values", "\"Factor\" > 0 AND \"UnitFactor\" > 0 AND \"MaxPercent\" > 0 AND \"MaxPercent\" <= 100 AND (\"MaxQty\" IS NULL OR \"MaxQty\" > 0) AND \"MainItemId\" <> \"AltItemId\"");
                         });
                 });
 
@@ -11646,6 +12512,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreatedById")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("EndsAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal?>("GoodOutput")
                         .HasPrecision(18, 3)
                         .HasColumnType("numeric(18,3)");
@@ -11659,10 +12528,19 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<bool>("NoDowntime")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Number")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset?>("OpenedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("OpenedById")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("OperatorId")
                         .HasColumnType("uuid");
@@ -11678,11 +12556,17 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
+                    b.Property<string>("Report")
+                        .HasColumnType("jsonb");
+
                     b.Property<DateOnly>("ShiftDate")
                         .HasColumnType("date");
 
                     b.Property<int>("ShiftNo")
                         .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("StartsAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -11700,6 +12584,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("xid")
                         .HasColumnName("xmin");
+
+                    b.Property<decimal?>("WasteKg")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
 
                     b.HasKey("Id")
                         .HasName("PK_ProductionShifts");
@@ -11727,14 +12615,26 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.HasIndex("OrderId", "ShiftDate")
                         .HasDatabaseName("IX_ProductionShifts_OrderId_ShiftDate");
 
+                    b.HasIndex("StartsAt", "EndsAt")
+                        .HasDatabaseName("IX_ProductionShifts_StartsAt_EndsAt")
+                        .HasFilter("\"StartsAt\" IS NOT NULL");
+
                     b.HasIndex("Status", "ShiftDate")
                         .HasDatabaseName("IX_ProductionShifts_Status_ShiftDate");
+
+                    b.HasIndex(new[] { "OrderId", "ShiftDate", "ShiftNo" }, "IX_ProductionShifts_Opened_Slot")
+                        .IsUnique()
+                        .HasFilter("\"OpenedAt\" IS NOT NULL AND \"Kind\" = 'Regular' AND \"Status\" IN ('Draft', 'Closed', 'Approved')");
 
                     b.ToTable("Shifts", "production", t =>
                         {
                             t.HasCheckConstraint("CK_ProductionShifts_Output", "(\"GoodOutput\" IS NULL OR \"GoodOutput\" >= 0) AND (\"Packs\" IS NULL OR \"Packs\" >= 0) AND (\"Boxes\" IS NULL OR \"Boxes\" >= 0)");
 
                             t.HasCheckConstraint("CK_ProductionShifts_ShiftNo", "\"ShiftNo\" BETWEEN 1 AND 9");
+
+                            t.HasCheckConstraint("CK_ProductionShifts_Waste", "\"WasteKg\" IS NULL OR \"WasteKg\" >= 0");
+
+                            t.HasCheckConstraint("CK_ProductionShifts_Window", "\"StartsAt\" IS NULL OR \"EndsAt\" IS NULL OR \"EndsAt\" > \"StartsAt\"");
                         });
                 });
 
@@ -11770,6 +12670,88 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("ShiftBatches", "production", t =>
                         {
                             t.HasCheckConstraint("CK_ProductionShiftBatches_MassKg", "\"MassKg\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftCrewMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AddedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Attendance")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<bool>("Auto")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("OverlapApprovedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OverlapReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Position")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("ReplacesId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("VerifixDay")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionShiftCrew");
+
+                    b.HasIndex(new[] { "EmployeeId" }, "IX_ProductionShiftCrew_EmployeeId");
+
+                    b.HasIndex(new[] { "ReplacesId" }, "IX_ProductionShiftCrew_ReplacesId");
+
+                    b.HasIndex(new[] { "ShiftId", "EmployeeId" }, "IX_ProductionShiftCrew_ShiftId_EmployeeId")
+                        .IsUnique()
+                        .HasFilter("\"EmployeeId\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "ShiftId", "UserId" }, "IX_ProductionShiftCrew_ShiftId_UserId")
+                        .IsUnique()
+                        .HasFilter("\"UserId\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "UserId" }, "IX_ProductionShiftCrew_UserId");
+
+                    b.ToTable("ShiftCrew", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionShiftCrew_Person", "\"EmployeeId\" IS NOT NULL OR \"UserId\" IS NOT NULL");
                         });
                 });
 
@@ -11819,6 +12801,50 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.ToTable("ShiftDefects", "production", t =>
                         {
                             t.HasCheckConstraint("CK_ProductionShiftDefects_QuantityKg", "\"QuantityKg\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftDowntime", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Minutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionShiftDowntimes");
+
+                    b.HasIndex(new[] { "ShiftId" }, "IX_ProductionShiftDowntimes_ShiftId");
+
+                    b.ToTable("ShiftDowntimes", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionShiftDowntimes_Minutes", "\"Minutes\" BETWEEN 1 AND 1440");
                         });
                 });
 
@@ -11923,6 +12949,510 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_ProductionShiftStages_Kg", "(\"InputKg\" IS NULL OR \"InputKg\" >= 0) AND (\"OutputKg\" IS NULL OR \"OutputKg\" >= 0) AND (\"ReworkKg\" IS NULL OR \"ReworkKg\" >= 0)");
                         });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftWaste", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("AllowedQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CategoryName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Exceeded")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("Norm")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("RecordedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ResponsibleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionShiftWastes");
+
+                    b.HasIndex(new[] { "CategoryId" }, "IX_ProductionShiftWastes_CategoryId");
+
+                    b.HasIndex(new[] { "RecordedById" }, "IX_ProductionShiftWastes_RecordedById");
+
+                    b.HasIndex(new[] { "ResponsibleId" }, "IX_ProductionShiftWastes_ResponsibleId");
+
+                    b.HasIndex(new[] { "ShiftId", "CategoryId" }, "IX_ProductionShiftWastes_ShiftId_CategoryId")
+                        .IsUnique();
+
+                    b.ToTable("ShiftWastes", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionShiftWastes_Values", "\"Quantity\" >= 0 AND \"Norm\" >= 0 AND (\"AllowedQty\" IS NULL OR \"AllowedQty\" >= 0)");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionSubstitution", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AltAvailable")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid>("AltItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AltQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid>("AlternativeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ClientKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<decimal>("Factor")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("MainAvailable")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid>("MainItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("MainQty")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("RequestedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionSubstitutions");
+
+                    b.HasIndex(new[] { "AltItemId" }, "IX_ProductionSubstitutions_AltItemId");
+
+                    b.HasIndex(new[] { "AlternativeId" }, "IX_ProductionSubstitutions_AlternativeId");
+
+                    b.HasIndex(new[] { "DecidedById" }, "IX_ProductionSubstitutions_DecidedById");
+
+                    b.HasIndex(new[] { "MainItemId" }, "IX_ProductionSubstitutions_MainItemId");
+
+                    b.HasIndex(new[] { "OrderId", "Status" }, "IX_ProductionSubstitutions_OrderId_Status");
+
+                    b.HasIndex(new[] { "RequestedById" }, "IX_ProductionSubstitutions_RequestedById");
+
+                    b.HasIndex(new[] { "RequestedById", "ClientKey" }, "IX_ProductionSubstitutions_RequestedById_ClientKey")
+                        .IsUnique()
+                        .HasFilter("\"ClientKey\" IS NOT NULL");
+
+                    b.ToTable("Substitutions", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionSubstitutions_Values", "\"MainQty\" > 0 AND \"AltQty\" > 0 AND \"Factor\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWasteCategory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<decimal>("Norm")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<Guid?>("ResponsibleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid>("WorkshopId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionWasteCategories");
+
+                    b.HasIndex(new[] { "ResponsibleId" }, "IX_ProductionWasteCategories_ResponsibleId");
+
+                    b.HasIndex(new[] { "WorkshopId", "Name" }, "IX_ProductionWasteCategories_WorkshopId_Name")
+                        .IsUnique();
+
+                    b.ToTable("WasteCategories", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionWasteCategories_Norm", "\"Norm\" >= 0 AND (\"Basis\" <> 'Percent' OR \"Norm\" <= 100)");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWeekPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ApprovedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CancelReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ClosedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("RevisesId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<int>("VersionNo")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionWeekPlans");
+
+                    b.HasIndex("ApprovedById");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("RevisesId");
+
+                    b.HasIndex("Number", "VersionNo")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionWeekPlans_Number_VersionNo");
+
+                    b.HasIndex("WeekStart", "Status")
+                        .HasDatabaseName("IX_ProductionWeekPlans_WeekStart_Status");
+
+                    b.HasIndex("DepartmentId", "WeekStart", "VersionNo")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionWeekPlans_DepartmentId_WeekStart_VersionNo");
+
+                    b.HasIndex(new[] { "DepartmentId", "WeekStart" }, "IX_ProductionWeekPlans_OneApproved")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Approved'");
+
+                    b.HasIndex(new[] { "DepartmentId", "WeekStart" }, "IX_ProductionWeekPlans_OneDraft")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Draft'");
+
+                    b.ToTable("WeekPlans", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionWeekPlans_Monday", "EXTRACT(ISODOW FROM \"WeekStart\") = 1");
+
+                            t.HasCheckConstraint("CK_ProductionWeekPlans_VersionNo", "\"VersionNo\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWeekPlanLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("LineNo")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("RecipeCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("RecipeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ResponsibleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionWeekPlanLines");
+
+                    b.HasIndex("RecipeId")
+                        .HasDatabaseName("IX_ProductionWeekPlanLines_RecipeId");
+
+                    b.HasIndex("ResponsibleId");
+
+                    b.HasIndex("PlanId", "Key")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionWeekPlanLines_PlanId_Key");
+
+                    b.HasIndex("PlanId", "RecipeCode")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionWeekPlanLines_PlanId_RecipeCode");
+
+                    b.ToTable("WeekPlanLines", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionWeekPlanLines_Quantity", "\"Quantity\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWorkshop", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<TimeOnly?>("FirstShiftStart")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("ShiftHours")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ShiftsPerDay")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<int>("WorkDays")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionWorkshops");
+
+                    b.HasIndex("DepartmentId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionWorkshops_DepartmentId");
+
+                    b.ToTable("Workshops", "production", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductionWorkshops_ShiftHours", "\"ShiftHours\" IS NULL OR \"ShiftHours\" BETWEEN 1 AND 24");
+
+                            t.HasCheckConstraint("CK_ProductionWorkshops_ShiftsPerDay", "\"ShiftsPerDay\" BETWEEN 1 AND 4");
+
+                            t.HasCheckConstraint("CK_ProductionWorkshops_WorkDays", "\"WorkDays\" BETWEEN 1 AND 127");
+                        });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWorkshopMember", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("WorkshopId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id")
+                        .HasName("PK_ProductionWorkshopMembers");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_ProductionWorkshopMembers_UserId");
+
+                    b.HasIndex("WorkshopId", "UserId", "Role")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionWorkshopMembers_WorkshopId_UserId_Role");
+
+                    b.ToTable("WorkshopMembers", "production");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Recruitment.AiInterviewItem", b =>
@@ -14300,6 +15830,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")
                         .HasDefaultValue("New");
+
+                    b.Property<string>("ManagerComment")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<int>("Number")
                         .ValueGeneratedOnAdd()
@@ -19969,6 +21503,34 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasConstraintName("FK_HrAttendanceEvents_HrEmployees_EmployeeId");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Hr.HrDismissalRequest", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.Department", null)
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_HrDismissalRequests_Departments_DepartmentId");
+
+                    b.HasOne("OneBase.Domain.Hr.HrEmployee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_HrDismissalRequests_HrEmployees_EmployeeId");
+
+                    b.HasOne("OneBase.Domain.Recruitment.HiringRequest", null)
+                        .WithMany()
+                        .HasForeignKey("ReplacementRequestId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_HrDismissalRequests_HiringRequests_ReplacementRequestId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_HrDismissalRequests_Users_UserId");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Hr.HrEmployee", b =>
                 {
                     b.HasOne("OneBase.Domain.Identity.User", null)
@@ -21005,6 +22567,46 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Navigation("Warehouse");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionDayPlan", b =>
+                {
+                    b.HasOne("OneBase.Domain.Production.ProductionWeekPlanLine", "Line")
+                        .WithMany()
+                        .HasForeignKey("LineId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("FK_ProductionDayPlans_WeekPlanLines_LineId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionWeekPlan", "Plan")
+                        .WithMany("Days")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionDayPlans_WeekPlans_PlanId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionRecipe", "Recipe")
+                        .WithMany()
+                        .HasForeignKey("RecipeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProductionDayPlans_Recipes_RecipeId");
+
+                    b.Navigation("Line");
+
+                    b.Navigation("Plan");
+
+                    b.Navigation("Recipe");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionDayPlanShift", b =>
+                {
+                    b.HasOne("OneBase.Domain.Production.ProductionDayPlan", "DayPlan")
+                        .WithMany("Shifts")
+                        .HasForeignKey("DayPlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionDayPlanShifts_DayPlans_DayPlanId");
+
+                    b.Navigation("DayPlan");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Production.ProductionDefectType", b =>
                 {
                     b.HasOne("OneBase.Domain.Procurement.ProcurementItem", "Item")
@@ -21034,6 +22636,60 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Navigation("Stage");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionEvaporation", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.User", "DecidedBy")
+                        .WithMany()
+                        .HasForeignKey("DecidedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionEvaporations_Users_DecidedById");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "RecordedBy")
+                        .WithMany()
+                        .HasForeignKey("RecordedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionEvaporations_Users_RecordedById");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "Responsible")
+                        .WithMany()
+                        .HasForeignKey("ResponsibleId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionEvaporations_Users_ResponsibleId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionShift", "Shift")
+                        .WithMany()
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionEvaporations_Shifts_ShiftId");
+
+                    b.Navigation("DecidedBy");
+
+                    b.Navigation("RecordedBy");
+
+                    b.Navigation("Responsible");
+
+                    b.Navigation("Shift");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionMaterialNeed", b =>
+                {
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementItem", "Item")
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionMaterialNeeds_Items_ItemId");
+
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionMaterialNeeds_Requests_RequestId");
+
+                    b.Navigation("Item");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Production.ProductionOrder", b =>
                 {
                     b.HasOne("OneBase.Domain.Identity.User", null)
@@ -21042,6 +22698,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_ProductionOrders_Users_CreatedById");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionDayPlan", null)
+                        .WithMany()
+                        .HasForeignKey("DayPlanId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionOrders_DayPlans_DayPlanId");
 
                     b.HasOne("OneBase.Domain.Identity.Department", "Department")
                         .WithMany()
@@ -21095,9 +22757,91 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("FK_ProductionOrderLines_Orders_OrderId");
 
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementItem", null)
+                        .WithMany()
+                        .HasForeignKey("SubstituteForItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProductionOrderLines_Items_SubstituteForItemId");
+
                     b.Navigation("Item");
 
                     b.Navigation("Order");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionOutputCheck", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.User", "CheckedBy")
+                        .WithMany()
+                        .HasForeignKey("CheckedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionOutputChecks_Users_CheckedById");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "DecidedBy")
+                        .WithMany()
+                        .HasForeignKey("DecidedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionOutputChecks_Users_DecidedById");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionOrder", "Order")
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionOutputChecks_Orders_OrderId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "RequestedBy")
+                        .WithMany()
+                        .HasForeignKey("RequestedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionOutputChecks_Users_RequestedById");
+
+                    b.Navigation("CheckedBy");
+
+                    b.Navigation("DecidedBy");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("RequestedBy");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionPlanProposal", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.User", "Author")
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionPlanProposals_Users_AuthorId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "Decider")
+                        .WithMany()
+                        .HasForeignKey("DeciderId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionPlanProposals_Users_DeciderId");
+
+                    b.HasOne("OneBase.Domain.Identity.Department", null)
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionPlanProposals_Departments_DepartmentId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionWeekPlan", null)
+                        .WithMany()
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionPlanProposals_WeekPlans_PlanId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionRecipe", null)
+                        .WithMany()
+                        .HasForeignKey("RecipeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProductionPlanProposals_Recipes_RecipeId");
+
+                    b.Navigation("Author");
+
+                    b.Navigation("Decider");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Production.ProductionRecipe", b =>
@@ -21140,6 +22884,40 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Navigation("SubmittedBy");
 
                     b.Navigation("Technologist");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionRecipeAlternative", b =>
+                {
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementItem", "AltItem")
+                        .WithMany()
+                        .HasForeignKey("AltItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionRecipeAlternatives_Items_AltItemId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionRecipeAlternatives_Users_CreatedById");
+
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementItem", "MainItem")
+                        .WithMany()
+                        .HasForeignKey("MainItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionRecipeAlternatives_Items_MainItemId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionRecipeAlternatives_Users_UpdatedById");
+
+                    b.Navigation("AltItem");
+
+                    b.Navigation("MainItem");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Production.ProductionRecipeImport", b =>
@@ -21311,6 +23089,36 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasConstraintName("FK_ProductionShiftBatches_Shifts_ShiftId");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftCrewMember", b =>
+                {
+                    b.HasOne("OneBase.Domain.Hr.HrEmployee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionShiftCrew_Employees_EmployeeId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionShiftCrewMember", null)
+                        .WithMany()
+                        .HasForeignKey("ReplacesId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionShiftCrew_ShiftCrew_ReplacesId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionShift", "Shift")
+                        .WithMany("Crew")
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionShiftCrew_Shifts_ShiftId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionShiftCrew_Users_UserId");
+
+                    b.Navigation("Shift");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftDefect", b =>
                 {
                     b.HasOne("OneBase.Domain.Production.ProductionDefectType", null)
@@ -21325,6 +23133,18 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("FK_ProductionShiftDefects_Shifts_ShiftId");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftDowntime", b =>
+                {
+                    b.HasOne("OneBase.Domain.Production.ProductionShift", "Shift")
+                        .WithMany("Downtimes")
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionShiftDowntimes_Shifts_ShiftId");
+
+                    b.Navigation("Shift");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftMaterial", b =>
@@ -21354,6 +23174,216 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("FK_ProductionShiftStages_Shifts_ShiftId");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionShiftWaste", b =>
+                {
+                    b.HasOne("OneBase.Domain.Production.ProductionWasteCategory", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionShiftWastes_WasteCategories_CategoryId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "RecordedBy")
+                        .WithMany()
+                        .HasForeignKey("RecordedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionShiftWastes_Users_RecordedById");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "Responsible")
+                        .WithMany()
+                        .HasForeignKey("ResponsibleId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionShiftWastes_Users_ResponsibleId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionShift", "Shift")
+                        .WithMany("Wastes")
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionShiftWastes_Shifts_ShiftId");
+
+                    b.Navigation("Category");
+
+                    b.Navigation("RecordedBy");
+
+                    b.Navigation("Responsible");
+
+                    b.Navigation("Shift");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionSubstitution", b =>
+                {
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementItem", "AltItem")
+                        .WithMany()
+                        .HasForeignKey("AltItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionSubstitutions_Items_AltItemId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionRecipeAlternative", "Alternative")
+                        .WithMany()
+                        .HasForeignKey("AlternativeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionSubstitutions_RecipeAlternatives_AlternativeId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "DecidedBy")
+                        .WithMany()
+                        .HasForeignKey("DecidedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionSubstitutions_Users_DecidedById");
+
+                    b.HasOne("OneBase.Domain.Procurement.ProcurementItem", "MainItem")
+                        .WithMany()
+                        .HasForeignKey("MainItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionSubstitutions_Items_MainItemId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionOrder", "Order")
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionSubstitutions_Orders_OrderId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "RequestedBy")
+                        .WithMany()
+                        .HasForeignKey("RequestedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionSubstitutions_Users_RequestedById");
+
+                    b.Navigation("AltItem");
+
+                    b.Navigation("Alternative");
+
+                    b.Navigation("DecidedBy");
+
+                    b.Navigation("MainItem");
+
+                    b.Navigation("Order");
+
+                    b.Navigation("RequestedBy");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWasteCategory", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.User", "Responsible")
+                        .WithMany()
+                        .HasForeignKey("ResponsibleId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionWasteCategories_Users_ResponsibleId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionWorkshop", "Workshop")
+                        .WithMany()
+                        .HasForeignKey("WorkshopId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWasteCategories_Workshops_WorkshopId");
+
+                    b.Navigation("Responsible");
+
+                    b.Navigation("Workshop");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWeekPlan", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.User", "ApprovedBy")
+                        .WithMany()
+                        .HasForeignKey("ApprovedById")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionWeekPlans_Users_ApprovedById");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWeekPlans_Users_CreatedById");
+
+                    b.HasOne("OneBase.Domain.Identity.Department", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWeekPlans_Departments_DepartmentId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionWeekPlan", null)
+                        .WithMany()
+                        .HasForeignKey("RevisesId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProductionWeekPlans_WeekPlans_RevisesId");
+
+                    b.Navigation("ApprovedBy");
+
+                    b.Navigation("CreatedBy");
+
+                    b.Navigation("Department");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWeekPlanLine", b =>
+                {
+                    b.HasOne("OneBase.Domain.Production.ProductionWeekPlan", "Plan")
+                        .WithMany("Lines")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWeekPlanLines_WeekPlans_PlanId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionRecipe", "Recipe")
+                        .WithMany()
+                        .HasForeignKey("RecipeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWeekPlanLines_Recipes_RecipeId");
+
+                    b.HasOne("OneBase.Domain.Identity.User", "Responsible")
+                        .WithMany()
+                        .HasForeignKey("ResponsibleId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_ProductionWeekPlanLines_Users_ResponsibleId");
+
+                    b.Navigation("Plan");
+
+                    b.Navigation("Recipe");
+
+                    b.Navigation("Responsible");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWorkshop", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.Department", "Department")
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWorkshops_Departments_DepartmentId");
+
+                    b.Navigation("Department");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWorkshopMember", b =>
+                {
+                    b.HasOne("OneBase.Domain.Identity.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWorkshopMembers_Users_UserId");
+
+                    b.HasOne("OneBase.Domain.Production.ProductionWorkshop", "Workshop")
+                        .WithMany("Members")
+                        .HasForeignKey("WorkshopId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProductionWorkshopMembers_Workshops_WorkshopId");
+
+                    b.Navigation("User");
+
+                    b.Navigation("Workshop");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Recruitment.AiInterviewItem", b =>
@@ -22374,6 +24404,11 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Navigation("Keepers");
                 });
 
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionDayPlan", b =>
+                {
+                    b.Navigation("Shifts");
+                });
+
             modelBuilder.Entity("OneBase.Domain.Production.ProductionOrder", b =>
                 {
                     b.Navigation("Lines");
@@ -22402,11 +24437,29 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                 {
                     b.Navigation("Batches");
 
+                    b.Navigation("Crew");
+
                     b.Navigation("Defects");
+
+                    b.Navigation("Downtimes");
 
                     b.Navigation("Materials");
 
                     b.Navigation("Stages");
+
+                    b.Navigation("Wastes");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWeekPlan", b =>
+                {
+                    b.Navigation("Days");
+
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Production.ProductionWorkshop", b =>
+                {
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Recruitment.Candidate", b =>

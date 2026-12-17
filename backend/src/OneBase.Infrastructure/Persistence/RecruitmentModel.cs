@@ -22,6 +22,7 @@ internal static class RecruitmentModel
             e.Property(x => x.Position).HasMaxLength(200);
             e.Property(x => x.Reason).HasMaxLength(1000);
             e.Property(x => x.Requirements).HasMaxLength(4000);
+            e.Property(x => x.ManagerComment).HasMaxLength(2000);
             e.Property(x => x.SalaryFrom).HasPrecision(18, 2);
             e.Property(x => x.SalaryTo).HasPrecision(18, 2);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);

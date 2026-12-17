@@ -21,6 +21,7 @@ import {
   type WarehousesView,
 } from "@/lib/procurement";
 import type { QualitySettings } from "@/lib/quality";
+import { ProductionSettings } from "./ProductionSettings";
 import { QualitySettingsSection } from "./QualitySettingsSection";
 import { WarehousesSection } from "./WarehousesSection";
 
@@ -31,7 +32,7 @@ const small = "h-10 rounded-lg border border-line bg-surface px-3 text-right tex
 /**
  * Настройки одного отдела: руководители (право «Пользователи»); у снабжения — маршрут согласования заявок (финансист, директор, лимит
  * без директора), правила (допуск, эскалация), склады и кто решает по качеству партий — право «Настройки снабжения»; у продаж — ссылка на
- * их оргструктуру. Без права — только чтение.
+ * их оргструктуру; у производства — «Настройки производства» (цехи: смены, люди, Verifix, нормативы отходов). Без права — только чтение.
  */
 export function DepartmentSettings({
   department,
@@ -41,6 +42,8 @@ export function DepartmentSettings({
   supply,
   warehouses = null,
   quality = null,
+  production = false,
+  focus = null,
 }: {
   department: DepartmentCard;
   users: DepartmentPerson[];
@@ -49,14 +52,19 @@ export function DepartmentSettings({
   supply: SupplySettings | null;
   warehouses?: WarehousesView | null;
   quality?: QualitySettings | null;
+  /** «Настройки производства» — у отдела «Производство» тем, кто видит производство или настраивает его. */
+  production?: boolean;
+  /** Цех, который открыть сразу (?workshop=). */
+  focus?: string | null;
 }) {
   const t = useT();
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-4">
+    <div className={`mx-auto flex ${production ? "max-w-6xl" : "max-w-3xl"} flex-col gap-4`}>
       <HeadsSection department={department} users={users} canEdit={canEditHeads} />
       {supply && <SupplyRoute settings={supply} users={users} canEdit={canEditSupply} />}
       {warehouses && <WarehousesSection view={warehouses} />}
       {quality && <QualitySettingsSection settings={quality} />}
+      {production && <ProductionSettings focus={focus} />}
 
       {department.code === "sales" && (
         <section className={section}>
@@ -67,7 +75,7 @@ export function DepartmentSettings({
           </Link>
         </section>
       )}
-      {!supply && department.code !== "sales" && <p className="px-1 text-sm text-ink-3">{t("Других настроек у отдела пока нет.")}</p>}
+      {!supply && department.code !== "sales" && !production && <p className="px-1 text-sm text-ink-3">{t("Других настроек у отдела пока нет.")}</p>}
     </div>
   );
 }

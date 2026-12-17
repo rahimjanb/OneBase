@@ -53,6 +53,18 @@ import salesReconcile from "./salesReconcile";
 import recruitmentExtra from "./recruitmentExtra";
 import recruitmentKanban from "./recruitmentKanban";
 import recruiterAi from "./recruiterAi";
+import myDepartment from "./myDepartment";
+import productionNeeds from "./productionNeeds";
+import productionAlternatives from "./productionAlternatives";
+import productionQuality from "./productionQuality";
+import productionEvaporation from "./productionEvaporation";
+import productionWaste from "./productionWaste";
+import productionDashboard from "./productionDashboard";
+import productionNotifications from "./productionNotifications";
+import productionAccess from "./productionAccess";
+import productionSettings from "./productionSettings";
+import productionPlan from "./productionPlan";
+import productionShifts from "./productionShifts";
 
 /**
  * Узбекский (латиница): ключ — русский текст интерфейса. Словари по разделам, чтобы их можно было вести независимо;
@@ -105,6 +117,23 @@ export const uz: Dict = {
   ...hrOrg,
   ...hrOrgPanel,
   ...hrVacancies,
+  // «Мой отдел» и заявки на увольнение.
+  ...myDepartment,
+  // «Производство → Смены» (этап 3) — раньше «Плана»: его короткий шаблон «Смена {n}» иначе перехватывает тексты смен («Смена открыта: …»).
+  ...productionShifts,
+  ...productionNeeds,
+  ...productionAlternatives,
+  ...productionQuality,
+  ...productionEvaporation,
+  ...productionWaste,
+  ...productionDashboard,
+  // Уведомления производства (этап 10) — до «Плана»: его «Смена {n}» перехватил бы «Смена SHF-… открыта: …».
+  ...productionNotifications,
+  // Права производства (этап 11): роли, сотрудники цеха, отказы по цеху — до плана, чтобы «Смена {n}»/«План {…}» не перехватывали.
+  ...productionSettings,
+  ...productionAccess,
+  // «Производство → План»: недельный план цехов, дневные задания, смены, предложения мастеров.
+  ...productionPlan,
   ...recruitment,
   ...screening,
   ...hhSearch,

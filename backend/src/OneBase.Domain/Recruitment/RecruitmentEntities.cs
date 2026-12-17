@@ -66,6 +66,9 @@ public class HiringRequest : Entity
     public decimal? SalaryTo { get; set; }
     public DateOnly? DesiredStart { get; set; }
 
+    /// <summary>Комментарий руководителя к заявке (в «Моём отделе» — к замене и к заявке на вакансию); HR видит его рядом с причиной.</summary>
+    public string? ManagerComment { get; set; }
+
     public HiringRequestStatus Status { get; set; } = HiringRequestStatus.Submitted;
 
     public Guid CreatedById { get; set; }

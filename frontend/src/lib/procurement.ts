@@ -1403,6 +1403,7 @@ export const documentKindLabel: Record<string, string> = {
   declaration: "Декларация соответствия",
   lab_report: "Протокол испытаний",
   specification: "Спецификация",
+  photo: "Фото",
   other: "Документ",
 };
 

@@ -17,6 +17,7 @@ import {
   type LineBasis,
   type StageKind,
 } from "@/lib/production";
+import { evaporationNorm, evaporationRange } from "@/lib/production-evaporation";
 import { field, secondary } from "./ProdKit";
 
 export type StageState = {
@@ -221,6 +222,21 @@ export function StageCard({
             </select>
           </label>
         </div>
+
+        {stage.kind === "Baking" &&
+          (() => {
+            // Норматив испарения — из выхода выпечки (отдельного поля нет, чтобы не было двух норм одного и того же).
+            const y = parseNumber(stage.yieldPct);
+            if (y === null) return null;
+            const norm = evaporationNorm(y, parseNumber(stage.yieldMin), parseNumber(stage.yieldMax));
+            const range = evaporationRange(norm.min, norm.max);
+            return (
+              <p className="text-xs text-ink-3">
+                {t("Испарение по норме: {p} %", { p: quantity(norm.percent) })}
+                {range && ` · ${t(range.text, range.vars)}`} · {t("считается как 100 % минус выход выпечки")}
+              </p>
+            );
+          })()}
 
         {moisture && (
           <div className="grid grid-cols-3 gap-2 sm:max-w-md">

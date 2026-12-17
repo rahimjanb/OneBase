@@ -21,12 +21,17 @@ export const navPermissions: Record<string, string[]> = {
   // Склад снабжения: кладовщик, снабжение, директор; склад и партии смотрит и лаборатория.
   "/procurement": ["procurement.warehouse", "procurement.read", "procurement.manage", "quality.check"],
   // «Производство»: задания и рецептуры (производство, технолог), контроль качества (лаборатория), кладовщик, снабжение, директор.
-  "/production": ["production.read", "production.manage", "production.recipes", "production.operate", "quality.check", "procurement.warehouse", "procurement.read", "procurement.manage"],
+  // «План» — и мастеру цеха без прав производства (production.planview — признак из /api/auth/me), и начальнику производства (production.plan);
+  // «Смены» — и назначенному мастеру смены (production.shiftview — признак из /api/auth/me).
+  // «Отходы» — мастеру цеха (production.planview) и нормировщику с правом «Производство: нормативы отходов» (production.waste.norms).
+  "/production": ["production.read", "production.manage", "production.recipes", "production.operate", "quality.check", "procurement.warehouse", "procurement.read", "procurement.manage", "production.plan", "production.planview", "production.shiftview", "production.waste.norms"],
   // HR: право «HR», администратор интеграций или руководитель отдела с привязанными подразделениями Verifix (hr.department — не право,
   // а признак из /api/auth/me; доступ к данным всё равно проверяет backend).
   // Подбор: право «Подбор» или заявки на сотрудника (hr.requests — признак из /api/auth/me для руководителей отделов).
   // «Оргструктура»: право «HR» или руководитель отдела (hr.org — признак из /api/auth/me).
   "/hr": ["hr.read", "integrations.manage", "hr.department", "hr.requests", "hr.org", "hr.recruitment.read", "hr.recruitment.manage"],
+  // «Мой отдел» — руководитель подразделения (my.department — признак из /api/auth/me: отделы, которыми он руководит).
+  "/my-department": ["my.department"],
   "/reports": workspacePermissions,
   "/base": ["files.read"],
   "/consultant": ["ai.agents.run"],
@@ -73,14 +78,37 @@ export function departmentOpen(code: string, permissions: readonly string[], dep
 }
 
 /** Что из /api/auth/me меню и страницы проверяют как права. */
-export type MeAccess = { permissions: readonly string[]; hrAccess?: boolean; hiringRequests?: boolean; hrOrg?: boolean; departments?: readonly string[] | null };
+export type MeAccess = {
+  permissions: readonly string[];
+  hrAccess?: boolean;
+  hiringRequests?: boolean;
+  hrOrg?: boolean;
+  departments?: readonly string[] | null;
+  myDepartments?: readonly unknown[] | null;
+  productionPlan?: boolean;
+  productionShifts?: boolean;
+  productionSettings?: boolean;
+};
 
 /**
  * Права экрана: права пользователя и признаки из /api/auth/me — hr.department (руководитель отдела с подразделениями Verifix видит HR),
- * hr.requests (заявки на сотрудника), hr.org («Оргструктура»: HR и руководители отделов), departments.open (открывается хотя бы один отдел — пункт «Отделы»).
+ * hr.requests (заявки на сотрудника), hr.org («Оргструктура»: HR и руководители отделов), my.department (руководит подразделением — «Мой отдел»),
+ * production.planview («Производство → План»: начальник производства, мастер цеха или доступ к «Производству»),
+ * production.shiftview («Производство → Смены»: ещё и назначенный мастер смены),
+ * production.settings («Настройки → Отделы → Производство»: начальник производства, нормировщик отходов, администратор пользователей),
+ * departments.open (открывается хотя бы один отдел — пункт «Отделы»).
  */
 export function screenPermissions(me: MeAccess): string[] {
-  const base = [...me.permissions, ...(me.hrAccess ? ["hr.department"] : []), ...(me.hiringRequests ? ["hr.requests"] : []), ...(me.hrOrg ? ["hr.org"] : [])];
+  const base = [
+    ...me.permissions,
+    ...(me.hrAccess ? ["hr.department"] : []),
+    ...(me.hiringRequests ? ["hr.requests"] : []),
+    ...(me.hrOrg ? ["hr.org"] : []),
+    ...(me.myDepartments?.length ? ["my.department"] : []),
+    ...(me.productionPlan ? ["production.planview"] : []),
+    ...(me.productionShifts ? ["production.shiftview"] : []),
+    ...(me.productionSettings ? ["production.settings"] : []),
+  ];
   return departmentCodes.some((code) => departmentOpen(code, base, me.departments)) ? [...base, "departments.open"] : base;
 }
 

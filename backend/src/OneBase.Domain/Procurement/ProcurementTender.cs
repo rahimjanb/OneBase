@@ -46,6 +46,9 @@ public class ProcurementTender : Entity
     /// <summary>Срок поставки по договору.</summary>
     public DateOnly? DeliveryDate { get; set; }
 
+    /// <summary>Поставщик отгрузил — поставка «в пути» (отмечает снабжение; пусто — ещё не отгружена).</summary>
+    public DateTimeOffset? ShippedAt { get; set; }
+
     public ProcurementTenderStatus Status { get; set; } = ProcurementTenderStatus.Contracted;
 
     /// <summary>Когда поставлено (фактически).</summary>

@@ -134,5 +134,52 @@ internal static class HrModel
             e.HasOne<OneBase.Domain.Work.WorkTask>().WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("FK_HrReplacementDecisions_WorkTasks_TaskId");
         });
+
+        // Заявки на увольнение («Мой отдел» → HR): номер выдаёт база; действующая заявка (подана или на рассмотрении) на человека — одна.
+        // Отдел не удаляется, пока есть заявки (Restrict); сотрудник или пользователь пропал — ссылка снимается, снимок ФИО остаётся.
+        b.Entity<HrDismissalRequest>(e =>
+        {
+            e.ToTable("DismissalRequests", Schema);
+            e.HasKey(x => x.Id).HasName("PK_HrDismissalRequests");
+            e.Property(x => x.Number).UseIdentityByDefaultColumn();
+            e.HasIndex(x => x.Number).IsUnique().HasDatabaseName("IX_HrDismissalRequests_Number");
+            e.HasIndex(x => new { x.DepartmentId, x.CreatedAt }).HasDatabaseName("IX_HrDismissalRequests_DepartmentId_CreatedAt");
+            e.HasIndex(x => new { x.Status, x.CreatedAt }).HasDatabaseName("IX_HrDismissalRequests_Status_CreatedAt");
+            e.HasIndex(x => x.EmployeeId).IsUnique().HasDatabaseName("UX_HrDismissalRequests_ActiveEmployee")
+                .HasFilter("\"EmployeeId\" IS NOT NULL AND \"Status\" IN ('Submitted', 'InReview')");
+            e.HasIndex(x => x.UserId).IsUnique().HasDatabaseName("UX_HrDismissalRequests_ActiveUser")
+                .HasFilter("\"UserId\" IS NOT NULL AND \"Status\" IN ('Submitted', 'InReview')");
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.EmployeeName).HasMaxLength(300);
+            e.Property(x => x.Position).HasMaxLength(200);
+            e.Property(x => x.ReasonKind).HasMaxLength(16);
+            e.Property(x => x.Reason).HasMaxLength(1000);
+            e.Property(x => x.ManagerComment).HasMaxLength(2000);
+            e.Property(x => x.DecisionComment).HasMaxLength(1000);
+            e.Property(x => x.Version).IsRowVersion();
+            e.HasOne<OneBase.Domain.Identity.Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_HrDismissalRequests_Departments_DepartmentId");
+            e.HasOne<HrEmployee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_HrDismissalRequests_HrEmployees_EmployeeId");
+            e.HasOne<OneBase.Domain.Identity.User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_HrDismissalRequests_Users_UserId");
+            e.HasOne<OneBase.Domain.Recruitment.HiringRequest>().WithMany().HasForeignKey(x => x.ReplacementRequestId).OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_HrDismissalRequests_HiringRequests_ReplacementRequestId");
+        });
+
+        // История кадровых заявок отдела (увольнения, заявки на сотрудника, вакансии): только добавление, без внешних ключей на заявки —
+        // история одной таблицей для трёх видов документов.
+        b.Entity<HrStaffRequestEvent>(e =>
+        {
+            e.ToTable("StaffRequestEvents", Schema);
+            e.HasKey(x => x.Id).HasName("PK_HrStaffRequestEvents");
+            e.HasIndex(x => new { x.Type, x.RequestId, x.At }).HasDatabaseName("IX_HrStaffRequestEvents_Type_RequestId_At");
+            e.HasIndex(x => new { x.DepartmentId, x.At }).HasDatabaseName("IX_HrStaffRequestEvents_DepartmentId_At");
+            e.Property(x => x.Type).HasMaxLength(16);
+            e.Property(x => x.Action).HasMaxLength(16);
+            e.Property(x => x.FromStatus).HasMaxLength(16);
+            e.Property(x => x.ToStatus).HasMaxLength(16);
+            e.Property(x => x.Comment).HasMaxLength(2000);
+        });
     }
 }

@@ -1,4 +1,7 @@
 import type { ItemUnit, Page, RequestEvent } from "./procurement";
+import type { ShiftOps } from "./production-shifts";
+import type { OutputCheckStatus } from "./production-quality";
+import type { ShiftWaste } from "./production-waste";
 
 /** Вкладки «Производства»: кто что видит; open — открытые проверки качества, orders — задания к выдаче (выпущены и в работе). */
 export type ProductionNav = { sees: boolean; recipes: boolean; produces: boolean; warehouse: boolean; quality: boolean; analytics: boolean; open: number; orders: number };
@@ -376,6 +379,8 @@ export type ProductionOrderLine = {
   deviation: number | null;
   deviationPercent: number | null;
   overconsumed: boolean;
+  /** Строка альтернативного сырья (подтверждённая замена): вместо какой позиции. */
+  substituteFor?: string | null;
 };
 
 /** На руках у цеха по заданию: позиция и партия, выдано, возвращено, можно вернуть. */
@@ -444,6 +449,10 @@ export type ProductionOrderDetail = {
   output: { itemId: string; itemName: string; unitCode: string; quantity: number | null; documentNumber: string | null; batchNumber: string | null; unitCost: number | null } | null;
   shiftsOpen: number;
   shiftsGoodOutput: number | null;
+  /** Задание создано из дня плана производства: план (номер, версия), цех, неделя и день. */
+  fromPlan?: { planId: string; number: string; versionNo: number; departmentId: string; weekStart: string; date: string } | null;
+  /** Проверка готовой продукции (последний круг); null — проверки нет (задание закрыто до этапа 6 или без выхода). */
+  outputCheck?: OutputCheckStatus | null;
 };
 
 export type ProductionCheckLine = {
@@ -641,6 +650,10 @@ export type ShiftDetail = {
   can: { edit: boolean; close: boolean; approve: boolean; return: boolean; correct: boolean; cancel: boolean };
   /** Сырьё рецептуры без этапов — для взвешенного расхода (у этапов материалы — в шаблоне этапа). */
   ingredients?: { itemId: string; name: string; unitCode: string; basis: LineBasis }[];
+  /** Смена открыта с составом (этап 3): время, состав и явка, простои, отходы, сводка; у прежних смен — null. */
+  ops?: ShiftOps | null;
+  /** Отходы по категориям цеха (этап 8); у цеха без категорий — нет. */
+  waste?: ShiftWaste | null;
 };
 
 export type ShiftRow = {
@@ -659,9 +672,14 @@ export type ShiftRow = {
   status: ShiftStatus;
   goodOutput: number | null;
   defectKg: number;
+  departmentName?: string | null;
+  masterName?: string | null;
+  /** Открыта с составом (этап 3). */
+  opened?: boolean;
 };
 
-export type ShiftList = Page<ShiftRow> & { canCreate: boolean; drafts: number; closed: number };
+/** canCreate — ввести смену без состава (оператор), canOpen — открыть смену с составом (начальник производства, мастер цеха). */
+export type ShiftList = Page<ShiftRow> & { canCreate: boolean; drafts: number; closed: number; canOpen?: boolean };
 
 export type ShiftForm = {
   orders: { id: string; number: string; recipeName: string; outputUnit: string; plannedQty: number; plannedDate: string; departmentName: string }[];

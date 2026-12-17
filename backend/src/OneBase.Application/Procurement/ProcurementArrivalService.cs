@@ -85,7 +85,8 @@ public sealed record ProcurementExpectedDelivery(
     int OpenArrivals,
     bool CanArrive,
     Guid? RequestId = null,
-    string? RequestNumber = null);
+    string? RequestNumber = null,
+    DateTimeOffset? ShippedAt = null);
 
 /// <summary>
 /// Поставка в списке: источник (tender или order — номер и предмет), машина, накладная, кто и когда отметил, строк, ждут проверки, забраковано,
@@ -231,7 +232,8 @@ public sealed class ProcurementArrivalService(IAppDbContext db, IProcurementNumb
         string ResponsibleName,
         Guid? RequestId,
         string? RequestNumber,
-        IReadOnlyList<SourceLine> Lines);
+        IReadOnlyList<SourceLine> Lines,
+        DateTimeOffset? ShippedAt = null);
 
     private async Task<List<Source>> TendersAsync(Guid? id, CancellationToken ct) =>
         (await db.ProcurementTenders.AsNoTracking().Include(t => t.Items).Include(t => t.Supplier).Include(t => t.Responsible).Include(t => t.Request)
@@ -239,7 +241,8 @@ public sealed class ProcurementArrivalService(IAppDbContext db, IProcurementNumb
             .ToListAsync(ct))
         .Select(t => new Source(TenderKind, t.Id, t.Number, t.Title, t.SupplierId, t.Supplier!.Name, t.DeliveryDate, t.WarehouseId, t.ResponsibleId, t.Responsible!.FullName,
             t.RequestId, t.Request?.Number,
-            t.Items.OrderBy(i => i.LineNo).Select(i => new SourceLine(i.Id, i.LineNo, i.Name, i.UnitCode, i.Quantity, i.ReceivedQty, i.Price, i.ItemId, i.ReceivedQty)).ToList()))
+            t.Items.OrderBy(i => i.LineNo).Select(i => new SourceLine(i.Id, i.LineNo, i.Name, i.UnitCode, i.Quantity, i.ReceivedQty, i.Price, i.ItemId, i.ReceivedQty)).ToList(),
+            t.ShippedAt))
         .ToList();
 
     private async Task<List<Source>> OrdersAsync(Guid? id, CancellationToken ct) =>
@@ -253,7 +256,7 @@ public sealed class ProcurementArrivalService(IAppDbContext db, IProcurementNumb
             return new Source(OrderKind, o.Id, o.Number, request is null ? o.Number : $"Куплено по заявке {request.Number}: {request.Title}", o.SupplierId, o.Supplier!.Name,
                 o.ExpectedDate, o.WarehouseId, o.ResponsibleId, o.Responsible!.FullName, request?.Id, request?.Number,
                 o.Items.OrderBy(i => i.LineNo).Select(i => new SourceLine(i.Id, i.LineNo, i.Name, i.UnitCode, i.Quantity, i.ReceivedQty + i.ClosedQty, i.UnitPrice,
-                    i.RequestItem!.ItemId, i.ReceivedQty)).ToList());
+                    i.RequestItem!.ItemId, i.ReceivedQty)).ToList(), o.ShippedAt);
         })
         .ToList();
 
@@ -329,7 +332,7 @@ public sealed class ProcurementArrivalService(IAppDbContext db, IProcurementNumb
             result.Add(new ProcurementExpectedDelivery(s.Kind, s.Id, s.Number, s.Title, s.SupplierId, s.SupplierName, s.DeliveryDate,
                 s.DeliveryDate is { } due && due < today, s.DeliveryDate is { } d ? d.DayNumber - today.DayNumber : null, warehouseId,
                 warehouses.GetValueOrDefault(warehouseId, ""), Math.Round(items.Sum(i => i.Left * i.Price), 2), s.ResponsibleName, items, open, can, s.RequestId,
-                s.RequestNumber));
+                s.RequestNumber, s.ShippedAt));
         }
 
         return result;

@@ -117,6 +117,25 @@ public static class Permissions
     public const string ProductionOperate = "production.operate";
 
     /// <summary>
+    /// План производства (начальник производства): недельный план цехов — составить, править до утверждения, утвердить, корректировать новой
+    /// версией с причиной, отменить; дневные планы — распределить по дням, перенести, добавить задания; решения по предложениям мастеров;
+    /// справочник цехов и мастера. Директор план не утверждает (не обязателен).
+    /// </summary>
+    public const string ProductionPlan = "production.plan";
+
+    /// <summary>
+    /// Испарение — ввод фактических данных мастером смены: масса до и после выпечки и причина отклонения. Без права мастер ведёт смену, но
+    /// эти поля вносят оператор, начальник производства или мастер с этим правом.
+    /// </summary>
+    public const string ProductionEvaporation = "production.evaporation";
+
+    /// <summary>Испарение — подтверждение факта уполномоченным технологом (начальник производства подтверждает без отдельного права).</summary>
+    public const string ProductionEvaporationConfirm = "production.evaporation.confirm";
+
+    /// <summary>Нормативы отходов цехов (этап 8): категории, единицы, нормы и ответственные — кроме начальника производства, только у этого права.</summary>
+    public const string ProductionWasteNorms = "production.waste.norms";
+
+    /// <summary>
     /// Раздел «Аналитик»: панель компании, AI-аналитик, аналитика отделов, прогнозы, риски, отчёты. Данные — только в пределах остальных прав
     /// пользователя (таблицы и показатели отдела без его права не видны, продажи — в пределах области продаж).
     /// </summary>
@@ -166,5 +185,9 @@ public static class Permissions
         ProductionOperate,
         AnalytikUse,
         AnalytikManage,
+        ProductionPlan,
+        ProductionEvaporation,
+        ProductionEvaporationConfirm,
+        ProductionWasteNorms,
     ];
 }

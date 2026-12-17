@@ -321,7 +321,6 @@ const dict: Dict = {
   "Этап заполнен": "Bosqich to'ldirildi",
   "До выпечки, кг": "Pishirishdan oldin, kg",
   "После выпечки, кг": "Pishirishdan keyin, kg",
-  "Выход {y} % (норма {n} %{range}) · потеря {kg} кг ({p} %)": "Chiqish {y} % (me'yor {n} %{range}) · yo'qotish {kg} kg ({p} %)",
   "вне допуска": "ruxsatdan tashqarida",
   "Причина отклонения": "Og'ish sababi",
   "Например: пересушили, печь перегрелась": "Masalan: ortiqcha quritildi, pech qizib ketdi",

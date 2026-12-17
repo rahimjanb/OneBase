@@ -151,6 +151,11 @@ export function RequestsView({ ctx }: { ctx: RecruitmentContext }) {
                 {r.desiredStart && ` · ${t("нужен к")} ${day(r.desiredStart)}`}
               </div>
               {r.reason && <p className="mt-1 text-ink-2">{r.reason}</p>}
+              {r.managerComment && (
+                <p className="mt-1 text-ink-2">
+                  <span className="text-ink-3">{t("Комментарий руководителя")}:</span> {r.managerComment}
+                </p>
+              )}
               {r.requirements && <p className="mt-1 whitespace-pre-line text-ink-2">{r.requirements}</p>}
               {r.decidedAt && (
                 <p className="mt-1 text-xs text-ink-2">

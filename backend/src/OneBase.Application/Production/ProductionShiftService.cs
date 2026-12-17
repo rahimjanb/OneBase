@@ -26,15 +26,18 @@ public sealed record ProductionShiftMaterialInput(Guid ItemId, ProductionShiftMa
 /// <summary>Ввод смены целиком (автосохранение): шапка, годный выход, упаковки, замесы, этапы, брак, материалы; Version — xmin.</summary>
 public sealed record ProductionShiftInput(DateOnly? ShiftDate, int ShiftNo, string? Line, Guid? SupervisorId, decimal? GoodOutput, decimal? Packs, decimal? Boxes, string? Comment,
     IReadOnlyList<decimal>? Batches, IReadOnlyList<ProductionShiftStageInput>? Stages, IReadOnlyList<ProductionShiftDefectInput>? Defects,
-    IReadOnlyList<ProductionShiftMaterialInput>? Materials, uint? Version = null, string? Reason = null);
+    IReadOnlyList<ProductionShiftMaterialInput>? Materials, uint? Version = null, string? Reason = null, decimal? WasteKg = null, bool? NoDowntime = null,
+    IReadOnlyList<ProductionShiftWasteInput>? Wastes = null);
 
 public sealed record ProductionShiftSearch(string? Search = null, string? Status = null, Guid? OrderId = null, DateOnly? From = null, DateOnly? To = null, int Page = 1,
     int PageSize = 30);
 
 public sealed record ProductionShiftRow(Guid Id, string Number, ProductionShiftKind Kind, string? CorrectsNumber, Guid OrderId, string OrderNumber, string RecipeName,
-    string OutputUnit, DateOnly ShiftDate, int ShiftNo, string? Line, string OperatorName, ProductionShiftStatus Status, decimal? GoodOutput, decimal DefectKg);
+    string OutputUnit, DateOnly ShiftDate, int ShiftNo, string? Line, string OperatorName, ProductionShiftStatus Status, decimal? GoodOutput, decimal DefectKg,
+    string? DepartmentName = null, string? MasterName = null, bool Opened = false);
 
-public sealed record ProductionShiftList(IReadOnlyList<ProductionShiftRow> Items, int Total, int Page, int PageSize, bool CanCreate, int Drafts, int Closed);
+/// <summary>Журнал смен; CanCreate — ввести смену без состава (оператор), CanOpen — открыть смену с составом (начальник производства, мастер цеха).</summary>
+public sealed record ProductionShiftList(IReadOnlyList<ProductionShiftRow> Items, int Total, int Page, int PageSize, bool CanCreate, int Drafts, int Closed, bool CanOpen = false);
 
 public sealed record ShiftDefectTypeInfo(Guid Id, string Name, decimal NormPercent, bool Reworkable, Guid? ItemId, string? ItemName);
 
@@ -94,7 +97,24 @@ public sealed record ProductionShiftDetail(
     CalcResult Calculation,
     IReadOnlyList<ProcurementEventView> History,
     ProductionShiftAbilities Can,
-    IReadOnlyList<ShiftMaterialInfo>? Ingredients = null);
+    IReadOnlyList<ShiftMaterialInfo>? Ingredients = null,
+    ShiftOpsView? Ops = null,
+    ShiftWasteView? Waste = null);
+
+/// <summary>Человек в составе: явка, день по табелю при назначении, кого заменяет и кем заменён, автоподбор, комментарий, разрешённое пересечение смен.</summary>
+public sealed record ShiftCrewView(Guid Id, Guid? EmployeeId, Guid? UserId, string Name, string? Position, ProductionCrewAttendance Attendance, string? VerifixDay,
+    Guid? ReplacesId, string? ReplacesName, string? ReplacedByName, bool Auto, string? Comment, string? OverlapReason, string AddedByName);
+
+public sealed record ShiftDowntimeView(Guid Id, DateTimeOffset StartedAt, int Minutes, ProductionDowntimeReason Reason, string? Comment, string CreatedByName);
+
+/// <summary>
+/// Смена, открытая с составом: цех, время, кто и когда открыл, состав, простои, отходы, «простоев не было», сводка (у закрытой — сохранённая при
+/// закрытии: Frozen), что можно: вести состав (мастер смены, начальник производства), сменить мастера, разрешить пересечение смен (начальник
+/// производства), вносить простои (и оператор).
+/// </summary>
+public sealed record ShiftOpsView(Guid DepartmentId, string DepartmentName, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, DateTimeOffset OpenedAt, string OpenedByName,
+    IReadOnlyList<ShiftCrewView> Crew, IReadOnlyList<ShiftDowntimeView> Downtimes, decimal? WasteKg, bool NoDowntime, ShiftSummary Summary, bool Frozen, bool CanCrew,
+    bool CanDowntime, bool CanMaster, bool CanOverlap);
 
 public sealed record ShiftOrderOption(Guid Id, string Number, string RecipeName, string OutputUnit, decimal PlannedQty, DateOnly PlannedDate, string DepartmentName);
 
@@ -117,11 +137,75 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
     public const int MaxBatches = 300;
     public const int MaxRows = 300;
 
-    private static void RequireView(ProcurementContext ctx)
+    /// <summary>Отказ по цеху: человек закреплён за другими цехами.</summary>
+    internal const string WorkshopDenied = "Это смена другого цеха: вы закреплены за своими цехами («Настройки → Отделы → Производство → Цехи») и работаете только в них.";
+
+    internal const string ViewDenied = "Смены видят производство, технолог, оператор, кладовщик, снабжение, директор, начальник производства и мастера цехов.";
+
+    private Task<ProductionPlanService.PlanAccess> AccessAsync(ProcurementContext ctx, CancellationToken ct) => ProductionPlanService.ResolveAccessAsync(db, ctx, ct);
+
+    /// <summary>
+    /// Какие смены видно: всем с доступом к «Производству» (не закреплённым за цехами) и начальнику производства — все; мастеру и сотруднику
+    /// цеха — смены своих цехов; назначенному мастером смены — его смены; работнику — смены, где он в составе. Общее правило для «Смен» и
+    /// показателей производства.
+    /// </summary>
+    internal static async Task<IQueryable<ProductionShift>> ScopeAsync(IAppDbContext db, ProcurementContext ctx, ProductionPlanService.PlanAccess access, CancellationToken ct)
     {
-        if (!ctx.SeesProduction)
+        var all = db.ProductionShifts.AsNoTracking();
+        if (access.SeesAll)
         {
-            throw new FieldForbiddenException("Смены видят производство, технолог, оператор, кладовщик, снабжение и директор.");
+            return all;
+        }
+
+        var me = ctx.UserId;
+        var own = access.Own.ToList();
+        if (own.Count == 0 && !await all.AnyAsync(x => x.SupervisorId == me || x.Crew.Any(c => c.UserId == me), ct))
+        {
+            throw new FieldForbiddenException(ViewDenied);
+        }
+
+        return all.Where(x => own.Contains(x.Order!.DepartmentId) || x.SupervisorId == me || x.Crew.Any(c => c.UserId == me));
+    }
+
+    /// <summary>Видит смену: все цеха, свой цех, её мастер, человек из её состава (состав должен быть загружен).</summary>
+    internal static bool Sees(ProcurementContext ctx, ProductionPlanService.PlanAccess access, ProductionShift s) =>
+        access.Sees(s.Order!.DepartmentId) || s.SupervisorId == ctx.UserId || s.Crew.Any(c => c.UserId == ctx.UserId);
+
+    /// <summary>Цех смены в пределах доступа (задание смены должно быть загружено).</summary>
+    private static bool InWorkshop(ProcurementContext ctx, ProductionShift s) => ctx.Workshops is null || (s.Order is { } o && ctx.InWorkshop(o.DepartmentId));
+
+    /// <summary>
+    /// Открыта ли вкладка «Смены»: «Производство», начальник производства, мастер или сотрудник цеха, назначенный мастер смены или человек из
+    /// состава смены (признак из /api/auth/me).
+    /// </summary>
+    public async Task<bool> OpensAsync(ProcurementContext ctx, CancellationToken ct)
+    {
+        var access = await AccessAsync(ctx, ct);
+        var me = ctx.UserId;
+        return ctx.SeesProduction || access.SeesAny
+               || await db.ProductionShifts.AnyAsync(x => x.SupervisorId == me && x.OpenedAt != null && x.Status != ProductionShiftStatus.Cancelled, ct)
+               || await db.ProductionShiftCrew.AnyAsync(c => c.UserId == me && c.Shift!.Status != ProductionShiftStatus.Cancelled, ct);
+    }
+
+    /// <summary>Ведёт открытую смену: её мастер или начальник производства.</summary>
+    private static bool Leads(ProcurementContext ctx, ProductionPlanService.PlanAccess access, ProductionShift s) =>
+        s.OpenedAt is not null && (s.SupervisorId == ctx.UserId || access.Planner);
+
+    /// <summary>Вводит данные смены: оператор своих цехов; у открытой с составом — и её мастер, и начальник производства.</summary>
+    internal static bool Edits(ProcurementContext ctx, ProductionPlanService.PlanAccess access, ProductionShift s) =>
+        (ctx.Operates && InWorkshop(ctx, s)) || Leads(ctx, access, s);
+
+    /// <summary>Закрывает смену: открытую с составом — только её мастер или начальник производства; прежнюю — оператор своих цехов.</summary>
+    private static bool Closes(ProcurementContext ctx, ProductionPlanService.PlanAccess access, ProductionShift s) =>
+        s.OpenedAt is not null ? Leads(ctx, access, s) : ctx.Operates && InWorkshop(ctx, s);
+
+    private static void RequireEdit(ProcurementContext ctx, ProductionPlanService.PlanAccess access, ProductionShift s)
+    {
+        if (!Edits(ctx, access, s))
+        {
+            throw new FieldForbiddenException(s.OpenedAt is not null
+                ? "Смену ведёт её мастер, начальник производства или оператор с правом «Производство: ввод смены»."
+                : "Смену вводит оператор производства или мастер — нужно право «Производство: ввод смены».");
         }
     }
 
@@ -133,14 +217,21 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         }
     }
 
-    /// <summary>Утверждает смену мастер (задания на выпуск) или начальник производства (руководитель отдела «Производство»).</summary>
-    private async Task<bool> ApproverAsync(ProcurementContext ctx, CancellationToken ct) =>
-        ctx.Produces || (ctx.HeadOf.Count > 0 && await db.Departments.AnyAsync(d => d.Code == ProductionOrderService.ProductionDepartment && ctx.HeadOf.Contains(d.Id), ct));
+    /// <summary>
+    /// Утверждает смену мастер с правом «задания на выпуск» в своих цехах или начальник производства (право «План производства» или
+    /// руководитель отдела «Производство»).
+    /// </summary>
+    private async Task<bool> ApproverAsync(ProcurementContext ctx, Guid departmentId, CancellationToken ct) =>
+        (ctx.Produces && ctx.InWorkshop(departmentId)) || await ProductionPlanService.IsPlannerAsync(db, ctx, ct);
+
+    private async Task<Guid> DepartmentOfAsync(ProductionShift s, CancellationToken ct) =>
+        s.Order?.DepartmentId ?? await db.ProductionOrders.AsNoTracking().Where(o => o.Id == s.OrderId).Select(o => o.DepartmentId).FirstAsync(ct);
 
     public async Task<ProductionShiftList> SearchAsync(ProcurementContext ctx, ProductionShiftSearch s, CancellationToken ct)
     {
-        RequireView(ctx);
-        var q = db.ProductionShifts.AsNoTracking();
+        var access = await AccessAsync(ctx, ct);
+        var scope = await ScopeAsync(db, ctx, access, ct);
+        var q = scope;
         if (s.Search?.Trim().ToLower() is { Length: > 0 } text)
         {
             q = q.Where(x => x.Number.ToLower().Contains(text) || x.Order!.Number.ToLower().Contains(text) || x.Order.Recipe!.Name.ToLower().Contains(text));
@@ -176,17 +267,18 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         var rows = await q.OrderByDescending(x => x.ShiftDate).ThenByDescending(x => x.ShiftNo).ThenByDescending(x => x.Number).Skip((page - 1) * size).Take(size)
             .Select(x => new ProductionShiftRow(x.Id, x.Number, x.Kind, x.CorrectsId == null ? null : db.ProductionShifts.Where(c => c.Id == x.CorrectsId).Select(c => c.Number).FirstOrDefault(),
                 x.OrderId, x.Order!.Number, x.Order.Recipe!.Name, x.Order.Recipe.OutputUnit, x.ShiftDate, x.ShiftNo, x.Line, x.Operator!.FullName, x.Status, x.GoodOutput,
-                x.Defects.Sum(d => (decimal?)d.QuantityKg) ?? 0))
+                x.Defects.Sum(d => (decimal?)d.QuantityKg) ?? 0, x.Order.Department!.Name, x.Supervisor == null ? null : x.Supervisor.FullName, x.OpenedAt != null))
             .ToListAsync(ct);
-        var counts = await db.ProductionShifts.AsNoTracking().GroupBy(x => x.Status).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
-        return new ProductionShiftList(rows, total, page, size, ctx.Operates, counts.GetValueOrDefault(ProductionShiftStatus.Draft), counts.GetValueOrDefault(ProductionShiftStatus.Closed));
+        var counts = await scope.GroupBy(x => x.Status).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+        return new ProductionShiftList(rows, total, page, size, ctx.Operates, counts.GetValueOrDefault(ProductionShiftStatus.Draft), counts.GetValueOrDefault(ProductionShiftStatus.Closed),
+            access.Planner || access.Masters.Count > 0);
     }
 
     /// <summary>Для новой смены: задания в работе (выпущены или в работе) и кто вводит смены (операторы и мастера, не администратор).</summary>
     public async Task<ProductionShiftForm> FormAsync(ProcurementContext ctx, CancellationToken ct)
     {
         RequireEnter(ctx);
-        var orders = await db.ProductionOrders.AsNoTracking()
+        var orders = await ProductionOrderService.Within(db.ProductionOrders.AsNoTracking(), ctx)
             .Where(o => o.Status == ProductionOrderStatus.Released || o.Status == ProductionOrderStatus.InProgress)
             .OrderBy(o => o.PlannedDate).ThenBy(o => o.Number)
             .Select(o => new ShiftOrderOption(o.Id, o.Number, o.Recipe!.Name, o.Recipe.OutputUnit, o.PlannedQty, o.PlannedDate, o.Department!.Name))
@@ -209,6 +301,7 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         }
 
         var order = await db.ProductionOrders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == input.OrderId, ct) ?? throw new FieldValidationException("Выберите задание на выпуск.");
+        ProductionOrderService.RequireWorkshop(ctx, order.DepartmentId);
         if (!ProductionRules.Issuable(order.Status))
         {
             throw new FieldConflictException(order.Status == ProductionOrderStatus.Draft
@@ -235,14 +328,20 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
 
     public async Task<ProductionShiftDetail> GetAsync(ProcurementContext ctx, Guid id, CancellationToken ct)
     {
-        RequireView(ctx);
-        var s = await Load(db.ProductionShifts.AsNoTracking()).Include(x => x.Operator).Include(x => x.Supervisor).Include(x => x.ApprovedBy)
+        var access = await AccessAsync(ctx, ct);
+        var s = await LoadOps(db.ProductionShifts.AsNoTracking()).Include(x => x.Operator).Include(x => x.Supervisor).Include(x => x.ApprovedBy)
                     .Include(x => x.Order).ThenInclude(o => o!.Department).FirstOrDefaultAsync(x => x.Id == id, ct)
                 ?? throw new FieldNotFoundException("Смена не найдена.");
+        if (!Sees(ctx, access, s))
+        {
+            throw new FieldForbiddenException(ctx.SeesProduction ? WorkshopDenied : ViewDenied);
+        }
+
         var recipe = (await ProductionRecipeService.LoadAsync(db, r => r.Id == s.Order!.RecipeId, false, ct)).Single();
         var template = Template(recipe);
         var calc = ProductionCalc.ByResults(ProductionRecipeCalc.From(recipe), ProductionShiftRules.Actual(recipe, [s]));
-        var problems = ProductionShiftRules.CloseProblems(template, s);
+        var waste = await ProductionWasteService.ShiftAsync(db, s, recipe, ct);
+        var problems = Problems(template, s, waste);
         var history = await db.ProcurementAuditLogs.AsNoTracking().Where(e => e.DocType == ShiftDoc && e.DocId == id).OrderBy(e => e.CreatedAt)
             .Select(e => new ProcurementEventView(e.Id, e.Action, e.Text, e.Actor == null ? "Система" : e.Actor.FullName, e.FromStatus, e.ToStatus, e.Comment, e.CreatedAt))
             .ToListAsync(ct);
@@ -250,15 +349,16 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         var corrects = s.CorrectsId is { } cid ? await db.ProductionShifts.AsNoTracking().Where(x => x.Id == cid).Select(x => x.Number).FirstOrDefaultAsync(ct) : null;
         var correction = await db.ProductionShifts.AsNoTracking().Where(x => x.CorrectsId == id && x.Status != ProductionShiftStatus.Cancelled).OrderByDescending(x => x.CreatedAt)
             .Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
-        var approver = await ApproverAsync(ctx, ct);
+        var approver = await ApproverAsync(ctx, s.Order!.DepartmentId, ct);
         var closer = s.ClosedById == ctx.UserId;
+        var edits = Edits(ctx, access, s);
         var can = new ProductionShiftAbilities(
-            ctx.Operates && s.Status == ProductionShiftStatus.Draft,
-            ctx.Operates && s.Status == ProductionShiftStatus.Draft && problems.Count == 0,
+            edits && s.Status == ProductionShiftStatus.Draft,
+            Closes(ctx, access, s) && s.Status == ProductionShiftStatus.Draft && problems.Count == 0,
             approver && s.Status == ProductionShiftStatus.Closed && !closer,
-            s.Status == ProductionShiftStatus.Closed && ((approver && !closer) || (ctx.Operates && closer)),
-            ctx.Operates && s.Status == ProductionShiftStatus.Approved && correction is null,
-            ctx.Operates && s.Status == ProductionShiftStatus.Draft);
+            s.Status == ProductionShiftStatus.Closed && ((approver && !closer) || (Closes(ctx, access, s) && closer)),
+            edits && s.Status == ProductionShiftStatus.Approved && correction is null,
+            edits && s.Status == ProductionShiftStatus.Draft);
         var mixing = recipe.Stages.FirstOrDefault(x => x.Kind == ProductionStageKind.Mixing);
         return new ProductionShiftDetail(s.Id, s.Number, s.Kind, s.CorrectsId, corrects, correction, s.OrderId, s.Order!.Number, recipe.Id, recipe.Code, recipe.VersionNo,
             recipe.Name, recipe.OutputUnit, s.Order.PlannedQty, s.Order.Department!.Name, s.ShiftDate, s.ShiftNo, s.Line, s.OperatorId, s.Operator!.FullName, s.SupervisorId,
@@ -270,14 +370,73 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
             s.Materials.OrderBy(m => m.Kind).ThenBy(m => m.Item!.Name).Select(m => new ProductionShiftMaterialView(m.ItemId, m.Item!.Name, m.Item.UnitCode, m.Kind, m.Quantity, m.StageNo))
                 .ToList(),
             problems, calc, history, can,
-            recipe.Stages.Count == 0 ? recipe.Lines.OrderBy(l => l.LineNo).Select(l => new ShiftMaterialInfo(l.ItemId, l.Item!.Name, l.Item.UnitCode, l.Basis)).ToList() : []);
+            recipe.Stages.Count == 0 ? recipe.Lines.OrderBy(l => l.LineNo).Select(l => new ShiftMaterialInfo(l.ItemId, l.Item!.Name, l.Item.UnitCode, l.Basis)).ToList() : [],
+            await OpsAsync(ctx, access, s, template, recipe.OutputUnit, ct), waste);
+    }
+
+    /// <summary>Состав, простои, отходы и сводка смены, открытой с составом (у прежних смен — нет).</summary>
+    private async Task<ShiftOpsView?> OpsAsync(ProcurementContext ctx, ProductionPlanService.PlanAccess access, ProductionShift s, IReadOnlyList<ShiftStageInfo> template,
+        string unit, CancellationToken ct)
+    {
+        if (s.OpenedAt is not { } openedAt)
+        {
+            return null;
+        }
+
+        var ids = s.Crew.Select(c => c.AddedById).Concat(s.Downtimes.Select(d => d.CreatedById)).Append(s.OpenedById ?? Guid.Empty).Distinct().ToList();
+        var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+        string Name(Guid id) => names.GetValueOrDefault(id) ?? "—";
+        var byId = s.Crew.ToDictionary(c => c.Id);
+        var crew = s.Crew.OrderBy(c => c.Attendance == ProductionCrewAttendance.Absent).ThenBy(c => c.Name)
+            .Select(c => new ShiftCrewView(c.Id, c.EmployeeId, c.UserId, c.Name, c.Position, c.Attendance, c.VerifixDay, c.ReplacesId,
+                c.ReplacesId is { } r && byId.TryGetValue(r, out var replaced) ? replaced.Name : null, s.Crew.FirstOrDefault(x => x.ReplacesId == c.Id)?.Name, c.Auto, c.Comment,
+                c.OverlapReason, Name(c.AddedById)))
+            .ToList();
+        var downtimes = s.Downtimes.OrderBy(d => d.StartedAt)
+            .Select(d => new ShiftDowntimeView(d.Id, d.StartedAt, d.Minutes, d.Reason, d.Comment, Name(d.CreatedById))).ToList();
+        var frozen = s.Status != ProductionShiftStatus.Draft ? ProductionShiftCrewRules.Deserialize(s.Report) : null;
+        var summary = frozen ?? await SummaryAsync(s, template, unit, ct);
+        var draft = s.Status == ProductionShiftStatus.Draft;
+        var leads = Leads(ctx, access, s);
+        return new ShiftOpsView(s.Order!.DepartmentId, s.Order.Department!.Name, s.StartsAt, s.EndsAt, openedAt, Name(s.OpenedById ?? Guid.Empty), crew, downtimes, s.WasteKg,
+            s.NoDowntime, summary, frozen is not null, draft && leads, draft && (leads || (ctx.Operates && InWorkshop(ctx, s))), draft && access.Planner, access.Planner);
+    }
+
+    /// <summary>
+    /// Сводка смены сейчас: план смены (деление дня), сырьё задания — нужно, выдано, возвращено, взвешено в сменах задания (во вводе, закрытых,
+    /// утверждённых; исправляемая открытой корректировкой — без неё), в этой смене, осталось в цехе.
+    /// </summary>
+    private async Task<ShiftSummary> SummaryAsync(ProductionShift s, IReadOnlyList<ShiftStageInfo> template, string unit, CancellationToken ct)
+    {
+        var order = s.Order!;
+        var plan = await ProductionShiftCrewService.ShiftPlanAsync(db, order.DayPlanId, s.ShiftNo, ct);
+        var lines = await db.ProductionOrderLines.AsNoTracking().Where(l => l.OrderId == order.Id)
+            .Select(l => new { l.ItemId, l.LineNo, l.Item!.Name, l.Item.UnitCode, l.RequiredQty, l.IssuedQty, l.ReturnedQty }).ToListAsync(ct);
+        var shifts = await db.ProductionShifts.AsNoTracking()
+            .Where(x => x.OrderId == order.Id && (x.Status == ProductionShiftStatus.Draft || x.Status == ProductionShiftStatus.Closed || x.Status == ProductionShiftStatus.Approved))
+            .Select(x => new { x.Id, x.CorrectsId }).ToListAsync(ct);
+        var corrected = shifts.Where(x => x.CorrectsId != null).Select(x => x.CorrectsId!.Value).ToHashSet();
+        var counted = shifts.Where(x => !corrected.Contains(x.Id)).Select(x => x.Id).ToList();
+        var weighed = await db.ProductionShiftMaterials.AsNoTracking().Where(m => counted.Contains(m.ShiftId) && m.Kind == ProductionShiftMaterialKind.Weighed)
+            .GroupBy(m => m.ItemId).Select(g => new { g.Key, Qty = g.Sum(m => m.Quantity) }).ToDictionaryAsync(x => x.Key, x => x.Qty, ct);
+        var raw = lines.GroupBy(l => l.ItemId).OrderBy(g => g.Min(l => l.LineNo)).Select(g =>
+        {
+            var first = g.First();
+            var issued = g.Sum(l => l.IssuedQty);
+            var returned = g.Sum(l => l.ReturnedQty);
+            var used = weighed.GetValueOrDefault(g.Key);
+            return new ShiftRawView(g.Key, first.Name, first.UnitCode, g.Sum(l => l.RequiredQty), issued, returned, used,
+                s.Materials.Where(m => m.ItemId == g.Key && m.Kind == ProductionShiftMaterialKind.Weighed).Sum(m => m.Quantity), issued - returned - used);
+        }).ToList();
+        return ProductionShiftCrewRules.Summary(s, template, plan, order.PlannedQty, unit, raw);
     }
 
     /// <summary>Автосохранение ввода (только смена «ввод»): всё содержимое заменяется присланным; версия — xmin, в ответ — новая.</summary>
     public async Task<uint> SaveAsync(ProcurementContext ctx, Guid id, ProductionShiftInput input, CancellationToken ct)
     {
-        RequireEnter(ctx);
+        var access = await AccessAsync(ctx, ct);
         var shift = await Load(db.ProductionShifts).Include(x => x.Order).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
+        RequireEdit(ctx, access, shift);
         if (shift.Status != ProductionShiftStatus.Draft)
         {
             throw new FieldConflictException("Закрытую и утверждённую смену не правят — исправления вносит корректировка.");
@@ -298,7 +457,9 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         Qty(input.GoodOutput, "Годный выход");
         Qty(input.Packs, "Упаковок");
         Qty(input.Boxes, "Коробок");
-        await RequireUsersAsync(shift.OperatorId, input.SupervisorId, ct);
+        Qty(input.WasteKg, "Отходы, кг");
+        var opened = shift.OpenedAt is not null;
+        await RequireUsersAsync(shift.OperatorId, opened ? null : input.SupervisorId, ct);
         var batches = input.Batches ?? [];
         if (batches.Count > MaxBatches || batches.Any(b => b <= 0 || b > ProductionRules.MaxQuantity || decimal.Round(b, 3) != b))
         {
@@ -328,6 +489,20 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         if (stages.GroupBy(x => x.StageNo).Any(g => g.Count() > 1))
         {
             throw new FieldValidationException("Этап в смене — одной строкой.");
+        }
+
+        // Испарение (этап 7): массу до и после выпечки и причину отклонения мастер смены вносит только с правом «ввод испарения».
+        if (!ProductionEvaporationService.Enters(ctx, access.Planner))
+        {
+            foreach (var bake in template.Where(t => t.Kind == ProductionStageKind.Baking))
+            {
+                var was = shift.Stages.FirstOrDefault(x => x.StageNo == bake.No);
+                var now = stages.FirstOrDefault(x => x.StageNo == bake.No);
+                if (was?.InputKg != now?.InputKg || was?.OutputKg != now?.OutputKg || was?.Reason != Clean(now?.Reason, 1000))
+                {
+                    throw new FieldForbiddenException(ProductionEvaporationService.EnterDenied);
+                }
+            }
         }
 
         var lines = defects.Select(d =>
@@ -375,10 +550,17 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
             throw new FieldValidationException("Материал в смене — одной строкой на этап и вид (взвешено или брак).");
         }
 
-        shift.ShiftDate = input.ShiftDate ?? shift.ShiftDate;
-        shift.ShiftNo = input.ShiftNo;
+        // У смены, открытой с составом, дата, номер и мастер не меняются вводом: от них зависят время, состав и пересечения (мастера меняет начальник производства).
+        if (!opened)
+        {
+            shift.ShiftDate = input.ShiftDate ?? shift.ShiftDate;
+            shift.ShiftNo = input.ShiftNo;
+            shift.SupervisorId = input.SupervisorId;
+        }
+
         shift.Line = Clean(input.Line, 100);
-        shift.SupervisorId = input.SupervisorId;
+        shift.WasteKg = input.WasteKg;
+        shift.NoDowntime = input.NoDowntime ?? shift.NoDowntime;
         shift.GoodOutput = input.GoodOutput;
         shift.Packs = input.Packs;
         shift.Boxes = input.Boxes;
@@ -397,6 +579,11 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         }), db.ProductionShiftStages);
         Replace(shift.Defects, lines, db.ProductionShiftDefects);
         Replace(shift.Materials, materialRows, db.ProductionShiftMaterials);
+        if (input.Wastes is { } wastes)
+        {
+            await ProductionWasteService.ApplyAsync(db, shift, recipe, wastes, ctx.UserId, ct);
+        }
+
         await SaveAsync(ct);
         return shift.Version;
     }
@@ -407,44 +594,75 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
     /// </summary>
     public async Task CloseAsync(ProcurementContext ctx, Guid id, CancellationToken ct)
     {
-        RequireEnter(ctx);
-        var shift = await Load(db.ProductionShifts).Include(x => x.Order).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
+        var access = await AccessAsync(ctx, ct);
+        // Состав и простои меняются под той же блокировкой — закрытая смена не получит строк после проверки.
+        await using var tx = await db.LockedTransactionAsync([ProductionShiftCrewService.ShiftLockKey(id)], ct);
+        var shift = await LoadOps(db.ProductionShifts).Include(x => x.Order).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
+        if (!Closes(ctx, access, shift))
+        {
+            throw new FieldForbiddenException(shift.OpenedAt is not null
+                ? "Закрыть смену может только её мастер или начальник производства."
+                : "Смену вводит оператор производства или мастер — нужно право «Производство: ввод смены».");
+        }
+
         if (shift.Status != ProductionShiftStatus.Draft)
         {
-            throw new FieldConflictException("Закрывают смену в статусе «ввод».");
+            throw new FieldConflictException(shift.Status == ProductionShiftStatus.Closed ? "Смена уже закрыта." : "Закрывают смену в статусе «ввод».");
         }
 
         var recipe = (await ProductionRecipeService.LoadAsync(db, r => r.Id == shift.Order!.RecipeId, false, ct)).Single();
-        if (ProductionShiftRules.CloseProblems(Template(recipe), shift) is { Count: > 0 } problems)
+        var template = Template(recipe);
+        if (Problems(template, shift, await ProductionWasteService.ShiftAsync(db, shift, recipe, ct)) is { Count: > 0 } problems)
         {
             throw new FieldValidationException($"Смена не заполнена: {string.Join(" ", problems.Take(4))}{(problems.Count > 4 ? $" И ещё {problems.Count - 4}." : "")}");
         }
 
         await RequireReworkAsync(shift, ct);
         shift.Status = ProductionShiftStatus.Closed;
-        shift.ClosedAt = DateTimeOffset.UtcNow;
+        shift.ClosedAt = clock.GetUtcNow();
         shift.ClosedById = ctx.UserId;
+        if (shift.OpenedAt is not null)
+        {
+            shift.Report = ProductionShiftCrewRules.Serialize((await SummaryAsync(shift, template, recipe.OutputUnit, ct)) with { At = shift.ClosedAt });
+        }
+
+        await ProductionEvaporationService.RecordAsync(db, notifier, shift, template, ctx.UserId, shift.ClosedAt.Value, ct);
+        await ProductionWasteService.RecordAsync(db, notifier, shift, recipe, ctx.UserId, ct);
+
         Log(ctx, shift.Id, "closed", ProductionShiftStatus.Draft, ProductionShiftStatus.Closed,
             $"Смена закрыта: годный выход {ProcurementRules.Quantity(shift.GoodOutput ?? 0)} {recipe.OutputUnit}, брак {ProcurementRules.Quantity(shift.Defects.Sum(d => d.QuantityKg))} кг");
         var heads = await db.WorkDepartmentHeads.AsNoTracking().Where(h => h.Department!.Code == ProductionOrderService.ProductionDepartment && h.User!.IsActive)
             .Select(h => h.UserId).ToListAsync(ct);
-        foreach (var user in heads.Append(shift.Order!.ResponsibleId ?? shift.Order.CreatedById).Append(shift.SupervisorId ?? Guid.Empty).Where(u => u != Guid.Empty && u != ctx.UserId)
+        if (shift.OpenedAt is not null)
+        {
+            // Отчёт открытой с составом смены — начальнику производства.
+            heads.AddRange(await ProcurementPeople.WithPermissionAsync(db, Permissions.ProductionPlan, ct));
+        }
+
+        // Смена закрыта (ждёт утверждения) — утверждающим: начальнику производства, мастерам цеха, ответственному за задание, мастеру смены.
+        // План смены (дневной объём, разделённый по сменам) не выполнен — тем же уведомлением, заголовок говорит о недоборе.
+        heads.AddRange(await ProductionPlanService.WorkshopMastersAsync(db, shift.Order!.DepartmentId, ct));
+        var planQty = await ProductionShiftCrewService.ShiftPlanAsync(db, shift.Order.DayPlanId, shift.ShiftNo, ct);
+        var (title, body) = ProductionShiftCrewRules.ClosedNotice(shift.Number, await db.Departments.AsNoTracking().Where(d => d.Id == shift.Order.DepartmentId)
+                .Select(d => d.Name).FirstOrDefaultAsync(ct) ?? "", shift.ShiftDate, shift.ShiftNo, recipe.Name, recipe.OutputUnit, shift.GoodOutput ?? 0, planQty,
+            shift.Order.Number);
+        foreach (var user in heads.Append(shift.Order.ResponsibleId ?? shift.Order.CreatedById).Append(shift.SupervisorId ?? Guid.Empty).Where(u => u != Guid.Empty && u != ctx.UserId)
                      .Distinct())
         {
-            notifier.Notify(user, UserNotificationKind.ProcurementStatus, $"Смена {shift.Number} ждёт утверждения", $"Задание {shift.Order.Number}, {shift.ShiftDate:dd.MM.yyyy}",
-                $"/production/shifts/{shift.Id}");
+            notifier.Notify(user, UserNotificationKind.ProductionShift, title, body, $"/production/shifts/{shift.Id}");
         }
 
         await SaveAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     /// <summary>Утвердить закрытую смену: мастер или начальник производства, не закрывший её. Корректировка после утверждения заменяет исправляемую смену.</summary>
     public async Task ApproveAsync(ProcurementContext ctx, Guid id, CancellationToken ct)
     {
         var shift = await db.ProductionShifts.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
-        if (!await ApproverAsync(ctx, ct))
+        if (!await ApproverAsync(ctx, await DepartmentOfAsync(shift, ct), ct))
         {
-            throw new FieldForbiddenException("Смену утверждает мастер или начальник производства.");
+            throw new FieldForbiddenException("Смену утверждает мастер своего цеха или начальник производства.");
         }
 
         if (shift.Status != ProductionShiftStatus.Closed)
@@ -468,7 +686,7 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
             Log(ctx, replaced.Id, "superseded", ProductionShiftStatus.Approved, ProductionShiftStatus.Superseded, $"Смену заменила корректировка {shift.Number}");
         }
 
-        notifier.Notify(shift.OperatorId, UserNotificationKind.ProcurementStatus, $"Смена {shift.Number} утверждена", null, $"/production/shifts/{shift.Id}");
+        notifier.Notify(shift.OperatorId, UserNotificationKind.ProductionShift, $"Смена {shift.Number} утверждена", null, $"/production/shifts/{shift.Id}");
         await SaveAsync(ct);
     }
 
@@ -485,13 +703,24 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         var own = shift.ClosedById == ctx.UserId;
         if (own)
         {
-            RequireEnter(ctx);
+            if (shift.OpenedAt is not null)
+            {
+                await LeadAsync(ctx, shift, ct);
+                if (reason is null)
+                {
+                    throw new FieldValidationException("Напишите, что исправить в смене.");
+                }
+            }
+            else
+            {
+                RequireEnter(ctx);
+            }
         }
         else
         {
-            if (!await ApproverAsync(ctx, ct))
+            if (!await ApproverAsync(ctx, await DepartmentOfAsync(shift, ct), ct))
             {
-                throw new FieldForbiddenException("Вернуть смену может мастер или начальник производства.");
+                throw new FieldForbiddenException("Вернуть смену может мастер своего цеха или начальник производства.");
             }
 
             if (reason is null)
@@ -501,11 +730,12 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         }
 
         shift.Status = ProductionShiftStatus.Draft;
+        shift.Report = null;
         shift.UpdatedAt = DateTimeOffset.UtcNow;
         Log(ctx, shift.Id, "returned", ProductionShiftStatus.Closed, ProductionShiftStatus.Draft, own ? "Смена открыта снова для ввода" : "Смена возвращена на ввод", reason);
         if (!own)
         {
-            notifier.Notify(shift.OperatorId, UserNotificationKind.ProcurementStatus, $"Смена {shift.Number} возвращена", reason, $"/production/shifts/{shift.Id}");
+            notifier.Notify(shift.OperatorId, UserNotificationKind.ProductionShift, $"Смена {shift.Number} возвращена", reason, $"/production/shifts/{shift.Id}");
         }
 
         await SaveAsync(ct);
@@ -514,8 +744,10 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
     /// <summary>Корректировка утверждённой смены: новая смена-копия во вводе (причина обязательна при закрытии); у смены одна открытая корректировка.</summary>
     public async Task<Guid> CorrectAsync(ProcurementContext ctx, Guid id, CancellationToken ct)
     {
-        RequireEnter(ctx);
-        var source = await Load(db.ProductionShifts.AsNoTracking()).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
+        var access = await AccessAsync(ctx, ct);
+        var source = await LoadOps(db.ProductionShifts.AsNoTracking()).Include(x => x.Order).FirstOrDefaultAsync(x => x.Id == id, ct)
+                     ?? throw new FieldNotFoundException("Смена не найдена.");
+        RequireEdit(ctx, access, source);
         if (source.Status != ProductionShiftStatus.Approved)
         {
             throw new FieldConflictException("Корректируют утверждённую смену.");
@@ -530,8 +762,25 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
         {
             Number = await numbers.NextAsync(Prefix, ct), OrderId = source.OrderId, Kind = ProductionShiftKind.Correction, CorrectsId = source.Id, ShiftDate = source.ShiftDate,
             ShiftNo = source.ShiftNo, Line = source.Line, OperatorId = source.OperatorId, SupervisorId = source.SupervisorId, GoodOutput = source.GoodOutput, Packs = source.Packs,
-            Boxes = source.Boxes, Comment = source.Comment, CreatedById = ctx.UserId,
+            Boxes = source.Boxes, Comment = source.Comment, CreatedById = ctx.UserId, OpenedAt = source.OpenedAt, OpenedById = source.OpenedById, StartsAt = source.StartsAt,
+            EndsAt = source.EndsAt, WasteKg = source.WasteKg, NoDowntime = source.NoDowntime,
         };
+        // Состав и простои копируются: исправляют и их (с историей в корректировке).
+        var crewIds = source.Crew.ToDictionary(c => c.Id, _ => Guid.CreateVersion7());
+        foreach (var c in source.Crew)
+        {
+            copy.Crew.Add(new ProductionShiftCrewMember
+            {
+                Id = crewIds[c.Id], ShiftId = copy.Id, EmployeeId = c.EmployeeId, UserId = c.UserId, Name = c.Name, Position = c.Position, Attendance = c.Attendance,
+                VerifixDay = c.VerifixDay, ReplacesId = c.ReplacesId is { } r && crewIds.TryGetValue(r, out var nr) ? nr : null, Auto = c.Auto, Comment = c.Comment,
+                OverlapReason = c.OverlapReason, OverlapApprovedById = c.OverlapApprovedById, AddedById = c.AddedById,
+            });
+        }
+
+        foreach (var d in source.Downtimes)
+        {
+            copy.Downtimes.Add(new ProductionShiftDowntime { ShiftId = copy.Id, StartedAt = d.StartedAt, Minutes = d.Minutes, Reason = d.Reason, Comment = d.Comment, CreatedById = d.CreatedById });
+        }
         foreach (var b in source.Batches)
         {
             copy.Batches.Add(new ProductionShiftBatch { ShiftId = copy.Id, No = b.No, MassKg = b.MassKg });
@@ -556,6 +805,15 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
             copy.Materials.Add(new ProductionShiftMaterial { ShiftId = copy.Id, ItemId = m.ItemId, StageNo = m.StageNo, Kind = m.Kind, Quantity = m.Quantity });
         }
 
+        foreach (var w in source.Wastes)
+        {
+            copy.Wastes.Add(new ProductionShiftWaste
+            {
+                ShiftId = copy.Id, CategoryId = w.CategoryId, CategoryName = w.CategoryName, Unit = w.Unit, Basis = w.Basis, Norm = w.Norm, Quantity = w.Quantity,
+                AllowedQty = w.AllowedQty, Exceeded = w.Exceeded, Reason = w.Reason, ResponsibleId = w.ResponsibleId, RecordedById = w.RecordedById,
+            });
+        }
+
         db.ProductionShifts.Add(copy);
         Log(ctx, copy.Id, "created", null, ProductionShiftStatus.Draft, $"Корректировка смены {source.Number}");
         Log(ctx, source.Id, "correction", null, null, $"Создана корректировка {copy.Number}");
@@ -566,8 +824,9 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
     /// <summary>Отменить смену во вводе (ошибочно открытую) — с причиной; в расчёты не входит.</summary>
     public async Task CancelAsync(ProcurementContext ctx, Guid id, string? comment, CancellationToken ct)
     {
-        RequireEnter(ctx);
-        var shift = await db.ProductionShifts.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
+        var access = await AccessAsync(ctx, ct);
+        var shift = await db.ProductionShifts.Include(x => x.Order).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FieldNotFoundException("Смена не найдена.");
+        RequireEdit(ctx, access, shift);
         var reason = Clean(comment, 1000) ?? throw new FieldValidationException("Напишите, почему смена отменяется.");
         if (shift.Status != ProductionShiftStatus.Draft)
         {
@@ -604,8 +863,33 @@ public sealed class ProductionShiftService(IAppDbContext db, IProcurementNumbers
             recipe.Lines.Where(l => l.StageId == s.Id).OrderBy(l => l.LineNo).Select(l => new ShiftMaterialInfo(l.ItemId, l.Item!.Name, l.Item.UnitCode, l.Basis)).ToList()))
         .ToList();
 
+    /// <summary>Чего не хватает до закрытия: общие проверки, смена с составом, отходы по категориям цеха (у цеха с категориями — вместо общего веса).</summary>
+    private static List<string> Problems(IReadOnlyList<ShiftStageInfo> template, ProductionShift s, ShiftWasteView? waste)
+    {
+        var problems = ProductionShiftRules.CloseProblems(template, s).Concat(ProductionShiftCrewRules.OpenedProblems(s)).ToList();
+        if (waste is not null)
+        {
+            problems.Remove(ProductionShiftCrewRules.WasteMissing);
+            problems.AddRange(ProductionWasteService.Problems(waste));
+        }
+
+        return problems;
+    }
+
     internal static IQueryable<ProductionShift> Load(IQueryable<ProductionShift> q) =>
-        q.Include(x => x.Batches).Include(x => x.Stages).Include(x => x.Defects).Include(x => x.Materials).ThenInclude(m => m.Item);
+        q.Include(x => x.Batches).Include(x => x.Stages).Include(x => x.Defects).Include(x => x.Materials).ThenInclude(m => m.Item).Include(x => x.Wastes);
+
+    /// <summary>Смена целиком — с составом и простоями.</summary>
+    private static IQueryable<ProductionShift> LoadOps(IQueryable<ProductionShift> q) => Load(q).Include(x => x.Crew).Include(x => x.Downtimes);
+
+    /// <summary>Своя открытая с составом смена: её мастер или начальник производства.</summary>
+    private async Task LeadAsync(ProcurementContext ctx, ProductionShift shift, CancellationToken ct)
+    {
+        if (!Leads(ctx, await AccessAsync(ctx, ct), shift))
+        {
+            throw new FieldForbiddenException("Смену ведёт её мастер или начальник производства.");
+        }
+    }
 
     /// <summary>Возвращено из переработки по заданию (утверждённые смены и эта) — не больше брака, направленного на переработку: одно и то же не используют дважды.</summary>
     private async Task RequireReworkAsync(ProductionShift shift, CancellationToken ct)

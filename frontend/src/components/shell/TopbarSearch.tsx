@@ -65,7 +65,7 @@ export function Breadcrumbs() {
       aria-label={t("Навигация")}
       className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] lg:flex"
     >
-      <span className="font-medium text-ink">{t(pathname === "/me" ? "Мой день" : item ? navLabel(item, home) : "Обзор")}</span>
+      <span className="font-medium text-ink">{t(pathname === "/me" ? "Мой день" : pathname.startsWith("/my-department") ? "Мой отдел" : item ? navLabel(item, home) : "Обзор")}</span>
     </nav>
   );
 }

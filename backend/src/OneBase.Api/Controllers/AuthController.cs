@@ -100,10 +100,14 @@ public sealed class AuthController(
     [Authorize]
     public async Task<IActionResult> Me([FromServices] OneBase.Application.Hr.HrService hr, [FromServices] OneBase.Application.Recruitment.RecruitmentService recruitment,
         [FromServices] OneBase.Application.Hr.HrOrgService org,
+        [FromServices] OneBase.Application.Hr.MyDepartmentService myDepartment,
         [FromServices] OneBase.Application.Agents.DialogAgentService agents,
         [FromServices] OneBase.Application.Sales.Access.SalesAccess salesAccess,
         [FromServices] OneBase.Application.Sales.Access.SalesScopeAdmin salesScopes,
         [FromServices] OneBase.Application.Work.WorkTaskService work,
+        [FromServices] OneBase.Application.Procurement.ProcurementRequestService procurement,
+        [FromServices] OneBase.Application.Production.ProductionPlanService productionPlans,
+        [FromServices] OneBase.Application.Production.ProductionShiftService productionShifts,
         CancellationToken ct)
     {
         var id = User.GetUserId();
@@ -143,6 +147,15 @@ public sealed class AuthController(
             HiringRequests = (await recruitment.ContextAsync(id, permissions.ToHashSet(), ct)).SeesRequests,
             // HR → «Оргструктура»: право «HR» или руководитель отдела.
             HrOrg = await org.CanSeeAsync(id, permissions.ToHashSet(), ct),
+            // «Мой отдел» (кнопка справа в шапке): отделы, которыми руководит пользователь (work.DepartmentHeads); пусто — кнопки нет.
+            MyDepartments = await myDepartment.DepartmentsAsync(await myDepartment.ContextAsync(id, permissions.ToHashSet(), ct), ct),
+            // «Производство → План»: начальник производства, мастер цеха (назначен в справочнике цехов или руководит цехом) или доступ к «Производству».
+            ProductionPlan = await productionPlans.OpensAsync(await procurement.ContextAsync(id, permissions.ToHashSet(), ct), ct),
+            // «Производство → Смены»: доступ к «Производству», начальник производства, мастер цеха или назначенный мастер открытой смены.
+            ProductionShifts = await productionShifts.OpensAsync(await procurement.ContextAsync(id, permissions.ToHashSet(), ct), ct),
+            // «Настройки → Отделы → Производство» (цехи, смены цехов, люди, Verifix, нормативы отходов): начальник производства, право «нормативы отходов»,
+            // администратор пользователей.
+            ProductionSettings = await productionPlans.SettingsOpensAsync(await procurement.ContextAsync(id, permissions.ToHashSet(), ct), ct),
             // Охват «Продаж»: уровень (Organization | Rm | Supervisor | Agent) и своя страница — вкладки раздела и вход в него. Проверяет каждый
             // запрос всё равно сервер; без раздела «Продажи» — null.
             SalesScope = permissions.Contains(Permissions.SalesRead) ? await SalesScopeOf(salesAccess, salesScopes, id, ct) : null,

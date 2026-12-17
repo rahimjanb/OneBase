@@ -643,9 +643,12 @@ public sealed class ProductionRecipeService(IAppDbContext db, TimeProvider clock
         }
     }
 
-    /// <summary>Утверждает: технолог (право «Производство: рецептуры») или начальник производства (руководитель отдела «Производство»).</summary>
-    private async Task<bool> ApproverAsync(ProcurementContext ctx, CancellationToken ct) =>
-        ctx.Recipes || (ctx.HeadOf.Count > 0 && await db.Departments.AnyAsync(d => d.Code == ProductionOrderService.ProductionDepartment && ctx.HeadOf.Contains(d.Id), ct));
+    /// <summary>Утверждает: технолог (право «Производство: рецептуры») или начальник производства (право «План производства» или руководитель отдела «Производство»).</summary>
+    private Task<bool> ApproverAsync(ProcurementContext ctx, CancellationToken ct) => IsApproverAsync(db, ctx, ct);
+
+    /// <summary>Технолог или начальник производства — утверждает версии карт и подтверждает замену сырья в заданиях.</summary>
+    internal static async Task<bool> IsApproverAsync(IAppDbContext db, ProcurementContext ctx, CancellationToken ct) =>
+        ctx.Recipes || await ProductionPlanService.IsPlannerAsync(db, ctx, ct);
 
     private async Task RequireApproverAsync(ProcurementContext ctx, ProductionRecipe recipe, CancellationToken ct)
     {
@@ -660,13 +663,13 @@ public sealed class ProductionRecipeService(IAppDbContext db, TimeProvider clock
         }
     }
 
-    /// <summary>Кто может утвердить (кроме автора): технологи по праву роли (не администратор) и руководители отдела «Производство».</summary>
-    private async Task<List<Guid>> ApproverIdsAsync(Guid? author, CancellationToken ct)
+    /// <summary>Кто может утвердить (кроме автора): технологи по праву роли (не администратор) и начальники производства.</summary>
+    private Task<List<Guid>> ApproverIdsAsync(Guid? author, CancellationToken ct) => ApproverIdsAsync(db, author, ct);
+
+    internal static async Task<List<Guid>> ApproverIdsAsync(IAppDbContext db, Guid? author, CancellationToken ct)
     {
         var technologists = await ProcurementPeople.WithPermissionAsync(db, Permissions.ProductionRecipes, ct);
-        var heads = await db.WorkDepartmentHeads.AsNoTracking().Where(h => h.Department!.Code == ProductionOrderService.ProductionDepartment && h.User!.IsActive)
-            .Select(h => h.UserId).ToListAsync(ct);
-        return technologists.Concat(heads).Distinct().Where(u => u != author).ToList();
+        return technologists.Concat(await ProductionPlanService.PlannersAsync(db, ct)).Distinct().Where(u => u != author).ToList();
     }
 
     private async Task<IReadOnlyList<string>> ApproverNamesAsync(Guid? author, CancellationToken ct)

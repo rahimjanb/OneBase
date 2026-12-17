@@ -16,7 +16,8 @@ public interface IProcurementNumbers
 /// Keeps — склады, за которыми закреплён кладовщик (пусто — все склады). DecidesQuality — назначен решать по качеству партий (настройки качества):
 /// решение по партии — тоже место, а не право. ApprovesAsSupply — руководитель снабжения в маршруте сырья (слот в настройках, а пока не выбран —
 /// руководители отдела «Снабжение»); так согласуются заявки сырья, отправленные до типов заявок. IsAnalyst — роль «Аналитик» (из базы):
-/// шаг «аналитик» маршрута заявок «Закупка сырья».
+/// шаг «аналитик» маршрута заявок «Закупка сырья». Workshops — цеха, которыми ограничено производство (закреплён в «Цехах» и не начальник
+/// производства); null — все цеха.
 /// </summary>
 public sealed record ProcurementContext(Guid UserId, IReadOnlySet<string> Permissions, Guid? DepartmentId, IReadOnlySet<Guid> HeadOf, bool IsDirector = false,
     bool IsFinancier = false, bool ApprovesAsDirector = false, IReadOnlySet<Guid>? Keeps = null, bool DecidesQuality = false, bool ApprovesAsSupply = false,
@@ -71,6 +72,12 @@ public sealed record ProcurementContext(Guid UserId, IReadOnlySet<string> Permis
     public bool Operates => Permissions.Contains(Security.Permissions.ProductionOperate) || Produces;
 
     public bool Heads(Guid departmentId) => HeadOf.Contains(departmentId);
+
+    /// <summary>Цеха, которыми ограничен доступ к производству: человек закреплён за ними в «Цехах» и не начальник производства. null — все цеха.</summary>
+    public IReadOnlySet<Guid>? Workshops { get; init; }
+
+    /// <summary>Цех (отдел) в пределах доступа к производству.</summary>
+    public bool InWorkshop(Guid departmentId) => Workshops is null || Workshops.Contains(departmentId);
 }
 
 /// <summary>Позиция утверждённой заявки (снимок): с ним сравнивается правка — существенное изменение идёт на повторное согласование.</summary>

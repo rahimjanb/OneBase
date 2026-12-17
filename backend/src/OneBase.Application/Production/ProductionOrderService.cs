@@ -27,11 +27,12 @@ public sealed record ProductionOrderList(IReadOnlyList<ProductionOrderRow> Items
 
 /// <summary>
 /// Строка задания: норма рецептуры на её выход и потери, потребность на план, выдано, возвращено, расход (выдано − возвращено), осталось выдать,
-/// доступно на складе задания; после закрытия — норма на фактический выход, отклонение и пометка перерасхода.
+/// доступно на складе задания; после закрытия — норма на фактический выход, отклонение и пометка перерасхода. SubstituteFor — строка
+/// альтернативного сырья: вместо какой позиции (подтверждённая замена).
 /// </summary>
 public sealed record ProductionOrderLineView(Guid Id, int LineNo, Guid ItemId, string Sku, string Name, string UnitCode, bool TracksBatches, decimal Norm, decimal LossPercent,
     decimal Required, decimal Issued, decimal Returned, decimal Consumed, decimal Left, decimal Available, decimal? ActualNorm, decimal? Deviation, decimal? DeviationPercent,
-    bool Overconsumed);
+    bool Overconsumed, string? SubstituteFor = null);
 
 /// <summary>Что на руках у цеха по заданию: позиция и партия (у позиции без партий — без партии), выдано, возвращено, можно вернуть.</summary>
 public sealed record ProductionOrderHolding(Guid ItemId, string Name, string UnitCode, Guid? BatchId, string? BatchNumber, DateOnly? ExpiresOn, decimal Issued, decimal Returned,
@@ -100,7 +101,12 @@ public sealed record ProductionOrderDetail(
     ProductionOrderCheck? Check = null,
     ProductionOrderOutput? Output = null,
     int ShiftsOpen = 0,
-    decimal? ShiftsGoodOutput = null);
+    decimal? ShiftsGoodOutput = null,
+    ProductionOrderPlanRef? FromPlan = null,
+    ProductionOutputCheckStatus? OutputCheck = null);
+
+/// <summary>Из какого дня плана создано задание: план (номер, версия), цех, неделя и день.</summary>
+public sealed record ProductionOrderPlanRef(Guid PlanId, string Number, int VersionNo, Guid DepartmentId, DateOnly WeekStart, DateOnly Date);
 
 /// <summary>Строка выдачи: позиция задания, сколько, партия (не указана — FEFO из годных).</summary>
 public sealed record ProductionIssueLine(Guid ItemId, decimal Quantity, Guid? BatchId = null);
@@ -144,6 +150,47 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         }
     }
 
+    /// <summary>
+    /// Карточку задания видят производство, технолог, кладовщик, снабжение, директор и назначенные решать по качеству (проверка готовой
+    /// продукции), а мастер цеха задания и ответственный за задание — своё задание (без действий склада и производства: их права отдельно).
+    /// </summary>
+    internal static async Task RequireOrderViewAsync(IAppDbContext db, ProcurementContext ctx, ProductionOrder o, CancellationToken ct)
+    {
+        if (((ctx.SeesProduction || ctx.DecidesQuality) && ctx.InWorkshop(o.DepartmentId)) || o.ResponsibleId == ctx.UserId
+            || (await ProductionPlanService.ResolveAccessAsync(db, ctx, ct)).Sees(o.DepartmentId))
+        {
+            return;
+        }
+
+        throw new FieldForbiddenException(ctx.SeesProduction
+            ? WorkshopDenied
+            : "Задание на выпуск видят производство, технолог, кладовщик, снабжение и директор, а мастер цеха и ответственный — своё задание.");
+    }
+
+    /// <summary>Отказ по цеху: человек закреплён за другими цехами.</summary>
+    internal const string WorkshopDenied = "Это задание другого цеха: вы закреплены за своими цехами («Настройки → Отделы → Производство → Цехи») и работаете только в них.";
+
+    /// <summary>Цех в пределах доступа: закреплённый за цехами работает только в них.</summary>
+    internal static void RequireWorkshop(ProcurementContext ctx, Guid departmentId)
+    {
+        if (!ctx.InWorkshop(departmentId))
+        {
+            throw new FieldForbiddenException(WorkshopDenied);
+        }
+    }
+
+    /// <summary>Задания в пределах доступа к цехам.</summary>
+    internal static IQueryable<ProductionOrder> Within(IQueryable<ProductionOrder> q, ProcurementContext ctx)
+    {
+        if (ctx.Workshops is null)
+        {
+            return q;
+        }
+
+        var shops = ctx.Workshops.ToList();
+        return q.Where(o => shops.Contains(o.DepartmentId));
+    }
+
     private static void RequireManage(ProcurementContext ctx)
     {
         if (!ctx.Produces)
@@ -155,7 +202,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
     public async Task<ProductionOrderList> SearchAsync(ProcurementContext ctx, ProductionOrderSearch s, CancellationToken ct)
     {
         RequireView(ctx);
-        var q = db.ProductionOrders.AsNoTracking();
+        var q = Within(db.ProductionOrders.AsNoTracking(), ctx);
         if (s.Search?.Trim().ToLower() is { Length: > 0 } text)
         {
             q = q.Where(o => o.Number.ToLower().Contains(text) || o.Recipe!.Name.ToLower().Contains(text) || o.Recipe.Code.ToLower().Contains(text));
@@ -192,7 +239,8 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
             .Select(o => new ProductionOrderRow(o.Id, o.Number, o.RecipeId, o.Recipe!.Code, o.Recipe.VersionNo, o.Recipe.Name, o.Recipe.OutputUnit, o.PlannedQty, o.OutputQty,
                 o.PlannedDate, o.Status, o.Department!.Name, o.Warehouse!.Name, o.Responsible == null ? null : o.Responsible.FullName, o.Lines.Any(l => l.Overconsumed)))
             .ToListAsync(ct);
-        var counts = await db.ProductionOrders.AsNoTracking().GroupBy(o => o.Status).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+        var counts = await Within(db.ProductionOrders.AsNoTracking(), ctx).GroupBy(o => o.Status).Select(g => new { g.Key, N = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.N, ct);
         return new ProductionOrderList(rows, total, page, size, ctx.Produces, counts.GetValueOrDefault(ProductionOrderStatus.Draft),
             counts.GetValueOrDefault(ProductionOrderStatus.Released), counts.GetValueOrDefault(ProductionOrderStatus.InProgress));
     }
@@ -202,7 +250,9 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         RequireView(ctx);
         var recipes = await db.ProductionRecipes.AsNoTracking().Where(r => r.Status == ProductionRecipeStatus.Active).OrderBy(r => r.Name)
             .Select(r => new ProductionRecipeOption(r.Id, r.Code, r.VersionNo, r.Name, r.OutputName, r.OutputUnit, r.OutputQuantity)).ToListAsync(ct);
-        var departments = await db.Departments.AsNoTracking().OrderBy(d => d.Code != ProductionDepartment).ThenBy(d => d.Name).Select(d => new ProductionNamed(d.Id, d.Name))
+        var shops = ctx.Workshops?.ToList();
+        var departments = await db.Departments.AsNoTracking().Where(d => shops == null || shops.Contains(d.Id))
+            .OrderBy(d => d.Code != ProductionDepartment).ThenBy(d => d.Name).Select(d => new ProductionNamed(d.Id, d.Name))
             .ToListAsync(ct);
         var warehouses = await db.ProcurementWarehouses.AsNoTracking().Where(w => w.IsActive).OrderByDescending(w => w.IsDefault).ThenBy(w => w.Name)
             .Select(w => new ProductionNamed(w.Id, w.Name)).ToListAsync(ct);
@@ -214,16 +264,19 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
 
     public async Task<ProductionOrderDetail> GetAsync(ProcurementContext ctx, Guid id, CancellationToken ct)
     {
-        RequireView(ctx);
         var o = await db.ProductionOrders.AsNoTracking().Include(x => x.Recipe).Include(x => x.Department).Include(x => x.Warehouse).Include(x => x.Responsible)
                     .Include(x => x.Lines).ThenInclude(l => l.Item).FirstOrDefaultAsync(x => x.Id == id, ct)
                 ?? throw new FieldNotFoundException("Задание на выпуск не найдено.");
+        await RequireOrderViewAsync(db, ctx, o, ct);
         var settings = await db.ProcurementSettings.AsNoTracking().FirstOrDefaultAsync(ct);
         var threshold = settings?.OverconsumptionPercent ?? ProcurementSettings.DefaultOverconsumptionPercent;
         var available = await ProductionStock.AvailableAsync(db, o.Lines.Select(l => l.ItemId), o.WarehouseId, ledger.Today, ct);
         var recipe = (await ProductionRecipeService.LoadAsync(db, r => r.Id == o.RecipeId, false, ct, q => q.Include(r => r.OutputItem))).Single();
         var results = await shifts.OrderResultsAsync(o, recipe, ct);
-        var used = ResultItems(ProductionRecipeCalc.From(recipe), results?.Calculation);
+        // Подтверждённые замены: норма основного переносится на альтернативу пропорционально заменённой доле — и в расходе по результатам смен.
+        var shares = await ProductionAlternativeService.SharesAsync(db, o, ct);
+        var used = ResultItems(ProductionRecipeCalc.From(recipe), results?.Calculation) is { } raw ? ProductionSubstitutionMath.Apply(raw, shares) : null;
+        var names = o.Lines.ToDictionary(l => l.ItemId, l => l.Item!.Name);
         var lines = o.Lines.OrderBy(l => l.LineNo).Select(l =>
         {
             var consumed = l.IssuedQty - l.ReturnedQty;
@@ -233,7 +286,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
                 : null;
             return new ProductionOrderLineView(l.Id, l.LineNo, l.ItemId, l.Item!.Sku, l.Item.Name, l.Item.UnitCode, l.Item.TracksBatches, l.NormQty, l.LossPercent, l.RequiredQty,
                 l.IssuedQty, l.ReturnedQty, consumed, ProductionRules.LeftToIssue(l.RequiredQty, l.IssuedQty, l.ReturnedQty), available.GetValueOrDefault(l.ItemId), l.ActualNormQty,
-                dev?.Quantity, dev?.Percent, l.Overconsumed);
+                dev?.Quantity, dev?.Percent, l.Overconsumed, l.SubstituteForItemId is { } sf ? names.GetValueOrDefault(sf) : null);
         }).ToList();
         var moves = await db.ProcurementStockMovements.AsNoTracking().Where(m => m.Document!.ProductionOrderId == id)
             .Select(m => new
@@ -263,32 +316,50 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         var net = o.Lines.Sum(l => l.IssuedQty - l.ReturnedQty);
         var plan = o.PlanSnapshot is { } json ? JsonSerializer.Deserialize<CalcResult>(json, SnapshotJson) : null;
         var shiftsOpen = await db.ProductionShifts.CountAsync(s => s.OrderId == id && (s.Status == ProductionShiftStatus.Draft || s.Status == ProductionShiftStatus.Closed), ct);
-        var check = Check(o, recipe, results, lines);
+        var check = Check(o, recipe, results, lines, shares);
         var outputMove = moves.FirstOrDefault(m => m.Kind == ProcurementStockDocumentKind.ProductionOutput);
         var output = recipe.OutputItem is { } outItem
             ? new ProductionOrderOutput(outItem.Id, outItem.Name, outItem.UnitCode,
                 o.OutputQty is { } q ? ProductionCalc.Convert(q, recipe.OutputUnit, outItem.UnitCode) : null, outputMove?.Number, outputMove?.BatchNumber,
-                outputMove?.UnitCost)
+                ctx.SeesProduction ? outputMove?.UnitCost : null)
+            : null;
+        var fromPlan = o.DayPlanId is { } dayPlanId
+            ? await db.ProductionDayPlans.AsNoTracking().Where(d => d.Id == dayPlanId)
+                .Select(d => new ProductionOrderPlanRef(d.PlanId, d.Plan!.Number, d.Plan.VersionNo, d.Plan.DepartmentId, d.Plan.WeekStart, d.Date)).FirstOrDefaultAsync(ct)
             : null;
         var keeper = ctx.Posts(o.WarehouseId) && o.Warehouse!.IsActive;
+        // Выход приходуется как готовая продукция только после одобрения проверки готовой продукции (у старых заданий проверки нет).
+        var outputCheck = await ProductionOutputCheckService.LastStatusAsync(db, o.Id, ct);
+        var produces = ctx.Produces && ctx.InWorkshop(o.DepartmentId);
         var can = new ProductionOrderAbilities(
-            ctx.Produces && ProductionRules.Editable(o.Status),
-            ctx.Produces && o.Status == ProductionOrderStatus.Draft,
+            produces && ProductionRules.Editable(o.Status),
+            produces && o.Status == ProductionOrderStatus.Draft,
             keeper && ProductionRules.Issuable(o.Status),
             keeper && ProductionRules.Issuable(o.Status) && holdings.Any(h => h.Left > 0),
-            ctx.Produces && ProductionRules.Issuable(o.Status),
-            ctx.Produces && ProductionRules.Cancellable(o.Status, net),
-            keeper && o.Status == ProductionOrderStatus.Completed && output is { DocumentNumber: null, Quantity: > 0 });
+            produces && ProductionRules.Issuable(o.Status),
+            produces && ProductionRules.Cancellable(o.Status, net),
+            keeper && o.Status == ProductionOrderStatus.Completed && output is { DocumentNumber: null, Quantity: > 0 } && ProductionOutputCheckService.Receivable(outputCheck));
         return new ProductionOrderDetail(o.Id, o.Number, o.RecipeId, o.Recipe!.Code, o.Recipe.VersionNo, o.Recipe.Name, o.Recipe.OutputName, o.Recipe.OutputUnit,
             o.Recipe.OutputQuantity, o.DepartmentId, o.Department!.Name, o.WarehouseId, o.Warehouse!.Name, o.PlannedQty, o.PlannedDate, o.Status, o.OutputQty, o.ResponsibleId,
             o.Responsible?.FullName, o.Comment, o.CreatedAt, o.ReleasedAt, o.CompletedAt, o.CancelledAt, o.Version, threshold, lines, holdings, documents, history, can, plan, check,
-            output, shiftsOpen, results?.GoodOutput);
+            output, shiftsOpen, results?.GoodOutput, fromPlan, outputCheck);
     }
 
     /// <summary>Новое задание — черновик по действующей версии рецептуры; строки — потребность по расчёту цепочки на план (снимок расчёта — в задании).</summary>
-    public async Task<Guid> CreateAsync(ProcurementContext ctx, ProductionOrderInput input, CancellationToken ct)
+    public Task<Guid> CreateAsync(ProcurementContext ctx, ProductionOrderInput input, CancellationToken ct) => CreateAsync(ctx, input, null, ct);
+
+    /// <summary>
+    /// То же из дневного плана (ProductionPlanService): задание связано с днём плана. Ссылку на день не принимают из запроса — только отсюда,
+    /// после проверок плана; второе действующее задание на день не даст уникальный индекс.
+    /// </summary>
+    internal async Task<Guid> CreateAsync(ProcurementContext ctx, ProductionOrderInput input, Guid? dayPlanId, CancellationToken ct)
     {
         RequireManage(ctx);
+        if (input.DepartmentId is { } shop)
+        {
+            RequireWorkshop(ctx, shop);
+        }
+
         if (input.ClientKey is { } key
             && await db.ProductionOrders.AsNoTracking().Where(o => o.CreatedById == ctx.UserId && o.ClientKey == key).Select(o => (Guid?)o.Id).FirstOrDefaultAsync(ct) is { } done)
         {
@@ -305,6 +376,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         var order = new ProductionOrder
         {
             Number = await numbers.NextAsync(ProductionRules.OrderPrefix, ct), RecipeId = recipe.Id, CreatedById = ctx.UserId, ClientKey = input.ClientKey,
+            DayPlanId = dayPlanId,
         };
         await ApplyAsync(order, input, ct);
         foreach (var line in Plan(order, recipe))
@@ -328,6 +400,12 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         RequireManage(ctx);
         var order = await db.ProductionOrders.Include(o => o.Lines).Include(o => o.Recipe).FirstOrDefaultAsync(o => o.Id == id, ct)
                     ?? throw new FieldNotFoundException("Задание на выпуск не найдено.");
+        RequireWorkshop(ctx, order.DepartmentId);
+        if (input.DepartmentId is { } shop)
+        {
+            RequireWorkshop(ctx, shop);
+        }
+
         if (!ProductionRules.Editable(order.Status))
         {
             throw new FieldConflictException("Выпущенное задание не правят — отмените его и создайте новое.");
@@ -359,6 +437,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         var order = await db.ProductionOrders.Include(o => o.Lines).ThenInclude(l => l.Item).Include(o => o.Recipe).Include(o => o.Warehouse)
                         .FirstOrDefaultAsync(o => o.Id == id, ct)
                     ?? throw new FieldNotFoundException("Задание на выпуск не найдено.");
+        RequireWorkshop(ctx, order.DepartmentId);
         if (order.Status != ProductionOrderStatus.Draft)
         {
             throw new FieldConflictException("Задание уже выпущено.");
@@ -375,14 +454,19 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         var short_ = order.Lines.Where(l => l.RequiredQty > available.GetValueOrDefault(l.ItemId)).OrderBy(l => l.LineNo)
             .Select(l => $"{l.Item!.Name} — нужно {ProcurementRules.Quantity(l.RequiredQty)} {l.Item.UnitCode}, годного {ProcurementRules.Quantity(available.GetValueOrDefault(l.ItemId))}")
             .ToList();
+        // Нехватка, а в карте есть альтернативы этого сырья — мастеру подсказка: замену можно предложить (сама она не делается).
+        var shortIds = order.Lines.Where(l => l.RequiredQty > available.GetValueOrDefault(l.ItemId)).Select(l => l.ItemId).ToList();
+        var hint = shortIds.Count > 0 && await db.ProductionRecipeAlternatives.AnyAsync(a => a.RecipeCode == order.Recipe!.Code && a.IsActive && shortIds.Contains(a.MainItemId), ct);
         Log(ctx, order.Id, "released", ProductionOrderStatus.Draft, ProductionOrderStatus.Released,
-            short_.Count == 0 ? "Задание выпущено: сырья на складе хватает" : $"Задание выпущено; не хватает: {string.Join("; ", short_)}");
+            short_.Count == 0 ? "Задание выпущено: сырья на складе хватает" : $"Задание выпущено; не хватает: {string.Join("; ", short_)}",
+            hint ? "Есть альтернативное сырьё по карте — замену можно предложить в задании." : null);
         if (short_.Count > 0)
         {
             var people = (await ProcurementPeople.WithPermissionAsync(db, Permissions.ProcurementManage, ct)).Append(order.ResponsibleId ?? ctx.UserId).Distinct();
             foreach (var user in people)
             {
-                notifier.Notify(user, UserNotificationKind.ProcurementStatus, $"Не хватает сырья под задание {order.Number}",
+                notifier.Notify(user, UserNotificationKind.ProcurementStatus,
+                    hint ? $"Есть альтернативы по карте: не хватает сырья под задание {order.Number}" : $"Не хватает сырья под задание {order.Number}",
                     string.Join("; ", short_.Take(5)) + (short_.Count > 5 ? $" и ещё {short_.Count - 5}" : ""), $"/production/orders/{order.Id}");
             }
         }
@@ -434,13 +518,15 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         {
             var line = order.Lines.First(l => l.ItemId == itemId);
             var label = line.Item!.Name;
+            // Альтернативное сырьё (подтверждённая замена) — в документе и истории видно, вместо чего выдано.
+            var instead = line.SubstituteForItemId is { } sf && order.Lines.FirstOrDefault(l => l.ItemId == sf)?.Item is { } mainItem ? $", вместо «{mainItem.Name}»" : "";
             var balance = balances[itemId];
             if (ledger.Tracks(itemId))
             {
                 foreach (var (batch, take) in await ledger.PickAsync(balance, warehouse.Name, label, qty, batchId, usableOnly: true, keepReserve: true, ct))
                 {
                     ledger.MoveBatch(doc, balance, batch, ProcurementMovementKind.ProductionIssue, -take, label, batch.Batch!.UnitCost);
-                    issued.Add($"{label} {ProcurementRules.Quantity(take)} {line.Item.UnitCode} ({batch.Batch.Number})");
+                    issued.Add($"{label} {ProcurementRules.Quantity(take)} {line.Item.UnitCode} ({batch.Batch.Number}{instead})");
                 }
             }
             else
@@ -451,7 +537,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
                 }
 
                 ledger.Move(doc, balance, ProcurementMovementKind.ProductionIssue, -qty, label);
-                issued.Add($"{label} {ProcurementRules.Quantity(qty)} {line.Item.UnitCode}");
+                issued.Add($"{label} {ProcurementRules.Quantity(qty)} {line.Item.UnitCode}{(instead.Length > 0 ? $" ({instead[2..]})" : "")}");
             }
 
             line.IssuedQty += qty;
@@ -539,6 +625,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         RequireManage(ctx);
         var order = await db.ProductionOrders.Include(o => o.Lines).ThenInclude(l => l.Item).Include(o => o.Recipe).FirstOrDefaultAsync(o => o.Id == id, ct)
                     ?? throw new FieldNotFoundException("Задание на выпуск не найдено.");
+        RequireWorkshop(ctx, order.DepartmentId);
         if (!ProductionRules.Issuable(order.Status))
         {
             throw new FieldConflictException(order.Status == ProductionOrderStatus.Draft ? "Сначала выпустите задание." : "Задание уже закрыто или отменено.");
@@ -557,9 +644,13 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         var threshold = (await db.ProcurementSettings.AsNoTracking().FirstOrDefaultAsync(ct))?.OverconsumptionPercent ?? ProcurementSettings.DefaultOverconsumptionPercent;
         // Норма на фактический выход — тот же расчёт цепочки закреплённой версии (утверждённая версия не меняется).
         var recipe = (await ProductionRecipeService.LoadAsync(db, r => r.Id == order.RecipeId, false, ct)).Single();
-        var normOnOutput = Calculate(recipe, input.OutputQty).Items.ToDictionary(i => i.ItemId, i => i.Quantity);
+        // Подтверждённые замены: норма основного переносится на альтернативу пропорционально заменённой доле.
+        var shares = await ProductionAlternativeService.SharesAsync(db, order, ct);
+        var normOnOutput = ProductionSubstitutionMath.Apply(Calculate(recipe, input.OutputQty).Items.ToDictionary(i => i.ItemId, i => i.Quantity), shares);
         // Перерасход — к расходу по результатам утверждённых смен (фактические замесы и брак), без смен — к норме на фактический выход.
-        var used = ResultItems(ProductionRecipeCalc.From(recipe), (await shifts.OrderResultsAsync(order, recipe, ct))?.Calculation);
+        var used = ResultItems(ProductionRecipeCalc.From(recipe), (await shifts.OrderResultsAsync(order, recipe, ct))?.Calculation) is { } raw
+            ? ProductionSubstitutionMath.Apply(raw, shares)
+            : null;
         var over = new List<string>();
         foreach (var line in order.Lines.OrderBy(l => l.LineNo))
         {
@@ -574,6 +665,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
             }
         }
 
+        await ProductionAlternativeService.ClosePendingAsync(db, order.Id, "Задание закрыто до решения по замене", ct);
         var from = order.Status;
         order.Status = ProductionOrderStatus.Completed;
         order.OutputQty = input.OutputQty;
@@ -582,6 +674,13 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         Log(ctx, order.Id, "completed", from, ProductionOrderStatus.Completed,
             $"Задание закрыто: выход {ProcurementRules.Quantity(input.OutputQty)} {order.Recipe!.OutputUnit} из {ProcurementRules.Quantity(order.PlannedQty)}"
             + (over.Count > 0 ? $"; перерасход больше {ProcurementRules.Quantity(threshold)} %: {string.Join("; ", over)}" : ""), Clean(input.Comment, 1000));
+        if (input.OutputQty > 0)
+        {
+            // Готовая продукция — на проверку качества: на склад как готовая приходуется после одобрения.
+            var check = await ProductionOutputCheckService.OpenAsync(db, numbers, notifier, order, order.Recipe.OutputName, order.Recipe.OutputUnit, 1, null, null, ct);
+            Log(ctx, order.Id, "output-check-opened", null, null,
+                $"Продукция ждёт проверки качества ({check.Number}): {ProcurementRules.Quantity(input.OutputQty)} {order.Recipe.OutputUnit}");
+        }
         if (over.Count > 0)
         {
             var heads = await db.WorkDepartmentHeads.AsNoTracking().Where(h => h.Department!.Code == ProductionDepartment && h.User!.IsActive).Select(h => h.UserId)
@@ -601,6 +700,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
     {
         RequireManage(ctx);
         var order = await db.ProductionOrders.Include(o => o.Lines).FirstOrDefaultAsync(o => o.Id == id, ct) ?? throw new FieldNotFoundException("Задание на выпуск не найдено.");
+        RequireWorkshop(ctx, order.DepartmentId);
         var reason = Clean(comment, 1000) ?? throw new FieldValidationException("Напишите, почему задание отменяется.");
         var net = order.Lines.Sum(l => l.IssuedQty - l.ReturnedQty);
         if (!ProductionRules.Cancellable(order.Status, net))
@@ -610,6 +710,7 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
                 : "Закрытое или отменённое задание не отменить.");
         }
 
+        await ProductionAlternativeService.ClosePendingAsync(db, order.Id, "Задание отменено до решения по замене", ct);
         var from = order.Status;
         order.Status = ProductionOrderStatus.Cancelled;
         order.CancelledAt = DateTimeOffset.UtcNow;
@@ -637,6 +738,11 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
         if (order.Status != ProductionOrderStatus.Completed || order.OutputQty is not > 0)
         {
             throw new FieldConflictException("Выход приходуют по закрытому заданию с фактическим выходом больше нуля.");
+        }
+
+        if (await ProductionOutputCheckService.LastStatusAsync(db, order.Id, ct) is { } quality && !ProductionOutputCheckService.Receivable(quality))
+        {
+            throw new FieldConflictException(ProductionOutputCheckService.NotReceivable(quality));
         }
 
         var recipe = await db.ProductionRecipes.AsNoTracking().Include(r => r.OutputItem).FirstAsync(r => r.Id == order.RecipeId, ct);
@@ -689,7 +795,8 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
     /// Сверка «норма — факт — отклонение» по позициям: выход — фактический при закрытии, а до него — годный по утверждённым сменам; норма на
     /// этот выход и расчёт по результатам смен (фактический брак этапов и материалов, замесы, упаковки) — в единице склада.
     /// </summary>
-    private static ProductionOrderCheck? Check(ProductionOrder o, ProductionRecipe recipe, ProductionOrderResults? results, IReadOnlyList<ProductionOrderLineView> lines)
+    private static ProductionOrderCheck? Check(ProductionOrder o, ProductionRecipe recipe, ProductionOrderResults? results, IReadOnlyList<ProductionOrderLineView> lines,
+        IReadOnlyList<SubstitutionShare> shares)
     {
         var output = o.OutputQty ?? results?.GoodOutput;
         if (output is null)
@@ -699,8 +806,8 @@ public sealed class ProductionOrderService(IAppDbContext db, IProcurementNumbers
 
         var calc = ProductionRecipeCalc.From(recipe);
         var norm = ProductionCalc.Plan(calc, output.Value);
-        var normItems = norm.Problems.Count == 0 ? norm.Items.ToDictionary(i => i.ItemId, i => i.Quantity) : null;
-        var byResults = ResultItems(calc, results?.Calculation);
+        var normItems = norm.Problems.Count == 0 ? ProductionSubstitutionMath.Apply(norm.Items.ToDictionary(i => i.ItemId, i => i.Quantity), shares) : null;
+        var byResults = ResultItems(calc, results?.Calculation) is { } raw ? ProductionSubstitutionMath.Apply(raw, shares) : null;
         var rows = lines.Select(l =>
         {
             decimal? n = normItems?.GetValueOrDefault(l.ItemId);

@@ -114,7 +114,7 @@ public sealed partial class ProductionAnalyticsService(IAppDbContext db, Procure
 
         var q = await quality.NavAsync(ctx, ct);
         var orders = ctx.SeesProduction
-            ? await db.ProductionOrders.CountAsync(o => o.Status == ProductionOrderStatus.Released || o.Status == ProductionOrderStatus.InProgress, ct)
+            ? await ProductionOrderService.Within(db.ProductionOrders, ctx).CountAsync(o => o.Status == ProductionOrderStatus.Released || o.Status == ProductionOrderStatus.InProgress, ct)
             : 0;
         return new ProductionNav(ctx.SeesProduction, ctx.Recipes, ctx.Produces, ctx.Warehouse, q.Sees, ctx.SeesProduction, q.Open, orders);
     }
@@ -123,6 +123,8 @@ public sealed partial class ProductionAnalyticsService(IAppDbContext db, Procure
     {
         Require(ctx);
         var today = Today;
+        // Закреплённый за цехами видит расход и задания только своих цехов; склад и качество сырья — общие.
+        var shops = ctx.Workshops?.ToList();
         var warehouses = await db.ProcurementWarehouses.AsNoTracking().Where(w => w.IsActive && (warehouseId == null || w.Id == warehouseId))
             .OrderByDescending(w => w.IsDefault).ThenBy(w => w.Name).Select(w => new { w.Id, w.Name }).ToListAsync(ct);
         var ids = warehouses.Select(w => w.Id).ToList();
@@ -160,7 +162,8 @@ public sealed partial class ProductionAnalyticsService(IAppDbContext db, Procure
         // Норма закрытых заданий — расход по результатам утверждённых смен (как в сверке задания), без смен — норма на фактический выход.
         var closedLines = await db.ProductionOrderLines.AsNoTracking()
             .Where(l => l.Order!.Status == ProductionOrderStatus.Completed && l.Order.CompletedAt >= f.FromUtc && l.Order.CompletedAt < f.ToUtc
-                        && (warehouseId == null || l.Order.WarehouseId == warehouseId) && (f.DepartmentId == null || l.Order.DepartmentId == f.DepartmentId))
+                        && (warehouseId == null || l.Order.WarehouseId == warehouseId) && (f.DepartmentId == null || l.Order.DepartmentId == f.DepartmentId)
+                        && (shops == null || shops.Contains(l.Order.DepartmentId)))
             .Select(l => new { l.OrderId, l.Order!.Number, l.Order.RecipeId, l.ItemId, l.Item!.Name, l.Item.UnitCode, l.ActualNormQty, Actual = l.IssuedQty - l.ReturnedQty })
             .ToListAsync(ct);
         var byShifts = await UsedAsync(closedLines.Select(l => (l.OrderId, l.RecipeId)).Distinct().ToList(), ct);
@@ -207,7 +210,8 @@ public sealed partial class ProductionAnalyticsService(IAppDbContext db, Procure
         }
 
         var open = await db.ProductionOrders.AsNoTracking()
-            .Where(o => (o.Status == ProductionOrderStatus.Released || o.Status == ProductionOrderStatus.InProgress) && (warehouseId == null || o.WarehouseId == warehouseId))
+            .Where(o => (o.Status == ProductionOrderStatus.Released || o.Status == ProductionOrderStatus.InProgress) && (warehouseId == null || o.WarehouseId == warehouseId)
+                        && (shops == null || shops.Contains(o.DepartmentId)))
             .Select(o => o.PlannedDate).ToListAsync(ct);
         return new ProductionOverview(f.From, f.To, warehouseId, stock, stock.Sum(s => s.Value),
             new ProductionCountValue(control.Count, control.Sum(b => BatchValue(b.OnHand, b.UnitCost, b.ItemId))),
@@ -251,7 +255,7 @@ public sealed partial class ProductionAnalyticsService(IAppDbContext db, Procure
         {
             "batches" => await BatchesAsync(warehouseId, ct),
             "quality" => await QualityAsync(f, warehouseId, ct),
-            "consumption" => await ConsumptionAsync(f, warehouseId, ct),
+            "consumption" => await ConsumptionAsync(f, warehouseId, ctx.Workshops?.ToList(), ct),
             "batch_moves" => await BatchMovesAsync(f, warehouseId, ct),
             "output" => await OutputReportAsync(f, ct),
             "defects" => await DefectsReportAsync(f, ct),
@@ -331,11 +335,12 @@ public sealed partial class ProductionAnalyticsService(IAppDbContext db, Procure
             ]).ToList(), false, Cap(total));
     }
 
-    private async Task<AiReportSheet> ConsumptionAsync(ProcurementFilter f, Guid? warehouseId, CancellationToken ct)
+    private async Task<AiReportSheet> ConsumptionAsync(ProcurementFilter f, Guid? warehouseId, List<Guid>? shops, CancellationToken ct)
     {
         var q = db.ProductionOrderLines.AsNoTracking()
             .Where(l => l.Order!.Status == ProductionOrderStatus.Completed && l.Order.CompletedAt >= f.FromUtc && l.Order.CompletedAt < f.ToUtc
-                        && (warehouseId == null || l.Order.WarehouseId == warehouseId) && (f.DepartmentId == null || l.Order.DepartmentId == f.DepartmentId));
+                        && (warehouseId == null || l.Order.WarehouseId == warehouseId) && (f.DepartmentId == null || l.Order.DepartmentId == f.DepartmentId)
+                        && (shops == null || shops.Contains(l.Order.DepartmentId)));
         var total = await q.CountAsync(ct);
         var rows = await q.OrderBy(l => l.Order!.CompletedAt).ThenBy(l => l.Order!.Number).ThenBy(l => l.LineNo).Take(MaxRows)
             .Select(l => new

@@ -2,9 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Field;
+using OneBase.Application.Hr;
 using OneBase.Application.Security;
 using OneBase.Application.Work;
 using OneBase.Domain.Audit;
+using OneBase.Domain.Hr;
 using OneBase.Domain.Recruitment;
 using OneBase.Domain.Work;
 
@@ -239,7 +241,7 @@ public sealed partial class RecruitmentService(
             r.Status == HiringRequestStatus.Submitted && ctx.CanManage,
             r.Kind.ToString(), r.ReplacedName, r.ReplacedLinkoUserId, r.OrgNodeId, r.Source,
             r.VacancyId is { } v3 && codes.TryGetValue(v3, out var sv) ? sv.Status : null,
-            r.OrgNodeId is { } n && nodes.TryGetValue(n, out var title) ? title : null, r.OrgVacancyAdded)).ToList();
+            r.OrgNodeId is { } n && nodes.TryGetValue(n, out var title) ? title : null, r.OrgVacancyAdded, r.ManagerComment)).ToList();
     }
 
     private async Task<HiringRequest> RequestAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)
@@ -264,6 +266,20 @@ public sealed partial class RecruitmentService(
     /// </summary>
     public async Task<HiringRequestView> CreateReplacementRequestAsync(RecruitmentContext ctx, HiringRequestInput input, HiringReplacement who, CancellationToken ct)
     {
+        var (request, department) = await PrepareReplacementAsync(ctx, input, who, ct);
+        db.HiringRequests.Add(request);
+        await db.SaveChangesAsync(ct);
+        await AnnounceRequestAsync(ctx, request, department, ct);
+        return (await RequestViewsAsync(ctx, [request], ct))[0];
+    }
+
+    /// <summary>
+    /// Заявка на замену без сохранения — те же проверки (права, «одна действующая заявка на человека»): «Мой отдел» сохраняет её одной записью
+    /// с заявкой на увольнение, затем вызывает <see cref="AnnounceRequestAsync"/>. История «подана» уже добавлена в контекст.
+    /// </summary>
+    public async Task<(HiringRequest Request, OneBase.Domain.Identity.Department Department)> PrepareReplacementAsync(RecruitmentContext ctx, HiringRequestInput input,
+        HiringReplacement who, CancellationToken ct)
+    {
         if (who.Source == "system" && !ctx.CanManage)
         {
             throw new FieldForbiddenException("Подтвердить предложение OneBase о замене может HR с правом «Подбор: управление».");
@@ -280,7 +296,7 @@ public sealed partial class RecruitmentService(
             throw new FieldConflictException($"Заявка на замену уже есть: № {open.Number}.");
         }
 
-        return await CreateRequestCoreAsync(ctx, input, r =>
+        return await BuildRequestAsync(ctx, input, r =>
         {
             r.Kind = HiringRequestKind.Replacement;
             r.ReplacedName = name;
@@ -308,6 +324,17 @@ public sealed partial class RecruitmentService(
 
     private async Task<HiringRequestView> CreateRequestCoreAsync(RecruitmentContext ctx, HiringRequestInput input, Action<HiringRequest>? extra, CancellationToken ct)
     {
+        var (request, department) = await BuildRequestAsync(ctx, input, extra, ct);
+        db.HiringRequests.Add(request);
+        await db.SaveChangesAsync(ct);
+        await AnnounceRequestAsync(ctx, request, department, ct);
+        return (await RequestViewsAsync(ctx, [request], ct))[0];
+    }
+
+    /// <summary>Заявка из формы — проверки и сборка без сохранения; в контекст добавлена только строка истории «подана».</summary>
+    private async Task<(HiringRequest Request, OneBase.Domain.Identity.Department Department)> BuildRequestAsync(RecruitmentContext ctx, HiringRequestInput input,
+        Action<HiringRequest>? extra, CancellationToken ct)
+    {
         if (!ctx.CanRequest)
         {
             throw new FieldForbiddenException("Заявку на сотрудника подаёт руководитель отдела или HR.");
@@ -331,12 +358,18 @@ public sealed partial class RecruitmentService(
             SalaryFrom = from,
             SalaryTo = to,
             DesiredStart = input.DesiredStart,
+            ManagerComment = Clean(input.ManagerComment, 2000),
             CreatedById = ctx.UserId,
         };
         extra?.Invoke(request);
-        db.HiringRequests.Add(request);
-        await db.SaveChangesAsync(ct);
+        HrStaffHistory.Add(db, HrStaffRequestTypes.Hiring, request.Id, request.DepartmentId, HrStaffHistory.Created, null, nameof(HiringRequestStatus.Submitted),
+            request.ManagerComment, ctx.UserId, clock.GetUtcNow());
+        return (request, department);
+    }
 
+    /// <summary>После сохранения новой заявки: уведомление тем, кто ведёт подбор (кроме автора), и запись в аудит.</summary>
+    public async Task AnnounceRequestAsync(RecruitmentContext ctx, HiringRequest request, OneBase.Domain.Identity.Department department, CancellationToken ct)
+    {
         foreach (var recipient in (await db.ActiveUsersWithAsync(Permissions.HrRecruitmentManage, ct)).Where(u => u != ctx.UserId))
         {
             var replacement = request.Kind == HiringRequestKind.Replacement;
@@ -349,7 +382,6 @@ public sealed partial class RecruitmentService(
         await AuditAsync(ctx, "recruitment.request.created", nameof(HiringRequest), request.Id,
             new { request.Number, department = department.Code, request.Position, request.Headcount, kind = request.Kind.ToString(), request.ReplacedName,
                 request.ReplacedLinkoUserId, request.Source, orgNode = request.OrgNodeId }, ct);
-        return (await RequestViewsAsync(ctx, [request], ct))[0];
     }
 
     public async Task<HiringRequestView> CancelRequestAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)
@@ -363,6 +395,8 @@ public sealed partial class RecruitmentService(
         EnsureSubmitted(request);
         request.Status = HiringRequestStatus.Cancelled;
         request.UpdatedAt = clock.GetUtcNow();
+        HrStaffHistory.Add(db, HrStaffRequestTypes.Hiring, request.Id, request.DepartmentId, HrStaffHistory.Cancelled, nameof(HiringRequestStatus.Submitted),
+            nameof(HiringRequestStatus.Cancelled), null, ctx.UserId, request.UpdatedAt.Value);
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.request.cancelled", nameof(HiringRequest), request.Id, new { request.Number }, ct);
         return (await RequestViewsAsync(ctx, [request], ct))[0];
@@ -392,6 +426,8 @@ public sealed partial class RecruitmentService(
         request.DecidedAt = clock.GetUtcNow();
         request.DecisionComment = Clean(input.Comment, 1000);
         request.VacancyId = vacancy.Id;
+        HrStaffHistory.Add(db, HrStaffRequestTypes.Hiring, request.Id, request.DepartmentId, HrStaffHistory.Approved, nameof(HiringRequestStatus.Submitted),
+            nameof(HiringRequestStatus.Approved), request.DecisionComment, ctx.UserId, request.DecidedAt.Value);
         await db.SaveChangesAsync(ct);
         notifier.Notify(request.CreatedById, UserNotificationKind.HiringRequestStatus, $"Заявка № {request.Number} одобрена: {request.Position}",
             $"Открыта вакансия V{vacancy.Number}." + (request.DecisionComment is { } c ? $" {c}" : string.Empty), "/hr/recruitment/requests?tab=requests");
@@ -418,6 +454,8 @@ public sealed partial class RecruitmentService(
         request.DecidedAt = clock.GetUtcNow();
         request.DecisionComment = Clean(input.Comment, 1000);
         request.VacancyId = vacancy.Id;
+        HrStaffHistory.Add(db, HrStaffRequestTypes.Hiring, request.Id, request.DepartmentId, HrStaffHistory.Approved, nameof(HiringRequestStatus.Submitted),
+            nameof(HiringRequestStatus.Approved), request.DecisionComment, ctx.UserId, request.DecidedAt.Value);
         await db.SaveChangesAsync(ct);
         if (input.Open)
         {
@@ -442,6 +480,8 @@ public sealed partial class RecruitmentService(
         request.DecidedById = ctx.UserId;
         request.DecidedAt = clock.GetUtcNow();
         request.DecisionComment = comment;
+        HrStaffHistory.Add(db, HrStaffRequestTypes.Hiring, request.Id, request.DepartmentId, HrStaffHistory.Rejected, nameof(HiringRequestStatus.Submitted),
+            nameof(HiringRequestStatus.Rejected), comment, ctx.UserId, request.DecidedAt.Value);
         await db.SaveChangesAsync(ct);
         notifier.Notify(request.CreatedById, UserNotificationKind.HiringRequestStatus, $"Заявка № {request.Number} отклонена: {request.Position}",
             request.DecisionComment, request.Kind == HiringRequestKind.Replacement ? "/hr/replacements" : "/hr/recruitment/requests?tab=requests");
@@ -625,9 +665,77 @@ public sealed partial class RecruitmentService(
     {
         RequireManage(ctx);
         var vacancy = await db.Vacancies.FirstOrDefaultAsync(v => v.Id == id, ct) ?? throw new FieldNotFoundException("Вакансия не найдена.");
+        await ApplyVacancyStatusAsync(ctx, vacancy, status, null, ct);
+        return await VacancyAsync(ctx, id, ct);
+    }
+
+    /// <summary>Что руководитель может сделать с вакансией своего отдела: приостановить открытую, возобновить приостановленную, закрыть.</summary>
+    public static bool HeadCan(VacancyStatus from, VacancyStatus to) => (from, to) switch
+    {
+        (VacancyStatus.Open, VacancyStatus.Paused) => true,
+        (VacancyStatus.Paused, VacancyStatus.Open) => true,
+        (VacancyStatus.Draft or VacancyStatus.Open or VacancyStatus.Paused, VacancyStatus.Closed) => true,
+        _ => false,
+    };
+
+    /// <summary>
+    /// «Мой отдел»: руководитель приостанавливает, возобновляет или закрывает вакансию своего отдела (HR — любую). Закрыть — с причиной:
+    /// незакрытые отклики закрываются, как при закрытии в HR. Опубликовать черновик руководитель не может — это решение HR. Рекрутер вакансии
+    /// и HR получают уведомление; изменение — в истории заявок отдела.
+    /// </summary>
+    public async Task SetVacancyStatusByHeadAsync(RecruitmentContext ctx, Guid id, VacancyStatus status, string? reason, CancellationToken ct)
+    {
+        var vacancy = await db.Vacancies.FirstOrDefaultAsync(v => v.Id == id, ct) ?? throw new FieldNotFoundException("Вакансия не найдена.");
+        if (!ctx.CanManage && !ctx.HeadOf.Contains(vacancy.DepartmentId))
+        {
+            throw new FieldNotFoundException("Вакансия не найдена.");
+        }
+
         if (vacancy.Status == status)
         {
-            return await VacancyAsync(ctx, id, ct);
+            return;
+        }
+
+        if (!HeadCan(vacancy.Status, status))
+        {
+            throw new FieldValidationException(vacancy.Status == VacancyStatus.Closed
+                ? "Вакансия уже закрыта — открыть её снова может HR."
+                : status == VacancyStatus.Open ? "Возобновить можно только приостановленную вакансию; черновик публикует HR." : "Так изменить вакансию нельзя.");
+        }
+
+        var comment = Clean(reason, 1000);
+        if (status == VacancyStatus.Closed && comment is null)
+        {
+            throw new FieldValidationException("Укажите, почему закрываете вакансию: отклики кандидатов будут закрыты.");
+        }
+
+        var before = vacancy.Status;
+        await ApplyVacancyStatusAsync(ctx, vacancy, status, comment, ct);
+        var verb = status switch { VacancyStatus.Paused => "приостановил", VacancyStatus.Open => "возобновил", _ => "закрыл" };
+        var actor = await db.Users.AsNoTracking().Where(u => u.Id == ctx.UserId).Select(u => u.FullName).FirstOrDefaultAsync(ct) ?? "Руководитель";
+        var recipients = (await db.ActiveUsersWithAsync(Permissions.HrRecruitmentManage, ct)).ToHashSet();
+        if (vacancy.RecruiterId is { } recruiter)
+        {
+            recipients.Add(recruiter);
+        }
+
+        recipients.Remove(ctx.UserId);
+        foreach (var recipient in recipients)
+        {
+            notifier.Notify(recipient, UserNotificationKind.StaffRequest, $"{actor} {verb} вакансию {vacancy.Code}: {vacancy.Title}",
+                comment ?? (before == VacancyStatus.Paused ? "Подбор снова идёт." : null), $"/hr/recruitment/vacancies/{vacancy.Id}");
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Смена статуса вакансии: даты, архив, закрытие откликов, история заявок отдела и аудит. Права проверяет вызывающий.</summary>
+    private async Task ApplyVacancyStatusAsync(RecruitmentContext ctx, Vacancy vacancy, VacancyStatus status, string? comment, CancellationToken ct)
+    {
+        var id = vacancy.Id;
+        if (vacancy.Status == status)
+        {
+            return;
         }
 
         var now = clock.GetUtcNow();
@@ -657,6 +765,8 @@ public sealed partial class RecruitmentService(
             }
         }
 
+        HrStaffHistory.Add(db, HrStaffRequestTypes.Vacancy, vacancy.Id, vacancy.DepartmentId, HrStaffHistory.Status, before.ToString(), status.ToString(),
+            comment, ctx.UserId, now);
         await db.SaveChangesAsync(ct);
         foreach (var candidateId in await db.CandidateApplications.AsNoTracking().Where(a => a.VacancyId == id).Select(a => a.CandidateId).Distinct().ToListAsync(ct))
         {
@@ -668,7 +778,5 @@ public sealed partial class RecruitmentService(
         {
             await AiQuestionsService.RequestAutoAsync(db, clock, vacancy.Id, ct); // открыли без набора вопросов — сделать
         }
-
-        return await VacancyAsync(ctx, id, ct);
     }
 }

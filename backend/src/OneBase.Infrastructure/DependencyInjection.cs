@@ -434,7 +434,16 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Finance.FinanceReportService>();
         services.AddScoped<OneBase.Application.Production.Import.RecipeImportService>();
         services.AddScoped<OneBase.Application.Production.ProductionOrderService>();
+        services.AddScoped<OneBase.Application.Production.ProductionPlanService>();
         services.AddScoped<OneBase.Application.Production.ProductionShiftService>();
+        services.AddScoped<OneBase.Application.Production.ProductionShiftCrewService>();
+        services.AddScoped<OneBase.Application.Production.ProductionNeedService>();
+        services.AddScoped<OneBase.Application.Production.ProductionAlternativeService>();
+        services.AddScoped<OneBase.Application.Production.ProductionOutputCheckService>();
+        services.AddScoped<OneBase.Application.Production.ProductionEvaporationService>();
+        services.AddScoped<OneBase.Application.Production.ProductionWasteService>();
+        services.AddScoped<OneBase.Application.Production.ProductionDashboardService>();
+        services.AddScoped<OneBase.Application.Production.ProductionReminderService>();
         services.AddScoped<OneBase.Application.Production.ProductionAnalyticsService>();
         services.AddScoped<OneBase.Application.Procurement.ProcurementReminderService>();
         services.AddScoped<OneBase.Application.Procurement.ProcurementAnalyticsService>();
@@ -464,6 +473,7 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Hr.HrService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgService>();
         services.AddScoped<OneBase.Application.Hr.HrReplacementService>();
+        services.AddScoped<OneBase.Application.Hr.MyDepartmentService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgVacancyService>();
         if (isolation.AllowOutbound<Hr.HrSyncWorker>("Verifix: синхронизация HR"))
         {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, BadgeCheck, Ban, CheckCircle2, CloudOff, FilePen, History, Loader2, Lock, Plus, Trash2, Undo2 } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Ban, CheckCircle2, CloudOff, FilePen, History, Loader2, Lock, Plus, Trash2, Undo2, UserCog } from "lucide-react";
 import { Sheet } from "@/components/field/Sheet";
 import { PageBody, PageHeader } from "@/components/shell/PageHeader";
 import { ErrorNote } from "@/components/tasks/TaskBadges";
@@ -22,10 +22,16 @@ import {
   type ShiftDetail,
   type ShiftMaterialKind,
 } from "@/lib/production";
+import { evaporationNorm, evaporationRange, signedPoints, type ShiftEvaporation } from "@/lib/production-evaporation";
+import { windowLabel } from "@/lib/production-shifts";
+import { EvaporationBlock } from "./EvaporationBlock";
+import { ShiftWasteBlock } from "./ShiftWasteBlock";
+import { wasteBody, wasteEntryOf, type WasteEntry } from "@/lib/production-waste";
 import { newKey, primary, secondary } from "./ProdKit";
 import { RecipeCalcResult } from "./RecipeCalcResult";
+import { CrewPanel, DowntimePanel, MasterSheet, SummaryPanel } from "./shifts/ShiftOpsPanels";
 
-type StageEntry = { done: boolean; inputKg: string; outputKg: string; moisture: string; reworkKg: string; reason: string };
+type StageEntry = { done: boolean; inputKg: string; outputKg: string; moisture: string; reworkKg: string; reason: string; comment?: string };
 type DefectEntry = { key: string; stageNo: number; defectTypeId: string | null; name: string; kg: string; rework: ReworkStatus };
 type Entry = {
   goodOutput: string;
@@ -35,11 +41,16 @@ type Entry = {
   supervisorId: string;
   comment: string;
   reason: string;
+  /** Открытая смена (этап 3): отходы, кг и отметка «простоев не было». */
+  wasteKg: string;
+  noDowntime: boolean;
   batches: string[];
   stages: Record<number, StageEntry>;
   defects: DefectEntry[];
   /** Материалы: ключ «вид:этап:позиция» → количество в единице склада. */
   materials: Record<string, string>;
+  /** Отходы по категориям цеха (этап 8). */
+  wastes: WasteEntry;
 };
 
 const text = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n).replace(".", ","));
@@ -57,15 +68,18 @@ function fromDetail(d: ShiftDetail): Entry {
     supervisorId: d.supervisorId ?? "",
     comment: d.comment ?? "",
     reason: d.reason ?? "",
+    wasteKg: text(d.ops?.wasteKg),
+    noDowntime: d.ops?.noDowntime ?? false,
     batches: d.batches.map(text),
     stages: Object.fromEntries(
       d.template.map((t) => {
         const s = d.stages.find((x) => x.stageNo === t.no);
-        return [t.no, { done: s?.done ?? false, inputKg: text(s?.inputKg), outputKg: text(s?.outputKg), moisture: text(s?.moisture), reworkKg: text(s?.reworkKg), reason: s?.reason ?? "" }];
+        return [t.no, { done: s?.done ?? false, inputKg: text(s?.inputKg), outputKg: text(s?.outputKg), moisture: text(s?.moisture), reworkKg: text(s?.reworkKg), reason: s?.reason ?? "", comment: s?.comment ?? "" }];
       }),
     ),
     defects: d.defects.map((x) => ({ key: newKey(), stageNo: x.stageNo, defectTypeId: x.defectTypeId, name: x.name ?? "", kg: text(x.quantityKg), rework: x.rework ?? "Forbidden" })),
     materials: Object.fromEntries(d.materials.map((m) => [materialKey(m.kind, m.stageNo, m.itemId), text(m.quantity)])),
+    wastes: wasteEntryOf(d.waste),
   };
 }
 
@@ -80,6 +94,8 @@ function toBody(e: Entry, d: ShiftDetail, version: number) {
     boxes: num(e.boxes),
     comment: e.comment.trim() || null,
     reason: e.reason.trim() || null,
+    wasteKg: num(e.wasteKg ?? ""),
+    noDowntime: e.noDowntime ?? false,
     batches: e.batches.map(num).filter((x): x is number => x !== null && x > 0),
     stages: Object.entries(e.stages).map(([no, s]) => ({
       stageNo: Number(no),
@@ -89,6 +105,7 @@ function toBody(e: Entry, d: ShiftDetail, version: number) {
       moisture: num(s.moisture),
       reworkKg: num(s.reworkKg),
       reason: s.reason.trim() || null,
+      comment: (s.comment ?? "").trim() || null,
     })),
     defects: e.defects.filter((x) => (num(x.kg) ?? 0) > 0).map((x) => ({ stageNo: x.stageNo, defectTypeId: x.defectTypeId, name: x.name || null, quantityKg: num(x.kg), rework: x.rework })),
     materials: Object.entries(e.materials)
@@ -97,6 +114,7 @@ function toBody(e: Entry, d: ShiftDetail, version: number) {
         return { itemId, kind, stageNo: stage ? Number(stage) : null, quantity: num(v) };
       })
       .filter((m) => (m.quantity ?? 0) > 0),
+    ...(d.waste ? { wastes: wasteBody(d.waste, e.wastes ?? {}) } : {}),
     version,
   };
 }
@@ -106,11 +124,15 @@ function toBody(e: Entry, d: ShiftDetail, version: number) {
  * выпечка до и после (выход, потеря, отклонение от нормы; вне допуска — причина), влажность, брак по видам и переработка, брак и взвешивание
  * материалов, отметка «этап заполнен». Ввод сохраняется сам (через секунду после правки) и копией в браузере — обновление страницы его не
  * теряет. Справа — чего не хватает для закрытия и расчёт по результатам. Утверждённая смена — только просмотр; исправления — корректировкой.
+ * Смена, открытая с составом (этап 3): сводка (план и факт, брак, отходы, испарение, простои, явка, сырьё), состав и явка, простои, отходы,
+ * комментарий мастера; закрывает её мастер или начальник производства, после закрытия сводка зафиксирована.
  */
-export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named[] }) {
+export function ShiftView({ shift, people, evaporation = null }: { shift: ShiftDetail; people: Named[]; evaporation?: ShiftEvaporation | null }) {
   const t = useT();
   const router = useRouter();
   const editable = shift.can.edit;
+  // Массы выпечки (испарение) вносят оператор, начальник производства или мастер с правом «ввод испарения» (этап 7).
+  const bakeLocked = !!evaporation && !evaporation.can.enter;
   const storageKey = `onebase:shift:${shift.id}`;
   const [entry, setEntry] = useState<Entry>(() => fromDetail(shift));
   const [server, setServer] = useState(shift);
@@ -119,6 +141,7 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
   const [restored, setRestored] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"return" | "cancel" | null>(null);
+  const [masterOpen, setMasterOpen] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const version = useRef(shift.version);
@@ -126,6 +149,12 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
   const timer = useRef<number | null>(null);
   const inFlight = useRef<Promise<boolean> | null>(null);
   latest.current = entry;
+
+  // Обновление страницы с сервера (закрытие, возврат, мастер): свежие проверки, состав и сводка.
+  useEffect(() => {
+    setServer(shift);
+    if (!inFlight.current) version.current = shift.version;
+  }, [shift]);
 
   // Несохранённое в браузере с той же версией смены — восстановить (обновление страницы, обрыв связи).
   useEffect(() => {
@@ -171,6 +200,15 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
     return run;
   }, [shift, storageKey]);
 
+  /** Состав, простои, мастер — отдельные запросы: после них — свежая смена (мастер меняет версию смены). */
+  const refresh = useCallback(async () => {
+    const fresh = await bff<ShiftDetail>(`production/shifts/${shift.id}`);
+    if (inFlight.current) await inFlight.current;
+    version.current = fresh.version;
+    setServer(fresh);
+    router.refresh();
+  }, [shift.id, router]);
+
   const change = (patch: (e: Entry) => Entry) => {
     if (!editable || state === "conflict") return;
     setEntry((e) => {
@@ -214,6 +252,9 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
   const batchTotal = entry.batches.reduce((sum, b) => sum + (num(b) ?? 0), 0);
   // Единицы склада — коды справочника («кг», «шт»): на узбекском показываются переводом, если он есть.
   const unit = t(shift.outputUnit);
+  const ops = server.ops ?? null;
+  // Открытую с составом смену закрывает только её мастер или начальник производства (canCrew), прежнюю — оператор.
+  const closer = editable && (!ops || ops.canCrew);
 
   const status = (
     <span className="inline-flex items-center gap-1.5 text-xs text-ink-3" aria-live="polite">
@@ -253,7 +294,7 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
           <Undo2 className="size-4" aria-hidden /> {t("Вернуть на ввод")}
         </button>
       )}
-      {editable && (
+      {closer && (
         <button type="button" onClick={() => void act("close")} disabled={busy || server.problems.length > 0 || state === "conflict"} className={primary}>
           {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Lock className="size-4" aria-hidden />} {t("Закрыть смену")}
         </button>
@@ -273,7 +314,8 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-2">
             <span>
-              {dayRu(shift.shiftDate)} · {t("смена {n}", { n: shift.shiftNo })} · {shift.operatorName}
+              {dayRu(shift.shiftDate)} · {t("смена {n}", { n: shift.shiftNo })}
+              {ops ? ` · ${windowLabel(ops.startsAt, ops.endsAt)} · ${t("мастер: {name}", { name: server.supervisorName ?? "—" })}` : ` · ${shift.operatorName}`}
             </span>
             <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-semibold ${shiftStatusTone[shift.status]}`}>{t(shiftStatusLabel[shift.status])}</span>
             {editable && status}
@@ -312,8 +354,15 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
             </p>
           )}
           <ErrorNote text={error} />
+          {ops && <SummaryPanel ops={ops} />}
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="min-w-0 space-y-4">
+            {ops && <CrewPanel shiftId={shift.id} ops={ops} onChanged={refresh} />}
+            {ops && (
+              <DowntimePanel shiftId={shift.id} ops={ops} noDowntime={entry.noDowntime ?? false} onNoDowntime={(v) => change((x) => ({ ...x, noDowntime: v }))} onChanged={refresh}
+                editable={editable && state !== "conflict"} />
+            )}
             <fieldset disabled={!editable || state === "conflict"} className="min-w-0 space-y-4">
               <section className="rounded-2xl border border-line bg-surface p-4">
                 <h2 className="mb-3 text-base font-semibold text-ink">{t("Итог смены")}</h2>
@@ -340,18 +389,29 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
                   </label>
                 </div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <label className="block">
-                    <span className={mini}>{t("Начальник смены")}</span>
-                    <select value={entry.supervisorId} onChange={(e) => change((x) => ({ ...x, supervisorId: e.target.value }))} className={big}>
-                      <option value="">{t("Не выбран")}</option>
-                      {shift.supervisorId && !people.some((p) => p.id === shift.supervisorId) && <option value={shift.supervisorId}>{shift.supervisorName}</option>}
-                      {people.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {ops ? (
+                    !shift.waste && (
+                    <label className="block">
+                      <span className={mini}>{t("Отходы смены, кг")}</span>
+                      <input value={entry.wasteKg ?? ""} onChange={(e) => change((x) => ({ ...x, wasteKg: e.target.value }))} inputMode="decimal" placeholder="0"
+                        className={`${big} text-right tabular-nums`} />
+                      <span className="mt-1 block text-xs text-ink-3">{t("Ноль — если отходов не было.")}</span>
+                    </label>
+                    )
+                  ) : (
+                    <label className="block">
+                      <span className={mini}>{t("Начальник смены")}</span>
+                      <select value={entry.supervisorId} onChange={(e) => change((x) => ({ ...x, supervisorId: e.target.value }))} className={big}>
+                        <option value="">{t("Не выбран")}</option>
+                        {shift.supervisorId && !people.some((p) => p.id === shift.supervisorId) && <option value={shift.supervisorId}>{shift.supervisorName}</option>}
+                        {people.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <p className="self-end pb-2 text-xs text-ink-3">
                     {t("Задание {n}: план {q}", { n: shift.orderNumber, q: `${quantity(shift.plannedQty)} ${unit}` })} ·{" "}
                     <Link href={`/production/orders/${shift.orderId}`} className="text-accent-strong hover:underline">
@@ -427,34 +487,51 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
                         <div className="grid grid-cols-2 gap-3 sm:max-w-md">
                           <label className="block">
                             <span className={mini}>{t("До выпечки, кг")}</span>
-                            <input value={s.inputKg} onChange={(e) => setStage(info.no, { inputKg: e.target.value })} inputMode="decimal" className={`${big} text-right tabular-nums`} />
+                            <input value={s.inputKg} onChange={(e) => setStage(info.no, { inputKg: e.target.value })} disabled={bakeLocked} inputMode="decimal"
+                              className={`${big} text-right tabular-nums`} />
                           </label>
                           <label className="block">
                             <span className={mini}>{t("После выпечки, кг")}</span>
-                            <input value={s.outputKg} onChange={(e) => setStage(info.no, { outputKg: e.target.value })} inputMode="decimal" className={`${big} text-right tabular-nums`} />
+                            <input value={s.outputKg} onChange={(e) => setStage(info.no, { outputKg: e.target.value })} disabled={bakeLocked} inputMode="decimal"
+                              className={`${big} text-right tabular-nums`} />
                           </label>
                         </div>
-                        {bake && (
-                          <p className={`mt-2 text-sm tabular-nums ${bake.outOfRange ? "font-medium text-bad" : "text-ink-2"}`}>
-                            {t("Выход {y} % (норма {n} %{range}) · потеря {kg} кг ({p} %)", {
-                              y: quantity(bake.yieldPercent),
-                              n: quantity(info.yieldPercent),
-                              range: info.yieldMinPercent !== null || info.yieldMaxPercent !== null ? `, ${quantity(info.yieldMinPercent ?? 0)}–${quantity(info.yieldMaxPercent ?? 0)}` : "",
-                              kg: quantity(bake.lossKg),
-                              p: quantity(bake.lossPercent),
-                            })}
-                            {bake.outOfRange && (
-                              <span className="ml-1 inline-flex items-center gap-1">
-                                <AlertTriangle className="size-3.5" aria-hidden /> {t("вне допуска")}
-                              </span>
-                            )}
-                          </p>
-                        )}
+                        {bake && (() => {
+                          const norm = evaporationNorm(info.yieldPercent, info.yieldMinPercent, info.yieldMaxPercent);
+                          const range = evaporationRange(norm.min, norm.max);
+                          return (
+                            <p className={`mt-2 text-sm tabular-nums ${bake.outOfRange ? "font-medium text-bad" : "text-ink-2"}`}>
+                              {t("Испарение {p} % ({kg} кг) — норма {n} %{range}, отклонение {d} п.п. · выход {y} %", {
+                                p: quantity(bake.lossPercent),
+                                kg: quantity(bake.lossKg),
+                                n: quantity(norm.percent),
+                                range: range ? ` (${t(range.text, range.vars)})` : "",
+                                d: signedPoints(bake.lossPercent - norm.percent),
+                                y: quantity(bake.yieldPercent),
+                              })}
+                              {bake.outOfRange && (
+                                <span className="ml-1 inline-flex items-center gap-1">
+                                  <AlertTriangle className="size-3.5" aria-hidden /> {t("вне допуска")}
+                                </span>
+                              )}
+                            </p>
+                          );
+                        })()}
                         {(bake?.outOfRange || s.reason) && (
                           <label className="mt-2 block">
                             <span className={mini}>{t("Причина отклонения")}</span>
-                            <input value={s.reason} onChange={(e) => setStage(info.no, { reason: e.target.value })} maxLength={1000} placeholder={t("Например: пересушили, печь перегрелась")} className={big} />
+                            <input value={s.reason} onChange={(e) => setStage(info.no, { reason: e.target.value })} disabled={bakeLocked} maxLength={1000}
+                              placeholder={t("Например: пересушили, печь перегрелась")} className={big} />
                           </label>
+                        )}
+                        <label className="mt-2 block">
+                          <span className={mini}>{t("Комментарий к выпечке")}</span>
+                          <input value={s.comment ?? ""} onChange={(e) => setStage(info.no, { comment: e.target.value })} maxLength={1000} className={big} />
+                        </label>
+                        {editable && bakeLocked && (
+                          <p className="mt-2 text-xs text-ink-3">
+                            {t("Массу до и после выпечки вносят оператор, начальник производства или мастер смены с правом «Производство: ввод испарения».")}
+                          </p>
                         )}
                       </div>
                     )}
@@ -579,14 +656,21 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
                 </section>
               )}
 
+              {shift.waste && (
+                <ShiftWasteBlock view={shift.waste} entry={entry.wastes ?? {}} goodOutput={num(entry.goodOutput)} draft={shift.status === "Draft"}
+                  onChange={(id, patch) => change((x) => ({ ...x, wastes: { ...x.wastes, [id]: { ...(x.wastes?.[id] ?? { qty: "", reason: "" }), ...patch } } }))} />
+              )}
+
               <section className="rounded-2xl border border-line bg-surface p-4">
                 <label className="block">
-                  <span className={mini}>{t("Комментарий к смене")}</span>
+                  <span className={mini}>{ops ? t("Комментарий мастера") : t("Комментарий к смене")}</span>
                   <textarea value={entry.comment} onChange={(e) => change((x) => ({ ...x, comment: e.target.value }))} maxLength={2000} rows={3}
                     className="w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-base text-ink focus:border-accent focus:outline-none disabled:opacity-70" />
                 </label>
               </section>
             </fieldset>
+            {evaporation && <EvaporationBlock data={evaporation} draft={shift.status === "Draft"} stages={entry.stages} />}
+            </div>
 
             <div className="space-y-4">
               {editable && (
@@ -610,6 +694,23 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
                   <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Задание")}</dt><dd><Link href={`/production/orders/${shift.orderId}`} className="text-accent-strong hover:underline">{shift.orderNumber}</Link></dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Рецептура")}</dt><dd className="text-right"><Link href={`/production/recipes/${shift.recipeId}`} className="text-accent-strong hover:underline">{shift.recipeCode} v{shift.recipeVersion}</Link></dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Цех")}</dt><dd className="text-right text-ink">{shift.departmentName}</dd></div>
+                  {ops && (
+                    <>
+                      <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Время смены")}</dt><dd className="text-right tabular-nums text-ink">{windowLabel(ops.startsAt, ops.endsAt)}</dd></div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-ink-3">{t("Мастер смены")}</dt>
+                        <dd className="text-right text-ink">
+                          {server.supervisorName ?? "—"}
+                          {ops.canMaster && (
+                            <button type="button" onClick={() => setMasterOpen(true)} className="mt-0.5 flex items-center gap-1 text-xs text-accent-strong hover:underline">
+                              <UserCog className="size-3.5" aria-hidden /> {t("Сменить мастера")}
+                            </button>
+                          )}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Открыта")}</dt><dd className="text-right text-ink">{stampRu(ops.openedAt)}<span className="block text-xs text-ink-3">{ops.openedByName}</span></dd></div>
+                    </>
+                  )}
                   {shift.closedAt && <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Закрыта")}</dt><dd className="text-right text-ink">{stampRu(shift.closedAt)}<span className="block text-xs text-ink-3">{shift.closedByName}</span></dd></div>}
                   {shift.approvedAt && <div className="flex justify-between gap-2"><dt className="text-ink-3">{t("Утверждена")}</dt><dd className="text-right text-ink">{stampRu(shift.approvedAt)}<span className="block text-xs text-ink-3">{shift.approvedByName}</span></dd></div>}
                 </dl>
@@ -644,6 +745,9 @@ export function ShiftView({ shift, people }: { shift: ShiftDetail; people: Named
         </div>
       </PageBody>
 
+      {ops?.canMaster && (
+        <MasterSheet open={masterOpen} onClose={() => setMasterOpen(false)} shiftId={shift.id} ops={ops} date={shift.shiftDate} currentId={server.supervisorId} onChanged={refresh} />
+      )}
       <Sheet
         open={dialog !== null}
         onClose={() => setDialog(null)}

@@ -303,6 +303,15 @@ public class RecipeImportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
     private static readonly string[] Master = [Permissions.ProcurementRequest, Permissions.ProductionRead, Permissions.ProductionManage];
     private static readonly string[] Operator = [Permissions.ProcurementRequest, Permissions.ProductionRead, Permissions.ProductionOperate];
     private static readonly string[] Keeper = [Permissions.ProcurementRequest, Permissions.ProcurementWarehouse];
+    private static readonly string[] Controller = [Permissions.ProcurementRequest, Permissions.QualityCheck];
+
+    /// <summary>Проверка готовой продукции (этап 6Б): контролёр отмечает все пункты «соответствует» и одобряет — выход можно приходовать.</summary>
+    private async Task ApproveOutputAsync(Org org, Guid order)
+    {
+        var view = await As(org.Technologist, Controller, (sp, c) => sp.GetRequiredService<ProductionOutputCheckService>().OrderAsync(c, order, default));
+        await Do(org.Technologist, Controller, (sp, c) => sp.GetRequiredService<ProductionOutputCheckService>().SaveAsync(c, view.Rounds[0].Id,
+            new OutputCheckInput(true, null, true, 500, null, true, null, true, null, true, view.Rounds[0].Quantity, null, null, "approve"), default));
+    }
 
     private sealed record Org(string S, Department Shop, User Technologist, User Chief, User Master, User Operator, User Keeper, Guid Raw, Guid Central);
 
@@ -573,6 +582,7 @@ public class RecipeImportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
         var nearBatch = holding.Single().BatchId!.Value;
         await Do(org.Keeper, Keeper, (sp, c) => Orders(sp).ReturnAsync(c, glazeOrder, new([new(sugar, 1, nearBatch)]), default));
         await Do(org.Master, Master, (sp, c) => Orders(sp).CompleteAsync(c, glazeOrder, new ProductionCompleteInput(198), default));
+        await ApproveOutputAsync(org, glazeOrder);
         await Do(org.Keeper, Keeper, (sp, c) => Orders(sp).ReceiveOutputAsync(c, glazeOrder, default));
 
         // Печенье 500 кг: глазурь 150 кг — со склада, как сырьё; сахара и масла глазури в задании печенья нет (только свой сахар 50).

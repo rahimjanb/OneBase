@@ -23,6 +23,8 @@ import {
   type Requirement,
 } from "@/lib/production";
 import { Fact, RecipeStatusPill, card, field, primary, secondary } from "./ProdKit";
+import type { RecipeAlternativesView } from "@/lib/production-alternatives";
+import { RecipeAlternatives } from "./RecipeAlternatives";
 import { RecipeCalcResult } from "./RecipeCalcResult";
 import { RecipePhotoBlock } from "./RecipePhoto";
 import { RecipeChain } from "./RecipeChain";
@@ -31,11 +33,21 @@ type Dialog = "submit" | "approve" | "return" | "archive" | null;
 
 /**
  * Технологическая карта (версия рецептуры): схема цепочки с массами на выход рецептуры, состав по этапам (норма, потери, на выход), виды
- * брака, расчёт на нужное количество (замесы, этапы, компоненты, склад), сведения карты, версии со сравнением, история. Технолог правит
+ * брака, альтернативное сырьё, расчёт на нужное количество (замесы, этапы, компоненты, склад), сведения карты, версии со сравнением, история. Технолог правит
  * черновик и отправляет на утверждение; другой технолог или начальник производства утверждает или возвращает с причиной; утверждённую —
  * новая версия или архив; производство создаёт по утверждённой задание.
  */
-export function RecipeDetailView({ recipe, warehouses, base }: { recipe: RecipeDetail; warehouses: Warehouse[]; base: CalcResult | null }) {
+export function RecipeDetailView({
+  recipe,
+  warehouses,
+  base,
+  alternatives = null,
+}: {
+  recipe: RecipeDetail;
+  warehouses: Warehouse[];
+  base: CalcResult | null;
+  alternatives?: RecipeAlternativesView | null;
+}) {
   const t = useT();
   const router = useRouter();
   const can = recipe.can;
@@ -307,6 +319,8 @@ export function RecipeDetailView({ recipe, warehouses, base }: { recipe: RecipeD
                   </div>
                 )}
               </section>
+
+              {alternatives && (alternatives.items.length > 0 || alternatives.canEdit) && <RecipeAlternatives recipeId={recipe.id} data={alternatives} />}
 
               {staged && (
                 <section className={card} aria-labelledby="rc-defects">

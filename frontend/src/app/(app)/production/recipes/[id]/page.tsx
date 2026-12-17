@@ -4,6 +4,7 @@ import { RecipeDetailView } from "@/components/production/RecipeDetailView";
 import { getT } from "@/i18n/server";
 import type { WarehousesView } from "@/lib/procurement";
 import type { RecipeDetail, Requirement } from "@/lib/production";
+import type { RecipeAlternativesView } from "@/lib/production-alternatives";
 import { apiGetOrNull, apiTry } from "@/lib/server-api";
 
 export async function generateMetadata() {
@@ -11,7 +12,7 @@ export async function generateMetadata() {
   return { title: t("Техкарта · OneBase") };
 }
 
-/** Технологическая карта (версия рецептуры): цепочка с массами на выход рецептуры, состав по этапам, брак, расчёт, версии, история. */
+/** Технологическая карта (версия рецептуры): цепочка с массами на выход рецептуры, состав по этапам, альтернативное сырьё, брак, расчёт, версии, история. */
 export default async function RecipePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const path = `/production/recipes/${id}`;
@@ -19,11 +20,12 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
   const recipe = await apiGetOrNull<RecipeDetail>(`/api/production/recipes/${id}`, path);
   if (!recipe) notFound();
   // Расчёт на выход рецептуры — для схемы цепочки и колонки «на 1 000 кг»; карта с ошибками не считается.
-  const [stores, base] = await Promise.all([
+  const [stores, base, alternatives] = await Promise.all([
     apiTry<WarehousesView>("/api/procurement/warehouses"),
     recipe.lines.length > 0 && recipe.problems.length === 0
       ? apiTry<Requirement>(`/api/production/recipes/${id}/requirement?quantity=${recipe.outputQuantity}`)
       : Promise.resolve(null),
+    apiTry<RecipeAlternativesView>(`/api/production/recipes/${id}/alternatives`),
   ]);
-  return <RecipeDetailView recipe={recipe} warehouses={stores?.warehouses ?? []} base={base?.calculation ?? null} />;
+  return <RecipeDetailView recipe={recipe} warehouses={stores?.warehouses ?? []} base={base?.calculation ?? null} alternatives={alternatives} />;
 }

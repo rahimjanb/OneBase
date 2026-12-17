@@ -52,6 +52,8 @@ export type HiringRequest = {
   /** manager — выдвинул руководитель, system — предложение OneBase (план ТП ниже 30% три месяца), подтвердил HR; org — по вакансии оргструктуры. */
   source?: "manager" | "system" | "org" | null;
   vacancyStatus?: string | null;
+  /** Комментарий руководителя (заявки из «Моего отдела»). */
+  managerComment?: string | null;
 };
 
 export type HiringRequestInput = {
@@ -63,6 +65,8 @@ export type HiringRequestInput = {
   salaryFrom: number | null;
   salaryTo: number | null;
   desiredStart: string | null;
+  /** Комментарий руководителя — HR видит его рядом с причиной. */
+  managerComment?: string | null;
 };
 
 export type VacancyStatus = "Draft" | "Open" | "Paused" | "Closed";

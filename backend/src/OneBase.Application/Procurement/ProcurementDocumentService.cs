@@ -22,7 +22,7 @@ public sealed class ProcurementDocumentService(IAppDbContext db)
     /// финансами), протокол итогов тендера; сертификат качества, декларация соответствия, протокол испытаний, спецификация; прочее.
     /// </summary>
     private static readonly HashSet<string> Kinds =
-        ["contract", "offer", "invoice", "waybill", "act", "payment", "protocol", "certificate", "declaration", "lab_report", "specification", "other"];
+        ["contract", "offer", "invoice", "waybill", "act", "payment", "protocol", "certificate", "declaration", "lab_report", "specification", "photo", "other"];
 
     public async Task<List<ProcurementDocumentView>> ListAsync(ProcurementContext ctx, string ownerType, Guid ownerId, CancellationToken ct)
     {
@@ -38,7 +38,9 @@ public sealed class ProcurementDocumentService(IAppDbContext db)
     {
         await RequireViewAsync(ctx, ownerType, ownerId, ct);
         var quality = ownerType is ProcurementQualityService.BatchDoc or ProcurementQualityService.CheckDoc;
-        if (!(ctx.Manages || (ownerType is ProcurementOrderRules.OrderDoc or ProcurementOrderRules.ReceiptDoc && ctx.Warehouse)
+        // Фото и протоколы проверки готовой продукции прикладывает контроль качества.
+        var output = ownerType == Production.ProductionOutputCheckService.Doc && Production.ProductionOutputCheckService.Checks(ctx);
+        if (!(ctx.Manages || output || (ownerType is ProcurementOrderRules.OrderDoc or ProcurementOrderRules.ReceiptDoc && ctx.Warehouse)
               || (quality && (ctx.Warehouse || ctx.Quality || ctx.DecidesQuality))))
         {
             throw new FieldForbiddenException("Документы прикрепляет снабжение (к заказу и приёмке — и кладовщик, к партии и проверке качества — кладовщик и лаборатория).");
@@ -206,6 +208,18 @@ public sealed class ProcurementDocumentService(IAppDbContext db)
                 if (!ctx.SeesQuality)
                 {
                     throw new FieldForbiddenException("Документы проверки качества видят лаборатория, кладовщик, снабжение и директор.");
+                }
+
+                break;
+            case Production.ProductionOutputCheckService.Doc:
+                if (await db.ProductionOutputChecks.AsNoTracking().Where(c => c.Id == ownerId).Select(c => c.Order).FirstOrDefaultAsync(ct) is not { } order)
+                {
+                    throw new FieldNotFoundException("Проверка готовой продукции не найдена.");
+                }
+
+                if (!Production.ProductionOutputCheckService.Checks(ctx))
+                {
+                    await Production.ProductionOrderService.RequireOrderViewAsync(db, ctx, order, ct);
                 }
 
                 break;

@@ -46,6 +46,18 @@ public static class SystemRoles
     /// <summary>Роль отдела «Производство».</summary>
     public const string ProductionRole = "Производство";
 
+    /// <summary>Начальник производства: утверждает недельный план цехов (право «План производства»), задания на выпуск и смены.</summary>
+    public const string ProductionHeadRole = "Начальник производства";
+
+    /// <summary>
+    /// Мастер смены: план своего цеха, открытие и ведение своих смен, испарение. Цех задаётся в «Настройки → Отделы → Производство → Цехи» (мастер цеха):
+    /// без цеха роль данных производства не открывает, с цехом — только его.
+    /// </summary>
+    public const string ShiftMasterRole = "Мастер смены";
+
+    /// <summary>Работник производства: свои смены (где он в составе) и план своего цеха — только просмотр.</summary>
+    public const string ProductionWorkerRole = "Работник производства";
+
     /// <summary>
     /// Аналитик закупок: создаёт заявки на закупку сырья и согласует их на шаге «аналитик» (маршрут сырья — «Настройки → Отделы → Снабжение»);
     /// видит все отправленные заявки, склад и производство — для оценки потребности. Отдел — в карточке пользователя.
@@ -96,12 +108,14 @@ public static class SystemRoles
             [Permissions.HrRead, Permissions.HrRecruitmentRead, Permissions.HrRecruitmentManage, .. Employee]),
         new(ProductionRole, "Сотрудник производства: задания на выпуск (создать, выпустить, закрыть), рецептуры и расход сырья — просмотр; остатки и продажи товаров (раздел «Продажи»), консультант, файлы.", "production",
             [Permissions.SalesRead, Permissions.SalesExport, Permissions.ProductionRead, Permissions.ProductionManage, .. Employee]),
+        new(ProductionHeadRole, "Начальник производства: недельный и дневной план цехов (составить, утвердить, корректировать), предложения мастеров, задания на выпуск и смены; рецептуры и расход сырья — просмотр; консультант, файлы.", "production",
+            [Permissions.SalesRead, Permissions.SalesExport, Permissions.ProductionRead, Permissions.ProductionManage, Permissions.ProductionPlan, .. Employee]),
         new("Снабжение", "Сотрудник снабжения: все заявки на закупку и их обработка, остатки и продажи товаров (раздел «Продажи»), консультант, файлы.", "supply",
             [Permissions.SalesRead, Permissions.SalesExport, Permissions.ProcurementRead, Permissions.ProcurementManage, .. Employee]),
         new("Маркетинг", "Сотрудник маркетинга: продажи, ассортимент и клиенты (раздел «Продажи»), консультант, файлы.", "marketing", [Permissions.SalesRead, Permissions.SalesExport, .. Employee]),
         new(WarehouseRole, "Склад снабжения: каталог, остатки, приход, выдача отделам и по заявкам, списание, инвентаризация; консультант, файлы.", null,
             [Permissions.ProcurementWarehouse, .. Employee]),
-        new(LabRole, "Контроль качества сырья: проверка документов и показателей партий, пробы, спецификации материалов; склад и партии — просмотр; консультант, файлы.", null,
+        new(LabRole, "Контроль качества: сырьё (документы и показатели партий, пробы, спецификации материалов) и готовая продукция после производства (внешний вид, вес, качество, соответствие карте, объём, фото; одобрить, на доработку, отклонить); склад, партии и задания на выпуск — просмотр; консультант, файлы.", null,
             [Permissions.QualityCheck, .. Employee]),
         new(AnalystRole, "Закупка сырья: заявки на сырьё и их согласование на шаге «аналитик»; все заявки, склад и производство — просмотр; консультант, файлы.", null,
             [Permissions.ProcurementRead, Permissions.ProductionRead, .. Employee]),
@@ -109,6 +123,12 @@ public static class SystemRoles
             [Permissions.ProductionRecipes, Permissions.ProductionRead, .. Employee]),
         new(OperatorRole, "Ввод сменных отчётов производства: фактические замесы, выпечка, брак по этапам, упаковка, закрытие смены; рецептуры и задания — просмотр; консультант, файлы.", null,
             [Permissions.ProductionOperate, Permissions.ProductionRead, .. Employee]),
+        new(ShiftMasterRole, "Мастер смены: план своего цеха (просмотр, деление дня по сменам, предложения изменений), открытие смены с составом и явкой, ввод и закрытие своих смен, "
+                             + "испарение, отходы и простои смены; задания своего цеха — просмотр. Цех — «Настройки → Отделы → Производство → Цехи»; консультант, файлы.", null,
+            [Permissions.ProductionEvaporation, .. Employee]),
+        new(ProductionWorkerRole, "Работник производства: свои смены (где он в составе) и план и смены своего цеха (цех — «Настройки → Отделы → Производство → Цехи») — только просмотр; "
+                                  + "свои задачи, консультант, файлы.", null,
+            Employee),
         new(SalesRm, "Региональный менеджер: раздел «Продажи» по своим регионам (выбираются в окне пользователя) — СВР, ТП, магазины, продажи, планы и KPI; консультант, файлы.",
             "sales", [Permissions.SalesRead, .. Employee]),
         new(SalesSupervisor, "Супервайзер продаж: раздел «Продажи» по своим регионам (выбираются в окне пользователя) — ТП региона, магазины, продажи, планы и KPI; консультант, файлы.",
@@ -216,7 +236,7 @@ public static class SystemRoles
         [Permissions.ProcurementManage] = "Снабжение: обработка заявок",
         [Permissions.ProcurementSettings] = "Заявки: категории и правила закупок",
         [Permissions.ProcurementWarehouse] = "Склад снабжения: остатки, приход, выдача, списание",
-        [Permissions.QualityCheck] = "Качество сырья: проверки партий и спецификации",
+        [Permissions.QualityCheck] = "Качество: проверки партий сырья, спецификации и проверка готовой продукции",
         [Permissions.ProductionRead] = "Производство: рецептуры, задания и расход — просмотр",
         [Permissions.ProductionManage] = "Производство: задания на выпуск",
         [Permissions.ProductionRecipes] = "Производство: рецептуры",
@@ -227,5 +247,9 @@ public static class SystemRoles
         [Permissions.ProductionOperate] = "Производство: ввод смены",
         [Permissions.AnalytikUse] = "Аналитик: панель, AI-аналитик, прогнозы и отчёты",
         [Permissions.AnalytikManage] = "Аналитик: каталог базы и журнал запросов",
+        [Permissions.ProductionPlan] = "Производство: план производства (начальник производства)",
+        [Permissions.ProductionEvaporation] = "Производство: ввод испарения мастером смены",
+        [Permissions.ProductionEvaporationConfirm] = "Производство: подтверждение испарения (уполномоченный технолог)",
+        [Permissions.ProductionWasteNorms] = "Производство: нормативы отходов цехов",
     };
 }

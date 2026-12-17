@@ -327,6 +327,11 @@ function RequestPanel({ request, data, onClose, onChanged }: { request: HiringRe
             {request.source === "system" ? t("Предложение OneBase · подтвердил {name}", { name: request.createdBy ?? "HR" }) : t("Выдвинул руководитель: {name}", { name: request.createdBy ?? "—" })}
           </span>
           {request.reason && <span className="text-ink">{request.reason}</span>}
+          {request.managerComment && (
+            <span className="text-ink-2">
+              {t("Комментарий руководителя")}: {request.managerComment}
+            </span>
+          )}
           {request.replacedLinkoUserId && (
             <Link href={`/sales/agents/${request.replacedLinkoUserId}`} className="inline-flex w-fit items-center gap-1 text-accent-strong hover:underline">
               <ExternalLink aria-hidden className="size-3.5" />

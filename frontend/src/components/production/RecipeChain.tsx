@@ -5,6 +5,7 @@ import { ArrowDown, ArrowRight, PackageCheck, Wheat } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { quantity } from "@/lib/procurement";
 import { stageFlow, stageKindLabel, type CalcResult, type RecipeDetail } from "@/lib/production";
+import { evaporationNorm, evaporationRange } from "@/lib/production-evaporation";
 
 function Row({ label, value, note, tone = "text-ink" }: { label: string; value: string; note?: string; tone?: string }) {
   return (
@@ -73,6 +74,13 @@ export function RecipeChain({ recipe, calc }: { recipe: RecipeDetail; calc: Calc
                     flow && <Row label={t("Вход")} value={kg(flow.inKg)} note={flow.addedKg > 0 ? t("в т. ч. компоненты {kg}", { kg: kg(flow.addedKg) }) : undefined} />
                   )}
                   <Row label={t("Выход")} value={`${quantity(s.yieldPercent)} %`} />
+                  {s.kind === "Baking" &&
+                    (() => {
+                      // Норматив испарения (этап 7): 100 % − выход выпечки; допуск — из допуска выхода.
+                      const norm = evaporationNorm(s.yieldPercent, s.yieldMinPercent, s.yieldMaxPercent);
+                      const range = evaporationRange(norm.min, norm.max);
+                      return <Row label={t("Испарение")} value={`${quantity(norm.percent)} %`} note={range ? t(range.text, range.vars) : undefined} />;
+                    })()}
                   {flow && flow.lossKg > 0 && <Row label={t("Потери")} value={kg(flow.lossKg)} tone="text-warn" />}
                   <Row
                     label={t("Брак")}

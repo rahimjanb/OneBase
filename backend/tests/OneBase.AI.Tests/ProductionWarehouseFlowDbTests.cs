@@ -23,6 +23,15 @@ public class ProductionWarehouseFlowDbTests(DataManagerDb fixture) : IClassFixtu
     private static readonly string[] Master = [Permissions.ProcurementRequest, Permissions.ProductionRead, Permissions.ProductionManage];
     private static readonly string[] Operator = [Permissions.ProcurementRequest, Permissions.ProductionRead, Permissions.ProductionOperate];
     private static readonly string[] Keeper = [Permissions.ProcurementRequest, Permissions.ProcurementWarehouse];
+    private static readonly string[] Controller = [Permissions.ProcurementRequest, Permissions.QualityCheck];
+
+    /// <summary>Проверка готовой продукции (этап 6Б): контролёр отмечает все пункты «соответствует» и одобряет — выход можно приходовать.</summary>
+    private async Task ApproveOutputAsync(Org org, Guid order)
+    {
+        var view = await As(org.Technologist, Controller, (sp, c) => sp.GetRequiredService<ProductionOutputCheckService>().OrderAsync(c, order, default));
+        await Do(org.Technologist, Controller, (sp, c) => sp.GetRequiredService<ProductionOutputCheckService>().SaveAsync(c, view.Rounds[0].Id,
+            new OutputCheckInput(true, null, true, 500, null, true, null, true, null, true, view.Rounds[0].Quantity, null, null, "approve"), default));
+    }
 
     private sealed record Org(string S, Department Shop, User Technologist, User Chief, User Master, User Operator, User Keeper, Guid Raw, Guid Central);
 
@@ -120,6 +129,10 @@ public class ProductionWarehouseFlowDbTests(DataManagerDb fixture) : IClassFixtu
         // Цена партии: сахар 120 × 10 000 + какао 80 × 40 000 = 4 400 000 ÷ 195 кг = 22 564,10 за кг.
         await Do(org.Master, Master, (sp, c) => Orders(sp).CompleteAsync(c, fillOrder, new ProductionCompleteInput(195), default));
         await Assert.ThrowsAsync<FieldForbiddenException>(() => As(org.Master, Master, (sp, c) => Orders(sp).ReceiveOutputAsync(c, fillOrder, default)));
+        // До одобрения проверки готовой продукции выход не приходуется.
+        Assert.False((await As(org.Keeper, Keeper, (sp, c) => Orders(sp).GetAsync(c, fillOrder, default))).Can.Receive);
+        await Assert.ThrowsAsync<FieldConflictException>(() => As(org.Keeper, Keeper, (sp, c) => Orders(sp).ReceiveOutputAsync(c, fillOrder, default)));
+        await ApproveOutputAsync(org, fillOrder);
         Assert.True((await As(org.Keeper, Keeper, (sp, c) => Orders(sp).GetAsync(c, fillOrder, default))).Can.Receive);
         var receipt = await As(org.Keeper, Keeper, (sp, c) => Orders(sp).ReceiveOutputAsync(c, fillOrder, default));
         Assert.StartsWith("PRC-", receipt.Number);

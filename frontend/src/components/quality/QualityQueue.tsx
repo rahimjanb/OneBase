@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { activeWarehouses, batchQualityLabel, batchQualityTone, dateRu, qualityCheckStatusLabel, qualityControlLabel, quantity, stampRu, type Page, type Warehouse } from "@/lib/procurement";
-import { waitingTone, type QualityCheckRow, type QualityNav } from "@/lib/quality";
+import { rawQualityStatus, waitingTone, type QualityCheckRow, type QualityNav } from "@/lib/quality";
 
 const field =
   "h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20";
@@ -21,7 +21,13 @@ export function CheckStatus({ row }: { row: Pick<QualityCheckRow, "status" | "de
     return <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${batchQualityTone[row.decision]}`}>{t(label)}</span>;
   }
   const tone = row.status === "Decision" ? "bg-accent-soft text-accent-strong" : row.status === "Cancelled" ? "bg-muted text-ink-3" : "bg-warn-soft text-warn";
-  return <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>{t(qualityCheckStatusLabel[row.status])}</span>;
+  // Статус словами ТЗ («ожидает проверки», «проверяется») и шаг проверки.
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>{t(rawQualityStatus(row))}</span>
+      {row.status !== "Cancelled" && <span className="text-[11px] text-ink-3">{t(qualityCheckStatusLabel[row.status])}</span>}
+    </span>
+  );
 }
 
 /**

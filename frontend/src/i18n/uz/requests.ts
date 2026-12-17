@@ -1753,7 +1753,7 @@ const dict: Dict = {
   "Документы прикрепляет снабжение (к заказу и приёмке — и кладовщик, к партии и проверке качества — кладовщик и лаборатория).": "Hujjatlarni ta'minot biriktiradi (buyurtma va qabulga — omborchi ham, partiya va sifat tekshiruviga — omborchi va laboratoriya).",
   "Документы партии видят кладовщик, лаборатория, снабжение и директор.": "Partiya hujjatlarini omborchi, laboratoriya, ta'minot va direktor ko'radi.",
   "Документы проверки качества видят лаборатория, кладовщик, снабжение и директор.": "Sifat tekshiruvi hujjatlarini laboratoriya, omborchi, ta'minot va direktor ko'radi.",
-  "Качество сырья: проверки партий и спецификации": "Xomashyo sifati: partiyalar tekshiruvi va spetsifikatsiyalar",
+  "Качество: проверки партий сырья, спецификации и проверка готовой продукции": "Sifat: xomashyo partiyalari tekshiruvi, spetsifikatsiyalar va tayyor mahsulot tekshiruvi",
   "В сроке": "Muddat ichida",
   // Этап 4: маршрут сырья, единицы закупки, поставка тендера на склад, цены позиции.
   "Ожидает руководителя снабжения": "Ta'minot rahbarini kutmoqda",

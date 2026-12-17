@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { ClipboardList, Loader2, Plus } from "lucide-react";
+import { ClipboardList, Loader2, PlayCircle, Plus } from "lucide-react";
 import { Sheet } from "@/components/field/Sheet";
 import { ErrorNote } from "@/components/tasks/TaskBadges";
 import { useT } from "@/i18n/client";
@@ -22,8 +22,9 @@ const filters = [
 ] as const;
 
 /**
- * Смены: журнал сменных отчётов (дата и смена, задание, продукт, оператор, годный выход, брак, статус) с фильтром по статусу; «Новая смена»
- * — по выпущенному заданию: дата, номер смены, линия, оператор, начальник смены.
+ * Смены: журнал сменных отчётов (дата и смена, задание, продукт, мастер или оператор, цех, годный выход, брак, статус) с фильтром по статусу.
+ * «Открыть смену» (начальник производства, мастер цеха) — мастер открытия на доске смен; «Новая смена» (оператор) — сменный отчёт без
+ * состава по выпущенному заданию: дата, номер смены, линия, оператор, начальник смены.
  */
 export function ShiftsView({ data, form, order }: { data: ShiftList; form: ShiftForm | null; order?: string }) {
   const t = useT();
@@ -82,9 +83,14 @@ export function ShiftsView({ data, form, order }: { data: ShiftList; form: Shift
             {f.value === "Closed" && data.closed > 0 && <span className="ml-1.5 tabular-nums opacity-70">{data.closed}</span>}
           </button>
         ))}
+        {data.canOpen && (
+          <Link href="/production/shifts?open=1" className={`${primary} ml-auto h-9`}>
+            <PlayCircle className="size-4" aria-hidden /> {t("Открыть смену")}
+          </Link>
+        )}
         {data.canCreate && form && (
-          <button type="button" onClick={() => setOpen(true)} className={`${primary} ml-auto h-9`}>
-            <Plus className="size-4" aria-hidden /> {t("Новая смена")}
+          <button type="button" onClick={() => setOpen(true)} className={`${data.canOpen ? secondary : `${primary} ml-auto`} h-9`}>
+            <Plus className="size-4" aria-hidden /> {data.canOpen ? t("Смена без состава") : t("Новая смена")}
           </button>
         )}
       </div>
@@ -106,7 +112,7 @@ export function ShiftsView({ data, form, order }: { data: ShiftList; form: Shift
               <tr className="whitespace-nowrap border-b border-line text-left text-[11px] text-ink-3">
                 <th className="px-4 py-2.5 font-semibold">{t("Смена")}</th>
                 <th className="py-2.5 pr-3 font-semibold">{t("Задание и продукт")}</th>
-                <th className="py-2.5 pr-3 font-semibold">{t("Оператор")}</th>
+                <th className="py-2.5 pr-3 font-semibold">{t("Мастер и оператор")}</th>
                 <th className="py-2.5 pr-3 text-right font-semibold">{t("Годный выход")}</th>
                 <th className="py-2.5 pr-3 text-right font-semibold">{t("Брак, кг")}</th>
                 <th className="py-2.5 pr-4 text-right font-semibold">{t("Статус")}</th>
@@ -129,7 +135,10 @@ export function ShiftsView({ data, form, order }: { data: ShiftList; form: Shift
                     {s.recipeName}
                     <span className="block text-xs tabular-nums text-ink-3">{s.orderNumber}</span>
                   </td>
-                  <td className="py-2.5 pr-3 text-ink-2">{s.operatorName}</td>
+                  <td className="py-2.5 pr-3 text-ink-2">
+                    {s.opened && s.masterName ? t("мастер: {name}", { name: s.masterName }) : s.operatorName}
+                    {s.departmentName && <span className="block text-xs text-ink-3">{s.departmentName}</span>}
+                  </td>
                   <td className="whitespace-nowrap py-2.5 pr-3 text-right tabular-nums">{s.goodOutput !== null ? `${quantity(s.goodOutput)} ${s.outputUnit}` : "—"}</td>
                   <td className={`whitespace-nowrap py-2.5 pr-3 text-right tabular-nums ${s.defectKg > 0 ? "text-bad" : "text-ink-3"}`}>{quantity(s.defectKg)}</td>
                   <td className="py-2.5 pr-4 text-right">

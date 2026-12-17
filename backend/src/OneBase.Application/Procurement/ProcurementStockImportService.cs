@@ -967,8 +967,8 @@ public sealed class ProcurementStockImportService(IAppDbContext db, IReportReade
         ['ҳ'] = "h",
     };
 
-    /// <summary>Код нового отдела латиницей: «Цех Кекс» → «tseh-keks».</summary>
-    private static string Slug(string name)
+    /// <summary>Код нового отдела латиницей: «Цех Кекс» → «tseh-keks» (и для цехов из «Настроек производства»).</summary>
+    internal static string Slug(string name)
     {
         var text = new StringBuilder();
         foreach (var c in name.ToLowerInvariant())

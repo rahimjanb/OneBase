@@ -220,6 +220,9 @@ public class ProductionOrder : Entity
     /// <summary>Снимок планового расчёта на план (этапы, замесы, компоненты) — JSON; изменения формул и версий не меняют посчитанное задание.</summary>
     public string? PlanSnapshot { get; set; }
 
+    /// <summary>Дневной план, из которого создано задание (пусто — задание без плана, как раньше). Одно действующее задание на день плана.</summary>
+    public Guid? DayPlanId { get; set; }
+
     public uint Version { get; set; }
     public ICollection<ProductionOrderLine> Lines { get; set; } = [];
 }
@@ -242,6 +245,9 @@ public class ProductionOrderLine : Entity
     public decimal ReturnedQty { get; set; }
     public decimal? ActualNormQty { get; set; }
     public bool Overconsumed { get; set; }
+
+    /// <summary>Строка альтернативного сырья — вместо какой позиции задания (подтверждённая замена); у строк рецептуры — пусто.</summary>
+    public Guid? SubstituteForItemId { get; set; }
 }
 
 /// <summary>Смена: ввод (оператор) → закрыта (проверки пройдены, ждёт утверждения) → утверждена (не правится); исправленная корректировкой — заменена; отменена.</summary>
@@ -309,11 +315,37 @@ public class ProductionShift : Entity
     public User? ApprovedBy { get; set; }
     public Guid CreatedById { get; set; }
     public Guid? ClientKey { get; set; }
+
+    /// <summary>
+    /// Смена открыта с составом (этап 3): когда и кто подтвердил начало. У смен, введённых раньше (без состава), — пусто, для них действуют
+    /// прежние правила закрытия. Мастер смены — SupervisorId («начальник смены»).
+    /// </summary>
+    public DateTimeOffset? OpenedAt { get; set; }
+
+    public Guid? OpenedById { get; set; }
+
+    /// <summary>Время смены — по нему проверяются пересечения состава между сменами.</summary>
+    public DateTimeOffset? StartsAt { get; set; }
+
+    public DateTimeOffset? EndsAt { get; set; }
+
+    /// <summary>Отходы смены, кг (0 — не было); обязательны при закрытии смены, открытой с составом.</summary>
+    public decimal? WasteKg { get; set; }
+
+    /// <summary>Мастер отметил, что простоев не было (иначе при закрытии нужны строки простоев).</summary>
+    public bool NoDowntime { get; set; }
+
+    /// <summary>Итоговый отчёт смены на момент закрытия (JSON: план и факт, брак, отходы, испарение, простои, состав, сырьё) — не пересчитывается задним числом.</summary>
+    public string? Report { get; set; }
+
     public uint Version { get; set; }
+    public ICollection<ProductionShiftCrewMember> Crew { get; set; } = [];
+    public ICollection<ProductionShiftDowntime> Downtimes { get; set; } = [];
     public ICollection<ProductionShiftBatch> Batches { get; set; } = [];
     public ICollection<ProductionShiftStage> Stages { get; set; } = [];
     public ICollection<ProductionShiftDefect> Defects { get; set; } = [];
     public ICollection<ProductionShiftMaterial> Materials { get; set; } = [];
+    public ICollection<ProductionShiftWaste> Wastes { get; set; } = [];
 }
 
 /// <summary>Фактический замес смены: порядковый номер и масса, кг.</summary>

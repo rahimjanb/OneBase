@@ -11,6 +11,11 @@ import { useT } from "@/i18n/client";
 import { bff } from "@/lib/bff";
 import { batchOptionLabel, dateRu, money, parseNumber, quantity, stampRu, type BatchOption } from "@/lib/procurement";
 import { deviation, percentLabel, requirement, type ProductionOrderDetail, type Requirement } from "@/lib/production";
+import type { OrderSubstitutionsView } from "@/lib/production-alternatives";
+import type { OrderOutputCheck } from "@/lib/production-quality";
+import { planHref } from "@/lib/production-plan";
+import { OrderSubstitutions } from "./OrderSubstitutions";
+import { OutputCheckBlock } from "./OutputCheckBlock";
 import { RecipeCalcResult } from "./RecipeCalcResult";
 import { Fact, OrderStatusPill, card, field, newKey, primary, secondary } from "./ProdKit";
 
@@ -19,10 +24,26 @@ const text = (n: number) => String(n).replace(".", ",");
 
 /**
  * Карточка задания на выпуск: потребность по нормам (снимок при выпуске), выдано, возвращено, расход и сколько осталось выдать; что на руках
- * у цеха по партиям; документы выдачи и возврата; после закрытия — норма на фактический выход и отклонение по каждой позиции. Производство
+ * у цеха по партиям; документы выдачи и возврата; замена сырья альтернативой (с подтверждением технолога); после закрытия — норма на
+ * фактический выход и отклонение по каждой позиции (с учётом подтверждённых замен). Производство
  * выпускает, закрывает и отменяет задание; кладовщик склада задания выдаёт сырьё (только годные партии, по умолчанию FEFO) и принимает возврат.
  */
-export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
+// Комментарий документа по умолчанию пишет сервер («Выдача по заданию PRD-…») — переводим; комментарий кладовщика — как есть.
+const serverDocNote = /^(Выдача по заданию|Возврат по заданию|Выход задания) [A-Z]+-\d{4}-\d+$/;
+
+export function OrderDetailView({
+  order,
+  substitutions = null,
+  outputCheck = null,
+  recipes = true,
+}: {
+  order: ProductionOrderDetail;
+  substitutions?: OrderSubstitutionsView | null;
+  /** Проверка готовой продукции (круги, права, можно ли приходовать выход). */
+  outputCheck?: OrderOutputCheck | null;
+  /** Открыта ли карта рецептуры (мастеру цеха без «Производства» — нет: код карты без ссылки). */
+  recipes?: boolean;
+}) {
   const t = useT();
   const router = useRouter();
   const can = order.can;
@@ -30,6 +51,11 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const done = order.status === "Completed";
+  // Строки альтернативного сырья (подтверждённые замены): вместо какой позиции — и в сверке «норма — факт».
+  const substituted = new Map(order.lines.filter((l) => l.substituteFor).map((l) => [l.itemId, l.substituteFor as string]));
+  // Альтернативы по карте — пока задание в работе; в закрытом или отменённом — только история замен, если они были.
+  const inWork = order.status === "Released" || order.status === "InProgress";
+  const showSubstitutions = !!substitutions && (substitutions.items.length > 0 || (inWork && substitutions.mains.length > 0));
 
   const post = async (path: string, body: object) => {
     setBusy(true);
@@ -115,6 +141,16 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
       <PageBody>
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="lg:hidden">{actions}</div>
+          {order.fromPlan && (
+            <p className="rounded-xl border border-line bg-surface px-4 py-2.5 text-sm text-ink-2">
+              {t("По плану производства")}{" "}
+              <Link href={planHref(order.fromPlan.weekStart, order.fromPlan.departmentId, order.fromPlan.planId)} className="font-medium text-accent-strong hover:underline">
+                {order.fromPlan.number} · {t("версия {n}", { n: order.fromPlan.versionNo })}
+              </Link>
+              {" · "}
+              {t("день {date}", { date: dateRu(order.fromPlan.date) })}
+            </p>
+          )}
           {(order.status === "Released" || order.status === "InProgress" || order.shiftsOpen > 0 || order.shiftsGoodOutput !== null) && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm text-ink-2">
               <span>
@@ -140,7 +176,9 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                         ? t("цена партии {s} сум за {unit} — сырьё по цене выданных партий", { s: money(order.output.unitCost), unit: order.output.unitCode })
                         : t("цены партии нет — не всё сырьё выдано партиями с ценой")}`
                     : "")
-                : t("Выход {q} приходуется на склад как «{item}» — это делает кладовщик склада задания.", { q: `${quantity(order.output.quantity ?? 0)} ${order.output.unitCode}`, item: order.output.itemName })}
+                : order.outputCheck && order.outputCheck !== "Approved"
+                  ? t("Выход {q} приходуется на склад как «{item}» после одобрения проверки готовой продукции.", { q: `${quantity(order.output.quantity ?? 0)} ${order.output.unitCode}`, item: order.output.itemName })
+                  : t("Выход {q} приходуется на склад как «{item}» — это делает кладовщик склада задания.", { q: `${quantity(order.output.quantity ?? 0)} ${order.output.unitCode}`, item: order.output.itemName })}
             </p>
           )}
           {order.status === "Draft" && (
@@ -181,6 +219,11 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                         <tr key={l.id} className={`border-b border-line align-top last:border-0 ${l.overconsumed ? "bg-bad-soft/40" : ""}`}>
                           <td className="py-2.5 pr-3 text-ink">
                             {l.name}
+                            {l.substituteFor && (
+                              <span className="ml-1.5 whitespace-nowrap rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent-strong">
+                                {t("замена: вместо «{name}»", { name: l.substituteFor })}
+                              </span>
+                            )}
                             <span className="block text-[11px] text-ink-3">
                               <span className="tabular-nums">{l.sku}</span> · {t("норма {q} на {o}", { q: `${quantity(l.norm)} ${l.unitCode}`, o: `${quantity(order.recipeOutput)} ${order.outputUnit}` })}
                               {l.lossPercent > 0 && ` · ${t("потери {p} %", { p: quantity(l.lossPercent) })}`}
@@ -221,6 +264,12 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                 )}
               </section>
 
+              {outputCheck && outputCheck.rounds.length > 0 && (
+                <OutputCheckBlock key={`${outputCheck.rounds[0].id}-${outputCheck.rounds[0].version}`} data={outputCheck} />
+              )}
+
+              {showSubstitutions && substitutions && <OrderSubstitutions orderId={order.id} data={substitutions} />}
+
               {order.check && (
                 <section className={card} aria-labelledby="po-check">
                   <h2 id="po-check" className="mb-1 text-base font-semibold text-ink">{t("Норма — факт — отклонение")}</h2>
@@ -257,6 +306,9 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                             <tr key={l.itemId} className="border-b border-line last:border-0">
                               <td className="py-2 pr-3 text-ink">
                                 {l.name} <span className="text-xs text-ink-3">{l.unitCode}</span>
+                                {substituted.get(l.itemId) && (
+                                  <span className="block text-[11px] text-accent-strong">{t("замена: вместо «{name}»", { name: substituted.get(l.itemId) ?? "" })}</span>
+                                )}
                               </td>
                               <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums text-ink-2">{quantity(l.plan)}</td>
                               <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums">{l.normOnFact !== null ? quantity(l.normOnFact) : "—"}</td>
@@ -332,7 +384,7 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                         <span className="mt-0.5 block text-xs text-ink-2">
                           {d.moves.map((m) => `${m.itemName} ${quantity(m.quantity)} ${m.unitCode}${m.batchNumber ? ` (${m.batchNumber})` : ""}`).join("; ")}
                         </span>
-                        {d.comment && <span className="block text-xs text-ink-3">{d.comment}</span>}
+                        {d.comment && <span className="block text-xs text-ink-3">{serverDocNote.test(d.comment) ? t(d.comment) : d.comment}</span>}
                       </li>
                     ))}
                   </ul>
@@ -345,9 +397,15 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                 <h2 className="mb-1 text-base font-semibold text-ink">{t("Сведения")}</h2>
                 <dl className="divide-y divide-line">
                   <Fact label="Рецептура">
-                    <Link href={`/production/recipes/${order.recipeId}`} className="text-accent-strong hover:underline">
-                      {order.recipeCode} v{order.recipeVersion}
-                    </Link>
+                    {recipes ? (
+                      <Link href={`/production/recipes/${order.recipeId}`} className="text-accent-strong hover:underline">
+                        {order.recipeCode} v{order.recipeVersion}
+                      </Link>
+                    ) : (
+                      <span className="text-ink">
+                        {order.recipeCode} v{order.recipeVersion}
+                      </span>
+                    )}
                     <span className="block text-xs text-ink-3">{order.outputName}</span>
                   </Fact>
                   <Fact label="План">
@@ -378,7 +436,12 @@ export function OrderDetailView({ order }: { order: ProductionOrderDetail }) {
                     <li key={e.id} className="relative">
                       <span className="absolute -left-[21px] top-1.5 size-2.5 rounded-full bg-ink-4 ring-4 ring-surface" aria-hidden />
                       <p className="break-words text-sm text-ink">{t(e.text)}</p>
-                      {e.comment && <p className="mt-1 whitespace-pre-line rounded-lg bg-muted px-2.5 py-1.5 text-sm text-ink-2">{e.comment}</p>}
+                      {e.comment && (
+                        <p className="mt-1 whitespace-pre-line rounded-lg bg-muted px-2.5 py-1.5 text-sm text-ink-2">
+                          {/* Подсказку при выпуске пишет сервер — переводим; остальное — слова людей (причины, комментарии), как есть. */}
+                          {e.action === "released" ? t(e.comment) : e.comment}
+                        </p>
+                      )}
                       <p className="mt-0.5 text-xs text-ink-3">
                         {e.actorName} · {stampRu(e.createdAt)}
                       </p>

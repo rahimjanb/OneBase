@@ -42,7 +42,8 @@ public sealed record HiringRequestInput(
     string? Requirements,
     decimal? SalaryFrom,
     decimal? SalaryTo,
-    DateOnly? DesiredStart);
+    DateOnly? DesiredStart,
+    string? ManagerComment = null);
 
 public sealed record HiringRequestView(
     Guid Id,
@@ -74,7 +75,8 @@ public sealed record HiringRequestView(
     string? Source = null,
     string? VacancyStatus = null,
     string? OrgNodeTitle = null,
-    bool OrgVacancyAdded = false);
+    bool OrgVacancyAdded = false,
+    string? ManagerComment = null);
 
 /// <summary>Кого заменить: ФИО, ТП Linko или узел оргструктуры; Source — manager (выдвинул руководитель) или system (OneBase, подтвердил HR).</summary>
 public sealed record HiringReplacement(string Name, long? LinkoUserId, Guid? OrgNodeId, string Source);

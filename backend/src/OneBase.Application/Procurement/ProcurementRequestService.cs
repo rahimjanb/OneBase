@@ -284,7 +284,23 @@ public sealed partial class ProcurementRequestService(IAppDbContext db, IProcure
         // Аналитик — роль «Аналитик» (шаг маршрута заявок на сырьё).
         return new ProcurementContext(userId, permissions, user?.DepartmentId, heads.ToHashSet(), director,
             active && route.Finance == userId, route.Director is { } d ? active && d == userId : director, keeps.ToHashSet(), active && quality, active && supply,
-            user?.Analyst ?? false);
+            user?.Analyst ?? false) { Workshops = await WorkshopLimitAsync(userId, permissions, heads, ct) };
+    }
+
+    /// <summary>
+    /// Цеха, которыми ограничено производство: за кем закреплены цеха в «Цехах» (мастер или сотрудник цеха, включая выключенные цеха), тот
+    /// видит и меняет только их. Начальник производства (право «План производства» или руководитель отдела «Производство») — все цеха.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>?> WorkshopLimitAsync(Guid userId, IReadOnlySet<string> permissions, List<Guid> heads, CancellationToken ct)
+    {
+        var shops = await db.ProductionWorkshopMembers.AsNoTracking().Where(m => m.UserId == userId).Select(m => m.Workshop!.DepartmentId).Distinct().ToListAsync(ct);
+        if (shops.Count == 0 || permissions.Contains(Permissions.ProductionPlan)
+            || (heads.Count > 0 && await db.Departments.AnyAsync(x => x.Code == Production.ProductionOrderService.ProductionDepartment && heads.Contains(x.Id), ct)))
+        {
+            return null;
+        }
+
+        return shops.ToHashSet();
     }
 
     /// <summary>

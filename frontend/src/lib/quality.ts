@@ -9,6 +9,19 @@ function num(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Статус проверки сырья словами ТЗ (этап 6А): ждёт документов — «ожидает проверки»; лаборатория и решение — «проверяется»; допущена —
+ * «одобрено»; забракована — «отклонено»; приход сторнирован — «отменена». «Карантин» — у заблокированной партии (карточка партии).
+ */
+export function rawQualityStatus(row: { status: QualityCheckStatus; decision: BatchQuality | null }): string {
+  if (row.decision === "Approved") return "Одобрено";
+  if (row.decision === "Rejected") return "Отклонено";
+  if (row.decision === "Blocked") return "Карантин";
+  if (row.status === "Documents") return "Ожидает проверки";
+  if (row.status === "Cancelled") return "Отменена";
+  return "Проверяется";
+}
+
 /** Вкладка «Качество»: видна ли, вносит ли пользователь проверки (лаборатория), решает ли (назначенный), счётчики открытых проверок. */
 export type QualityNav = { sees: boolean; quality: boolean; decides: boolean; configures: boolean; open: number; documents: number; lab: number; decision: number };
 

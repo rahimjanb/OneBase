@@ -175,6 +175,22 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Production.ProductionRecipeImportLine> ProductionRecipeImportLines { get; }
     DbSet<OneBase.Domain.Production.ProductionRecipeImportItemMap> ProductionRecipeImportItemMaps { get; }
     DbSet<OneBase.Domain.Production.ProductionRecipePhoto> ProductionRecipePhotos { get; }
+    DbSet<OneBase.Domain.Production.ProductionWorkshop> ProductionWorkshops { get; }
+    DbSet<OneBase.Domain.Production.ProductionWorkshopMember> ProductionWorkshopMembers { get; }
+    DbSet<OneBase.Domain.Production.ProductionWeekPlan> ProductionWeekPlans { get; }
+    DbSet<OneBase.Domain.Production.ProductionWeekPlanLine> ProductionWeekPlanLines { get; }
+    DbSet<OneBase.Domain.Production.ProductionDayPlan> ProductionDayPlans { get; }
+    DbSet<OneBase.Domain.Production.ProductionDayPlanShift> ProductionDayPlanShifts { get; }
+    DbSet<OneBase.Domain.Production.ProductionShiftCrewMember> ProductionShiftCrew { get; }
+    DbSet<OneBase.Domain.Production.ProductionMaterialNeed> ProductionMaterialNeeds { get; }
+    DbSet<OneBase.Domain.Production.ProductionRecipeAlternative> ProductionRecipeAlternatives { get; }
+    DbSet<OneBase.Domain.Production.ProductionSubstitution> ProductionSubstitutions { get; }
+    DbSet<OneBase.Domain.Production.ProductionOutputCheck> ProductionOutputChecks { get; }
+    DbSet<OneBase.Domain.Production.ProductionEvaporation> ProductionEvaporations { get; }
+    DbSet<OneBase.Domain.Production.ProductionWasteCategory> ProductionWasteCategories { get; }
+    DbSet<OneBase.Domain.Production.ProductionShiftWaste> ProductionShiftWastes { get; }
+    DbSet<OneBase.Domain.Production.ProductionShiftDowntime> ProductionShiftDowntimes { get; }
+    DbSet<OneBase.Domain.Production.ProductionPlanProposal> ProductionPlanProposals { get; }
     DbSet<OneBase.Domain.Procurement.ProcurementStockImport> ProcurementStockImports { get; }
     DbSet<OneBase.Domain.Procurement.ProcurementStockImportRow> ProcurementStockImportRows { get; }
     DbSet<OneBase.Domain.Procurement.ProcurementTenderItem> ProcurementTenderItems { get; }
@@ -195,6 +211,8 @@ public interface IAppDbContext
     // HR: оргструктура — штатное расписание OneBase.
     DbSet<OneBase.Domain.Hr.HrOrgNode> HrOrgNodes { get; }
     DbSet<OneBase.Domain.Hr.HrReplacementDecision> HrReplacementDecisions { get; }
+    DbSet<OneBase.Domain.Hr.HrDismissalRequest> HrDismissalRequests { get; }
+    DbSet<OneBase.Domain.Hr.HrStaffRequestEvent> HrStaffRequestEvents { get; }
     DbSet<OneBase.Domain.Battle.BattleGoal> BattleGoals { get; }
 
     // Накопительные акции для ТП (Twizos): настройки акции и цели магазинов маршрута дня в кг.
