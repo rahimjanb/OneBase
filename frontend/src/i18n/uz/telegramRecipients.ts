@@ -226,6 +226,19 @@ const dict: Dict = {
   "отключены": "o'chirilgan",
   "Требуют внимания": "E'tibor talab qiladi",
   "Всё в порядке: у всех есть чат, никто не отключён.": "Hammasi joyida: hammada chat bor, hech kim o'chirilmagan.",
+
+  // «Отправлять через»: несколько аккаунтов Telegram (18.12).
+  "Отправлять через": "Qaysi akkauntdan yuborish",
+  "основной": "asosiy",
+  "Отчёты уйдут с каждого отмеченного аккаунта — в те же чаты (тот же человек или группа в его диалогах).":
+    "Hisobotlar har bir belgilangan akkauntdan yuboriladi — o'sha chatlarga (uning dialoglaridagi o'sha odam yoki guruh).",
+  "Отметьте второй аккаунт, чтобы отчёты уходили с обоих.": "Hisobotlar ikkalasidan ham yuborilishi uchun ikkinchi akkauntni belgilang.",
+  "через: {names}": "akkauntlar: {names}",
+  "Чат «{chat}» не видит ни один отмеченный аккаунт — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.":
+    "«{chat}» chatini belgilangan akkauntlarning hech biri ko'rmaydi — akkauntni guruhga qo'shing yoki shu akkauntdan odamga yozing va chatlarni yangilang.",
+  "Аккаунт «{account}» не видит чат «{chat}» — туда отчёт уйдёт только с остальных аккаунтов.":
+    "«{account}» akkaunti «{chat}» chatini ko'rmaydi — u yerga hisobot faqat qolgan akkauntlardan yuboriladi.",
+  "с {n} аккаунтов": "{n} ta akkauntdan",
 };
 
 export default dict;

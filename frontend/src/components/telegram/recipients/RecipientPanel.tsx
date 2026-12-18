@@ -5,7 +5,22 @@ import Link from "next/link";
 import { ArrowLeft, Check, ChevronDown, Eye, Globe, Loader2, Search, UserPlus, UserRound, Users, UsersRound, X } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { plural } from "@/lib/format";
-import { displayName, matrix, reportSummary, templateCodes, templateOf, type Template } from "@/lib/telegram-recipients";
+import {
+  chosenPeers,
+  displayName,
+  matrix,
+  peerChats,
+  reportSummary,
+  sendAccounts,
+  templateCodes,
+  templateOf,
+  testTargets,
+  toggleAccount,
+  togglePeer,
+  unseenChats,
+  type PeerChat,
+  type Template,
+} from "@/lib/telegram-recipients";
 import {
   isPdfJob,
   reportLanguages,
@@ -70,7 +85,8 @@ function Step({ n, title, aside, children }: { n: number; title: string; aside?:
 }
 
 /**
- * Панель «Новый получатель» / правка: 1) кто получает (роль, область, подпись), 2) куда (чаты), 3) какие отчёты и когда (шаблоны, запуски).
+ * Панель «Новый получатель» / правка: 1) кто получает (роль, область, подпись), 2) куда (чаты; при нескольких аккаунтах продаж — галочки
+ * «Отправлять через»: с каждого отмеченного аккаунта в те же чаты), 3) какие отчёты и когда (шаблоны, запуски).
  * «Тест-отправка» — один выбранный отчёт в выбранные чаты с пометкой «ТЕСТ». Закрытие с несохранёнными изменениями — с вопросом.
  */
 export function RecipientPanel({
@@ -161,30 +177,47 @@ export function RecipientPanel({
     }));
   };
 
-  // Чаты: кто ещё их получает (выбор разрешён), фильтр, выбранные и подтверждённые — сверху.
+  // «Отправлять через»: аккаунты продаж галочками (больше одного аккаунта — иначе блока нет); без отметок — основной аккаунт автоотчётов.
+  const main = data.settings.accountId;
+  const everyChat = useMemo(() => [...data.chats, ...(data.otherChats ?? [])], [data.chats, data.otherChats]);
+  const accountNames = useMemo(() => new Map(data.accounts.map((a) => [a.id, a.name])), [data.accounts]);
+  // Аккаунт, отмеченный раньше и потом удалённый или отданный другому подразделению, не учитывается — сервер его при сохранении отбросит.
+  const salesIds = useMemo(() => new Set(data.accounts.map((a) => a.id)), [data.accounts]);
+  const accountsKey = sendAccounts((input.accountIds ?? []).filter((id) => salesIds.has(id)), main).join(",");
+  const accounts = useMemo(() => (accountsKey ? accountsKey.split(",") : []), [accountsKey]);
+  const manyAccounts = data.accounts.length > 1;
+  const peers = useMemo(() => chosenPeers(input.chatIds, everyChat), [input.chatIds, everyChat]);
+  const unseen = useMemo(() => unseenChats(input.chatIds, everyChat, accounts, main), [input.chatIds, everyChat, accounts, main]);
+  const testChats = useMemo(() => testTargets(input.chatIds, everyChat, accounts, main), [input.chatIds, everyChat, accounts, main]);
+
+  // Чаты: кто ещё их получает (выбор разрешён), фильтр, выбранные и подтверждённые — сверху. Один человек или группа — одна строка, даже если
+  // его видят несколько отмеченных аккаунтов.
   const usedBy = useMemo(() => {
-    const map = new Map<string, string[]>();
+    const map = new Map<number, string[]>();
     for (const r of data.recipients) {
       if (r.id === state.id) continue;
-      for (const c of r.chats) map.set(c.id, [...(map.get(c.id) ?? []), displayName(r, data.regions)]);
+      for (const c of r.chats) map.set(c.peerId, [...(map.get(c.peerId) ?? []), displayName(r, data.regions)]);
     }
     return map;
   }, [data.recipients, data.regions, state.id]);
+  const options = useMemo(() => peerChats(everyChat, accounts, main), [everyChat, accounts, main]);
   const chats = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/^@/, "");
-    return data.chats
+    return options
       .filter((c) => !q || c.title.toLowerCase().includes(q) || (c.username ?? "").toLowerCase().includes(q) || (c.linkedUser ?? "").toLowerCase().includes(q))
-      .filter((c) => (chatFilter === "private" ? c.type === "Private" : chatFilter === "group" ? c.type !== "Private" : chatFilter === "free" ? !usedBy.has(c.id) : true))
+      .filter((c) => (chatFilter === "private" ? c.type === "Private" : chatFilter === "group" ? c.type !== "Private" : chatFilter === "free" ? !usedBy.has(c.peerId) : true))
       .sort(
         (a, b) =>
-          Number(input.chatIds.includes(b.id)) - Number(input.chatIds.includes(a.id)) ||
+          Number(peers.has(b.peerId)) - Number(peers.has(a.peerId)) ||
           Number(!!input.userId && b.linkedUserId === input.userId) - Number(!!input.userId && a.linkedUserId === input.userId) ||
           Number(!!b.linkedUser) - Number(!!a.linkedUser) ||
           Number(b.canSend) - Number(a.canSend),
       );
-  }, [data.chats, search, chatFilter, usedBy, input.chatIds, input.userId]);
-  const visibleChats = allChats || search ? chats : chats.slice(0, Math.max(4, chats.filter((c) => input.chatIds.includes(c.id)).length));
-  const toggleChat = (id: string) => setInput((i) => ({ ...i, chatIds: i.chatIds.includes(id) ? i.chatIds.filter((x) => x !== id) : [...i.chatIds, id] }));
+  }, [options, search, chatFilter, usedBy, peers, input.userId]);
+  const visibleChats = allChats || search ? chats : chats.slice(0, Math.max(4, chats.filter((c) => peers.has(c.peerId)).length));
+  const toggleChat = (chat: PeerChat) => setInput((i) => ({ ...i, chatIds: togglePeer(i.chatIds, everyChat, chat) }));
+  const toggleSendAccount = (account: string) =>
+    setInput((i) => ({ ...i, accountIds: toggleAccount((i.accountIds ?? []).filter((id) => salesIds.has(id)), main, account) }));
 
   // Отчёты: строки 1–9 роли, шаблон, сводка.
   const cells = matrix({ role: input.role, reports: input.reports }, data.jobs).filter((c) => c.slots.length > 0);
@@ -218,7 +251,8 @@ export function RecipientPanel({
   };
 
   const test = async (job: ReportJob) => {
-    const targets = data.chats.filter((c) => input.chatIds.includes(c.id) && c.canSend);
+    // С каждого отмеченного аккаунта — в его чат с тем же человеком или группой (как уйдёт по расписанию).
+    const targets = testChats;
     if (targets.length === 0) return;
     setTesting(true);
     setError(null);
@@ -229,7 +263,8 @@ export function RecipientPanel({
           { job: job.code, role: input.role, userId: input.role === "rm" ? (input.userId ?? null) : null, directionId: input.directionId, regionId: input.regionId, supervisorId: input.supervisorId, agentId: input.agentId, recipientId: state.id, date: null, time: null, language: input.language ?? null },
           chat.id,
         );
-        results.push("conflict" in result ? `${chat.title}: ${result.conflict}` : result.status === "sent" ? `${chat.title}: ${t("отправлен")}` : `${chat.title}: ${t(result.error ?? result.status)}`);
+        const where = accounts.length > 1 ? `${chat.title} (${accountNames.get(chat.accountId ?? main ?? "") ?? "—"})` : chat.title;
+        results.push("conflict" in result ? `${where}: ${result.conflict}` : result.status === "sent" ? `${where}: ${t("отправлен")}` : `${where}: ${t(result.error ?? result.status)}`);
       }
 
       onMessage(`${t("Тест «{report}»", { report: `${t(job.reportTitle)} · ${job.time}` })} — ${results.join("; ")}`);
@@ -470,8 +505,40 @@ export function RecipientPanel({
             <Step
               n={2}
               title={t("Куда отправлять")}
-              aside={<span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-accent-strong">{t("выбрано {n}", { n: input.chatIds.length })}</span>}
+              aside={<span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-accent-strong">{t("выбрано {n}", { n: peers.size })}</span>}
             >
+              {manyAccounts && (
+                <fieldset className="mb-3 rounded-[12px] border border-line px-3 py-2.5">
+                  <legend className="px-1 text-[11px] font-bold uppercase tracking-wide text-ink-4">{t("Отправлять через")}</legend>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                    {data.accounts.map((a) => {
+                      const on = accounts.includes(a.id);
+                      return (
+                        <label key={a.id} className="flex min-h-8 cursor-pointer items-center gap-2 text-[13px] text-ink">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            disabled={on && accounts.length === 1}
+                            onChange={() => toggleSendAccount(a.id)}
+                            className="size-[18px] shrink-0 accent-[var(--color-accent)]"
+                          />
+                          <span className="min-w-0">
+                            <span className="font-semibold">{a.name}</span>
+                            {a.username ? <span className="text-ink-4"> · @{a.username}</span> : null}
+                            {a.id === main && <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-ink-3">{t("основной")}</span>}
+                            {a.status !== "Connected" && <span className="ml-1.5 text-[11px] font-semibold text-warn">{t("не подключён")}</span>}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-ink-4">
+                    {accounts.length > 1
+                      ? t("Отчёты уйдут с каждого отмеченного аккаунта — в те же чаты (тот же человек или группа в его диалогах).")
+                      : t("Отметьте второй аккаунт, чтобы отчёты уходили с обоих.")}
+                  </p>
+                </fieldset>
+              )}
               <label className="relative block">
                 <span className="sr-only">{t("Поиск чата")}</span>
                 <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-4" />
@@ -499,18 +566,18 @@ export function RecipientPanel({
               </div>
               <div className="mt-2.5 overflow-hidden rounded-[12px] border border-line">
                 {visibleChats.length === 0 ? (
-                  <p className="px-3 py-3 text-[12px] text-ink-3">{data.chats.length === 0 ? t("Чатов нет — обновите их на странице Telegram, вкладка «Чаты».") : t("Чатов не найдено.")}</p>
+                  <p className="px-3 py-3 text-[12px] text-ink-3">{options.length === 0 ? t("Чатов нет — обновите их на странице Telegram, вкладка «Чаты».") : t("Чатов не найдено.")}</p>
                 ) : (
                   visibleChats.map((c) => {
-                    const on = input.chatIds.includes(c.id);
-                    const others = usedBy.get(c.id) ?? [];
+                    const on = peers.has(c.peerId);
+                    const others = usedBy.get(c.peerId) ?? [];
                     const Icon = c.type === "Private" ? UserRound : UsersRound;
                     return (
                       <label
                         key={c.id}
                         className={`flex items-center gap-3 border-b border-line px-3 py-2.5 last:border-b-0 ${c.canSend ? "cursor-pointer" : "opacity-50"} ${on ? "bg-accent/[0.08]" : c.canSend ? "hover:bg-muted/60" : ""}`}
                       >
-                        <input type="checkbox" checked={on} disabled={!c.canSend && !on} onChange={() => toggleChat(c.id)} className="size-[18px] shrink-0 accent-[var(--color-accent)]" />
+                        <input type="checkbox" checked={on} disabled={!c.canSend && !on} onChange={() => toggleChat(c)} className="size-[18px] shrink-0 accent-[var(--color-accent)]" />
                         <Icon aria-hidden className="size-4 shrink-0 text-ink-3" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[12px] font-semibold text-ink">{c.title}</span>
@@ -519,6 +586,7 @@ export function RecipientPanel({
                             {c.username ? ` · @${c.username}` : ""}
                             {c.linkedUser ? ` · ${t("привязан: {name}", { name: c.linkedUser })}` : ""}
                             {!c.canSend && c.reason ? ` · ${t(c.reason)}` : ""}
+                            {accounts.length > 1 ? ` · ${t("через: {names}", { names: c.accounts.map((a) => accountNames.get(a) ?? "—").join(", ") })}` : ""}
                           </span>
                           {others.length > 0 && (
                             <span className="block truncate text-[10px] text-warn">
@@ -531,6 +599,34 @@ export function RecipientPanel({
                   })
                 )}
               </div>
+              {accounts.length > 0 && unseen.length > 0 && (
+                <ul className="mt-2.5 space-y-1 rounded-[10px] bg-warn-soft px-3 py-2 text-[12px] text-warn">
+                  {[...new Map(unseen.map((u) => [u.peerId, u])).values()]
+                    .filter((u) => unseen.filter((x) => x.peerId === u.peerId).length === accounts.length)
+                    .map((u) => (
+                      <li key={`none:${u.peerId}`} className="flex items-start gap-2">
+                        <span className="min-w-0 flex-1">
+                          {t("Чат «{chat}» не видит ни один отмеченный аккаунт — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.", { chat: u.title })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setInput((i) => ({ ...i, chatIds: i.chatIds.filter((id) => everyChat.find((c) => c.id === id)?.peerId !== u.peerId) }))}
+                          className="shrink-0 font-semibold underline"
+                        >
+                          {t("Убрать")}
+                        </button>
+                      </li>
+                    ))}
+                  {unseen
+                    .filter((u) => unseen.filter((x) => x.peerId === u.peerId).length < accounts.length)
+                    .slice(0, 5)
+                    .map((u) => (
+                      <li key={`${u.account}:${u.peerId}`}>
+                        {t("Аккаунт «{account}» не видит чат «{chat}» — туда отчёт уйдёт только с остальных аккаунтов.", { account: accountNames.get(u.account) ?? "—", chat: u.title })}
+                      </li>
+                    ))}
+                </ul>
+              )}
               {!allChats && !search && chats.length > visibleChats.length && (
                 <button type="button" onClick={() => setAllChats(true)} className="mt-2 flex items-center gap-1 text-[12px] font-semibold text-accent-strong hover:underline">
                   {t("Ещё {n} {word}", { n: chats.length - visibleChats.length, word: t(plural(chats.length - visibleChats.length, ["чат", "чата", "чатов"])) })}
@@ -648,7 +744,7 @@ export function RecipientPanel({
         <footer className={`flex shrink-0 items-center gap-2 border-t border-line bg-muted px-4 py-3 ${layout === "screen" ? "pb-[calc(env(safe-area-inset-bottom)+12px)]" : ""}`}>
           <TestMenu
             jobs={data.jobs.filter((j) => input.reports.includes(j.code) && !isPdfJob(j))}
-            disabled={!scopeReady || testing || !data.chats.some((c) => input.chatIds.includes(c.id) && c.canSend)}
+            disabled={!scopeReady || testing || testChats.length === 0}
             busy={testing}
             autoOpen={state.focus === "test"}
             onPick={test}

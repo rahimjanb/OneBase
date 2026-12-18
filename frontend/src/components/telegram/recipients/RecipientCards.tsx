@@ -117,6 +117,7 @@ function Card({
           <span className="min-w-0 flex-1 truncate text-ink-2">
             {first?.title}
             {r.chats.length > 1 && <span className="text-ink-4"> +{r.chats.length - 1}</span>}
+            {(r.sendAccounts?.length ?? 0) > 1 && <span className="text-ink-4"> · {t("с {n} аккаунтов", { n: r.sendAccounts!.length })}</span>}
           </span>
           <button
             type="button"

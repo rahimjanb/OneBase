@@ -668,7 +668,9 @@ public sealed partial class WeeklyPdfRenderer : IWeeklyPdfRenderer
         {
             if (!r.KpiMetrics.Available)
             {
-                c.Element(x => Box(x, null, b => b.Text(T("KPI Linko по области не загружены — премии и пороги КПУ не показаны.")).FontColor(C.Ink2)));
+                c.Element(x => Box(x, null, b => b.Text(r.KpiMetrics.LoadedAt is null
+                    ? T("KPI Linko по области не загружены — премии и пороги КПУ не показаны.")
+                    : T("В KPI Linko за этот месяц нет показателей области — премии и пороги КПУ не показаны.")).FontColor(C.Ink2)));
                 return;
             }
 

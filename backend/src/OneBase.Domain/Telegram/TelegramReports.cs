@@ -206,6 +206,12 @@ public class TelegramReportSubscription : Entity
     /// <summary>Коды запусков через запятую: «daily.morning,daily.evening,weekly.saturday».</summary>
     public string Reports { get; set; } = "";
 
+    /// <summary>
+    /// Аккаунты Telegram, с которых уходят отчёты получателя (галочки «Отправлять через»): с каждого — в те же чаты (тот же человек или группа
+    /// по PeerId в диалогах этого аккаунта). Пусто — основной аккаунт автоотчётов (<see cref="TelegramReportSettings.AccountId"/>), как было.
+    /// </summary>
+    public List<Guid> AccountIds { get; set; } = [];
+
     /// <summary>Язык еженедельного PDF (ru или uz); пусто — язык отчётов из общих настроек.</summary>
     public string? PdfLanguage { get; set; }
 

@@ -718,11 +718,26 @@ const dict: Dict = {
   // ---------- Рассылки ----------
   "Рассылка приостановлена: аккаунт Telegram не подключён. Подключите его и нажмите «Продолжить».":
     "Tarqatma to'xtatildi: Telegram akkaunti ulanmagan. Uni ulang va «Davom ettirish» tugmasini bosing.",
+  // Рассылка с нескольких аккаунтов — раньше шаблона «Рассылка приостановлена: {reason}», иначе он перехватит текст с именем аккаунта.
+  "Рассылка приостановлена: аккаунт Telegram «{name}» не подключён. Подключите его и нажмите «Продолжить».":
+    "Tarqatma to'xtatildi: «{name}» Telegram akkaunti ulanmagan. Uni ulang va «Davom ettirish» tugmasini bosing.",
+  "Рассылка приостановлена (аккаунт «{name}»): {reason}": "Tarqatma to'xtatildi («{name}» akkaunti): {reason}",
   "Рассылка приостановлена: {reason}": "Tarqatma to'xtatildi: {reason}",
   "Чат больше не найден у аккаунта.": "Chat endi akkauntda topilmadi.",
   "Неизвестно, дошло ли сообщение: сервер прервал отправку. Автоповтора нет, чтобы не отправить дважды — проверьте чат и при необходимости нажмите «Повторить ошибки».":
     "Xabar yetib borgani noma'lum: server yuborishni to'xtatdi. Ikki marta yubormaslik uchun avtomatik takrorlash yo'q — chatni tekshiring va kerak bo'lsa «Xatolarni qayta yuborish» tugmasini bosing.",
   "Выберите аккаунт Telegram.": "Telegram akkauntini tanlang.",
+  "Выберите аккаунт Telegram продаж.": "Savdo Telegram akkauntini tanlang.",
+  "Выберите аккаунты Telegram продаж.": "Savdo Telegram akkauntlarini tanlang.",
+  "Не больше {n} аккаунтов в одной рассылке.": "Bitta tarqatmada {n} tadan ko'p akkaunt bo'lmasligi kerak.",
+  "Аккаунт «{name}» не видит этот чат — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.":
+    "«{name}» akkaunti bu chatni ko'rmaydi — akkauntni guruhga qo'shing yoki odamga shu akkauntdan yozing va chatlarni yangilang.",
+  "Аккаунт «{name}» не может писать в этот чат: {reason}.": "«{name}» akkaunti bu chatga yoza olmaydi: {reason}.",
+  "Аккаунт «{name}» не видит {n} из {total} получателей — с него им не отправится. Добавьте аккаунт в группы или напишите людям с этого аккаунта и обновите чаты.":
+    "«{name}» akkaunti {total} ta qabul qiluvchidan {n} tasini ko'rmaydi — undan ularga yuborilmaydi. Akkauntni guruhlarga qo'shing yoki odamlarga shu akkauntdan yozing va chatlarni yangilang.",
+  "Аккаунт «{name}» не подключён — подключите его до отправки или снимите галочку.": "«{name}» akkaunti ulanmagan — yuborishdan oldin uni ulang yoki belgini olib tashlang.",
+  "Аккаунт «{name}» не подключён — подключите его или снимите галочку.": "«{name}» akkaunti ulanmagan — uni ulang yoki belgini olib tashlang.",
+  "Аккаунт «{name}» больше не работает для продаж — снимите галочку.": "«{name}» akkaunti endi savdo uchun ishlamaydi — belgini olib tashlang.",
   "Укажите название рассылки.": "Tarqatma nomini kiriting.",
   "Текст длиннее {n} символов — столько Telegram не примет одним сообщением.": "Matn {n} belgidan uzun — Telegram buncha matnni bitta xabarda qabul qilmaydi.",
   "Время отправки уже прошло.": "Yuborish vaqti allaqachon o'tib ketgan.",

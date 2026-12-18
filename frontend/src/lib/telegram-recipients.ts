@@ -443,6 +443,85 @@ export const SKIP_LABELS: Record<SkipKey, string> = {
   stale: "данные не готовы",
 };
 
+// ---------- «Отправлять через»: аккаунты Telegram получателя ----------
+
+/** Аккаунты, с которых уходят отчёты получателя: отмеченные галочками, без отметок — основной аккаунт автоотчётов. */
+export const sendAccounts = (accountIds: readonly string[] | null | undefined, main: string | null): string[] =>
+  accountIds && accountIds.length > 0 ? [...new Set(accountIds)] : main ? [main] : [];
+
+/**
+ * Галочка аккаунта: включить или снять (последний не снимается — хоть один аккаунт нужен). Только основной — пусто: так и хранит сервер
+ * (получатель следует за основным аккаунтом).
+ */
+export function toggleAccount(accountIds: readonly string[] | null | undefined, main: string | null, account: string): string[] {
+  const current = sendAccounts(accountIds, main);
+  const next = current.includes(account) ? current.filter((a) => a !== account) : [...current, account];
+  if (next.length === 0) return [...(accountIds ?? [])];
+  return next.length === 1 && next[0] === main ? [] : next;
+}
+
+/** Чат для выбора: человек или группа (по peerId) в диалогах отмеченных аккаунтов; accounts — какие из них его видят, ids — их чаты. */
+export type PeerChat = ReportChat & { accounts: string[]; ids: string[] };
+
+/**
+ * Чаты отмеченных аккаунтов — по одному на человека или группу: id — чат основного аккаунта, если он среди отмеченных и видит этот чат, иначе
+ * первого отмеченного; писать можно, если можно хоть с одного. all — чаты всех аккаунтов (у чата без accountId — основной).
+ */
+export function peerChats(all: readonly ReportChat[], accounts: readonly string[], main: string | null): PeerChat[] {
+  const byPeer = new Map<number, ReportChat[]>();
+  for (const c of all) {
+    const account = c.accountId ?? main;
+    if (!account || !accounts.includes(account)) continue;
+    byPeer.set(c.peerId, [...(byPeer.get(c.peerId) ?? []), { ...c, accountId: account }]);
+  }
+  return [...byPeer.values()].map((list) => {
+    const ordered = [...list].sort((a, b) => accounts.indexOf(a.accountId as string) - accounts.indexOf(b.accountId as string));
+    const lead = ordered.find((c) => c.accountId === main) ?? ordered[0];
+    const sendable = ordered.find((c) => c.canSend);
+    return {
+      ...lead,
+      canSend: !!sendable,
+      reason: sendable ? null : lead.reason,
+      linkedUser: ordered.find((c) => c.linkedUser)?.linkedUser ?? null,
+      linkedUserId: ordered.find((c) => c.linkedUserId)?.linkedUserId ?? null,
+      accounts: ordered.map((c) => c.accountId as string),
+      ids: ordered.map((c) => c.id),
+    };
+  });
+}
+
+/** Люди и группы выбранных чатов (peerId), как бы ни были они сохранены — чатом основного или другого аккаунта. */
+export function chosenPeers(chatIds: readonly string[], all: readonly ReportChat[]): Set<number> {
+  const ids = new Set(chatIds);
+  return new Set(all.filter((c) => ids.has(c.id)).map((c) => c.peerId));
+}
+
+/** Отметить или снять человека / группу: снять — все его чаты; отметить — чат-представитель. */
+export function togglePeer(chatIds: readonly string[], all: readonly ReportChat[], chat: PeerChat): string[] {
+  const sameIds = new Set(all.filter((c) => c.peerId === chat.peerId).map((c) => c.id));
+  const on = chatIds.some((id) => sameIds.has(id));
+  return on ? chatIds.filter((id) => !sameIds.has(id)) : [...chatIds, chat.id];
+}
+
+/**
+ * Куда отчёт не уйдёт: выбранные чаты, которых не видит отмеченный аккаунт (с остальных аккаунтов уйдёт). Порядок — аккаунты, затем чаты.
+ */
+export function unseenChats(chatIds: readonly string[], all: readonly ReportChat[], accounts: readonly string[], main: string | null) {
+  const ids = new Set(chatIds);
+  const chosen = all.filter((c) => ids.has(c.id));
+  const seen = new Set(all.map((c) => `${c.accountId ?? main}:${c.peerId}`));
+  const peers = [...new Map(chosen.map((c) => [c.peerId, c])).values()];
+  return accounts.flatMap((account) => peers.filter((c) => !seen.has(`${account}:${c.peerId}`)).map((c) => ({ account, peerId: c.peerId, title: c.title })));
+}
+
+/** Тестовая отправка: чат каждого отмеченного аккаунта для каждого выбранного человека или группы (куда писать можно). */
+export function testTargets(chatIds: readonly string[], all: readonly ReportChat[], accounts: readonly string[], main: string | null): ReportChat[] {
+  const peers = chosenPeers(chatIds, all);
+  return accounts.flatMap((account) =>
+    [...peers].map((peer) => all.find((c) => (c.accountId ?? main) === account && c.peerId === peer && c.canSend)).filter((c): c is ReportChat => !!c),
+  );
+}
+
 // ---------- Сохранение ----------
 
 export const inputOf = (r: ReportRecipient): ReportRecipientInput => ({
@@ -460,6 +539,7 @@ export const inputOf = (r: ReportRecipient): ReportRecipientInput => ({
   language: r.language,
   disabledReason: r.enabled ? null : (r.disabledReason ?? null),
   disabledUntil: r.enabled ? null : (r.disabledUntil ?? null),
+  accountIds: r.accountIds ?? [],
 });
 
 /** Включить запуски (только положенные роли получателя). */

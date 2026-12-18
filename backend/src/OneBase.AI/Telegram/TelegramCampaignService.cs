@@ -9,7 +9,15 @@ using OneBase.Domain.Telegram;
 
 namespace OneBase.AI.Telegram;
 
-public sealed record CampaignInput(Guid AccountId, string Name, string? Description, string? Text, bool Formatted, DateTimeOffset? ScheduledAt, int DelaySeconds);
+/// <summary>
+/// Рассылка из формы. AccountId — основной аккаунт (из его диалогов выбираются получатели); ExtraAccountIds — дополнительные аккаунты,
+/// с которых тем же получателям уходит ещё по сообщению; null — не менять (прежние клиенты не стирают выбор).
+/// </summary>
+public sealed record CampaignInput(Guid AccountId, string Name, string? Description, string? Text, bool Formatted, DateTimeOffset? ScheduledAt, int DelaySeconds,
+    IReadOnlyList<Guid>? ExtraAccountIds = null);
+
+/// <summary>Аккаунт рассылки: основной (Primary — из него чаты и тест) или дополнительный.</summary>
+public sealed record CampaignAccountRef(Guid Id, string Name, string? Username, string Status, bool Primary);
 
 public sealed record CampaignCounts(int Total, int Pending, int Sending, int Sent, int Failed, int Cancelled);
 
@@ -26,7 +34,9 @@ public sealed record CampaignListItem(
     string? CreatedBy,
     CampaignCounts Counts,
     string? TextPreview = null,
-    int Files = 0);
+    int Files = 0,
+    IReadOnlyList<CampaignAccountRef>? Accounts = null,
+    int Chats = 0);
 
 public sealed record CampaignRecipientView(
     Guid Id,
@@ -39,7 +49,8 @@ public sealed record CampaignRecipientView(
     int Attempts,
     DateTimeOffset? NextAttemptAt,
     DateTimeOffset? SentAt,
-    string? Error);
+    string? Error,
+    Guid AccountId);
 
 public sealed record CampaignAttachmentView(Guid Id, string Kind, string FileName, string ContentType, long SizeBytes, Guid? ReportId);
 
@@ -63,12 +74,19 @@ public sealed record CampaignView(
     string? CreatedBy,
     CampaignCounts Counts,
     IReadOnlyList<CampaignAttachmentView> Attachments,
-    IReadOnlyList<CampaignRecipientView> Recipients);
+    IReadOnlyList<CampaignRecipientView> Recipients,
+    IReadOnlyList<Guid> ExtraAccountIds,
+    IReadOnlyList<CampaignAccountRef> Accounts,
+    int Chats);
 
 public sealed record CampaignAccount(Guid Id, string Name, string? Username, string Status);
 
-/// <summary>Чат аккаунта для выбора получателей; CanSend=false — Reason объясняет, почему писать нельзя.</summary>
-public sealed record CampaignChat(Guid Id, long PeerId, string Title, string? Username, string Type, bool CanSend, bool Added, string? Reason = null);
+/// <summary>
+/// Чат основного аккаунта для выбора получателей; CanSend=false — Reason объясняет, почему писать нельзя. MissingFrom — дополнительные
+/// аккаунты, которые этот чат не видят или не могут в него писать (с них сюда не отправится).
+/// </summary>
+public sealed record CampaignChat(Guid Id, long PeerId, string Title, string? Username, string Type, bool CanSend, bool Added, string? Reason = null,
+    IReadOnlyList<string>? MissingFrom = null);
 
 public sealed record CampaignFile(string FileName, string ContentType, byte[] Content);
 
@@ -77,14 +95,22 @@ public sealed record RecipientsResult(int Added, IReadOnlyList<SkippedRecipient>
 
 public sealed record SkippedRecipient(string Title, string Reason);
 
-public sealed record CampaignPreview(string? Html, int Parts, bool CaptionWithFile, IReadOnlyList<string> Warnings, int Recipients, int Unavailable);
+/// <summary>Recipients — выбранные чаты; Unavailable — куда основной аккаунт больше не может писать; Accounts — охват по каждому аккаунту.</summary>
+public sealed record CampaignPreview(string? Html, int Parts, bool CaptionWithFile, IReadOnlyList<string> Warnings, int Recipients, int Unavailable,
+    IReadOnlyList<CampaignAccountReach>? Accounts = null);
+
+/// <summary>Охват аккаунта: Sends — скольким получателям уйдёт с него, Missing — скольких он не видит или не может им писать.</summary>
+public sealed record CampaignAccountReach(Guid Id, string Name, string Status, bool Primary, int Sends, int Missing);
 
 public sealed record UserReport(Guid Id, string Title, DateTimeOffset CreatedAt);
 
 /// <summary>
-/// Рассылки Telegram: черновик (аккаунт, текст, файлы, получатели) → проверка и тест → запуск сразу или по расписанию → очередь
-/// (TelegramCampaignRunner) с паузой, продолжением и отменой. Получатели — только чаты аккаунта, куда он может писать; один чат —
-/// один раз. Файлы и отчёты фиксируются при добавлении (отчёт — файлом Excel на момент добавления) и в ходе рассылки не меняются.
+/// Рассылки Telegram: черновик (аккаунты, текст, файлы, получатели) → проверка и тест → запуск сразу или по расписанию → очередь
+/// (TelegramCampaignRunner) с паузой, продолжением и отменой. Получатели — только чаты основного аккаунта, куда он может писать; один
+/// чат — один раз с каждого аккаунта. Дополнительные аккаунты отправляют тем же чатам (тот же PeerId в их диалогах): строки получателей
+/// дополнительных аккаунтов держатся в согласии с основными, пока рассылку можно менять, и сверяются ещё раз при запуске; чат, которого
+/// дополнительный аккаунт не видит, — строка «Отменено» с причиной, остальные отправки идут. Файлы и отчёты фиксируются при добавлении
+/// (отчёт — файлом Excel на момент добавления) и в ходе рассылки не меняются.
 /// </summary>
 public sealed class TelegramCampaignService(
     IAppDbContext db,
@@ -98,6 +124,9 @@ public sealed class TelegramCampaignService(
     public const int MaxAttachments = 10;
     public const int MaxRecipients = 5000;
 
+    /// <summary>Дополнительных аккаунтов у рассылки — не больше (строк получателей — не больше MaxRecipients × (1 + столько)).</summary>
+    public const int MaxExtraAccounts = 4;
+
     private static readonly TelegramCampaignStatus[] Editable = [TelegramCampaignStatus.Draft, TelegramCampaignStatus.Scheduled];
     private static readonly TelegramCampaignStatus[] Final =
         [TelegramCampaignStatus.Completed, TelegramCampaignStatus.CompletedWithErrors, TelegramCampaignStatus.Cancelled, TelegramCampaignStatus.Failed];
@@ -109,11 +138,15 @@ public sealed class TelegramCampaignService(
         await db.AccountsServing(TelegramDepartments.Sales).AsNoTracking().OrderBy(a => a.CreatedAt)
             .Select(a => new CampaignAccount(a.Id, a.Name, a.Username, a.Status.ToString())).ToListAsync(ct);
 
-    /// <summary>Чаты аккаунта для выбора получателей: поиск, тип; Added — уже в этой рассылке.</summary>
+    /// <summary>
+    /// Чаты основного аккаунта для выбора получателей: поиск, тип; Added — уже в этой рассылке; MissingFrom — дополнительные аккаунты,
+    /// с которых в этот чат не отправится.
+    /// </summary>
     public async Task<IReadOnlyList<CampaignChat>> ChatsAsync(Guid campaignId, string? search, string? type, CancellationToken ct = default)
     {
         var campaign = await CampaignAsync(campaignId, ct);
-        var added = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == campaignId).Select(r => r.PeerId).ToListAsync(ct);
+        var added = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == campaignId && r.AccountId == campaign.AccountId)
+            .Select(r => r.PeerId).ToListAsync(ct);
         var query = db.TelegramChats.AsNoTracking().Where(c => c.AccountId == campaign.AccountId && c.PeerId != TelegramRules.ServiceUserId);
         if (Enum.TryParse<TelegramChatType>(type, true, out var t))
         {
@@ -128,15 +161,46 @@ public sealed class TelegramCampaignService(
 
         var rows = await query.OrderByDescending(c => c.CanSend).ThenBy(c => c.Title).Take(2000).ToListAsync(ct);
         var set = added.ToHashSet();
+
+        // Какие дополнительные аккаунты видят эти чаты и могут в них писать.
+        var extras = campaign.ExtraAccountIds.ToList();
+        var names = await AccountNamesAsync(extras, ct);
+        var peers = rows.Select(c => c.PeerId).ToList();
+        var reachable = extras.Count == 0
+            ? []
+            : (await db.TelegramChats.AsNoTracking().Where(c => extras.Contains(c.AccountId) && c.CanSend && peers.Contains(c.PeerId))
+                .Select(c => new { c.AccountId, c.PeerId }).ToListAsync(ct)).Select(c => (c.AccountId, c.PeerId)).ToHashSet();
         return rows.Select(c => new CampaignChat(c.Id, c.PeerId, c.Title, c.Username, c.Type.ToString(), c.CanSend, set.Contains(c.PeerId),
-            c.CanSend ? null : c.CannotSendReason ?? "аккаунт не может писать в этот чат")).ToList();
+            c.CanSend ? null : c.CannotSendReason ?? "аккаунт не может писать в этот чат",
+            extras.Where(a => !reachable.Contains((a, c.PeerId))).Select(a => names.GetValueOrDefault(a) ?? "—").ToList())).ToList();
     }
 
-    /// <summary>Обновить чаты аккаунта из Telegram (для выбора получателей).</summary>
+    /// <summary>
+    /// Обновить чаты из Telegram: основного аккаунта (для выбора получателей) и дополнительных (видят ли они выбранные чаты). Дополнительный
+    /// аккаунт не подключён — его чаты остаются прежними (предпросмотр об этом предупредит). Возвращает число чатов основного аккаунта.
+    /// </summary>
     public async Task<int> SyncChatsAsync(Guid campaignId, CancellationToken ct = default)
     {
         var campaign = await CampaignAsync(campaignId, ct);
-        return await TelegramChatSync.SyncAsync(db, telegram, campaign.AccountId, clock.GetUtcNow(), ct);
+        var count = await TelegramChatSync.SyncAsync(db, telegram, campaign.AccountId, clock.GetUtcNow(), ct);
+        foreach (var extra in campaign.ExtraAccountIds)
+        {
+            try
+            {
+                await TelegramChatSync.SyncAsync(db, telegram, extra, clock.GetUtcNow(), ct);
+            }
+            catch (TelegramException)
+            {
+                // аккаунт не подключён или Telegram недоступен — чаты основного уже обновлены
+            }
+        }
+
+        if (Editable.Contains(campaign.Status))
+        {
+            await SyncExtraRecipientsAsync(campaign, ct);
+        }
+
+        return count;
     }
 
     /// <summary>Отчёты пользователя (сформированные консультантом) — можно приложить к рассылке файлом.</summary>
@@ -160,13 +224,19 @@ public sealed class TelegramCampaignService(
                 c.Id, c.Name, c.AccountId, Account = c.Account!.Name, c.Status, c.ScheduledAt, c.CreatedAt, c.StartedAt, c.FinishedAt, c.CreatedById,
                 Preview = c.Text == null ? null : c.Text.Substring(0, Math.Min(c.Text.Length, 160)),
                 Files = c.Attachments.Count,
+                c.ExtraAccountIds,
             })
             .ToListAsync(ct);
         var ids = rows.Select(r => r.Id).ToList();
         var counts = await CountsAsync(ids, ct);
         var users = await UserNamesAsync(rows.Select(r => r.CreatedById), ct);
+        var accounts = await AccountRowsAsync(rows.SelectMany(r => r.ExtraAccountIds.Prepend(r.AccountId)), ct);
+        // Выбранные чаты — строки основного аккаунта (counts — все отправки).
+        var chats = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => ids.Contains(r.CampaignId) && r.AccountId == r.Campaign!.AccountId)
+            .GroupBy(r => r.CampaignId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         return rows.Select(r => new CampaignListItem(r.Id, r.Name, r.AccountId, r.Account, r.Status.ToString(), r.ScheduledAt, r.CreatedAt, r.StartedAt,
-            r.FinishedAt, users.GetValueOrDefault(r.CreatedById), counts.GetValueOrDefault(r.Id) ?? new CampaignCounts(0, 0, 0, 0, 0, 0), r.Preview, r.Files)).ToList();
+            r.FinishedAt, users.GetValueOrDefault(r.CreatedById), counts.GetValueOrDefault(r.Id) ?? new CampaignCounts(0, 0, 0, 0, 0, 0), r.Preview, r.Files,
+            AccountRefs(r.AccountId, r.ExtraAccountIds, accounts), chats.GetValueOrDefault(r.Id))).ToList();
     }
 
     /// <summary>Файл рассылки (как он был отправлен) — скачать.</summary>
@@ -186,9 +256,13 @@ public sealed class TelegramCampaignService(
     public async Task<CampaignView> DuplicateAsync(Guid id, Guid userId, CancellationToken ct = default)
     {
         var source = await db.TelegramCampaigns.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct) ?? throw new KeyNotFoundException();
+        // Дополнительные аккаунты — те, что ещё работают для продаж (номер могли отдать другому подразделению).
+        var sourceExtras = source.ExtraAccountIds.ToList();
+        var serving = await db.AccountsServing(TelegramDepartments.Sales).Where(a => sourceExtras.Contains(a.Id)).Select(a => a.Id).ToListAsync(ct);
         var copy = new TelegramCampaign
         {
             AccountId = source.AccountId,
+            ExtraAccountIds = sourceExtras.Where(serving.Contains).ToList(),
             Name = (source.Name.Length > 190 ? source.Name[..190] : source.Name) + " (копия)",
             Description = source.Description,
             Text = source.Text,
@@ -208,7 +282,9 @@ public sealed class TelegramCampaignService(
             await StoreAsync(copy, a.Kind, a.FileName, a.ContentType, buffer.ToArray(), a.ReportId, userId, ct);
         }
 
-        var chatIds = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id).Select(r => r.ChatId).ToListAsync(ct);
+        // Получатели — чаты основного аккаунта; строки дополнительных аккаунтов создаются заново (по их нынешним чатам), без дублей.
+        var chatIds = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id && r.AccountId == source.AccountId)
+            .OrderBy(r => r.CreatedAt).Select(r => r.ChatId).ToListAsync(ct);
         await AddRecipientsAsync(copy.Id, chatIds, ct);
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.campaign.duplicated", nameof(TelegramCampaign), copy.Id.ToString(), new { from = id }, ct);
         return await GetAsync(copy.Id, ct);
@@ -219,13 +295,25 @@ public sealed class TelegramCampaignService(
         var c = await db.TelegramCampaigns.AsNoTracking().Include(x => x.Account).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new KeyNotFoundException();
         var attachments = await db.TelegramCampaignAttachments.AsNoTracking().Where(a => a.CampaignId == id).OrderBy(a => a.Position)
             .Select(a => new CampaignAttachmentView(a.Id, a.Kind, a.FileName, a.ContentType, a.SizeBytes, a.ReportId)).ToListAsync(ct);
-        var recipients = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id).OrderBy(r => r.CreatedAt).Take(MaxRecipients)
+        var primary = c.AccountId;
+        var rows = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id).OrderBy(r => r.CreatedAt)
+            .Take(MaxRecipients * (1 + MaxExtraAccounts))
             .Select(r => new CampaignRecipientView(r.Id, r.ChatId, r.PeerId, r.Title, r.Username, r.Type.ToString(), r.Status.ToString(), r.Attempts,
-                r.NextAttemptAt, r.SentAt, r.Error)).ToListAsync(ct);
+                r.NextAttemptAt, r.SentAt, r.Error, r.AccountId)).ToListAsync(ct);
+        // Получатель за получателем в порядке выбора: строки одного чата с разных аккаунтов — рядом, основной аккаунт первым.
+        var order = new Dictionary<long, int>();
+        foreach (var r in rows.Where(r => r.AccountId == primary).Concat(rows))
+        {
+            order.TryAdd(r.PeerId, order.Count);
+        }
+
+        var recipients = rows.OrderBy(r => order[r.PeerId]).ThenBy(r => r.AccountId == primary ? 0 : 1).ToList();
         var users = await UserNamesAsync([c.CreatedById], ct);
+        var accounts = await AccountRowsAsync(c.ExtraAccountIds.Prepend(c.AccountId), ct);
         return new CampaignView(c.Id, c.AccountId, c.Account?.Name ?? "—", c.Account?.Status.ToString() ?? "—", c.Name, c.Description, c.Status.ToString(), c.Text,
             c.Formatted, c.ScheduledAt, c.TimeZone, c.DelaySeconds, c.CreatedAt, c.StartedAt, c.FinishedAt, c.LastError, users.GetValueOrDefault(c.CreatedById),
-            Count(recipients.Select(r => r.Status)), attachments, recipients);
+            Count(recipients.Select(r => r.Status)), attachments, recipients, c.ExtraAccountIds, AccountRefs(c.AccountId, c.ExtraAccountIds, accounts),
+            recipients.Count(r => r.AccountId == primary));
     }
 
     public async Task<CampaignView> CreateAsync(CampaignInput input, Guid userId, CancellationToken ct = default)
@@ -235,32 +323,51 @@ public sealed class TelegramCampaignService(
             throw new TelegramException("Выберите аккаунт Telegram продаж.", TelegramErrorKind.Config);
         }
 
-        var campaign = new TelegramCampaign { AccountId = input.AccountId, Name = "—", CreatedById = userId };
+        var campaign = new TelegramCampaign
+        {
+            AccountId = input.AccountId, Name = "—", CreatedById = userId,
+            ExtraAccountIds = await ExtraAccountsAsync(input.AccountId, input.ExtraAccountIds ?? [], [], ct),
+        };
         Apply(campaign, input);
         db.TelegramCampaigns.Add(campaign);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.campaign.created", nameof(TelegramCampaign), campaign.Id.ToString(),
-            new { campaign.Name, campaign.AccountId }, ct);
+            new { campaign.Name, campaign.AccountId, campaign.ExtraAccountIds }, ct);
         return await GetAsync(campaign.Id, ct);
     }
 
-    /// <summary>Изменить черновик (или запланированную, пока не началась). Смена аккаунта очищает получателей — у другого аккаунта другие чаты.</summary>
+    /// <summary>
+    /// Изменить черновик (или запланированную, пока не началась). Смена основного аккаунта: остаются получатели, которых новый основной
+    /// видит и может им писать (тот же чат в его диалогах), остальные убираются — у другого аккаунта другие чаты. Смена дополнительных
+    /// аккаунтов пересобирает их строки получателей.
+    /// </summary>
     public async Task<CampaignView> UpdateAsync(Guid id, CampaignInput input, Guid userId, CancellationToken ct = default)
     {
         var campaign = await CampaignAsync(id, ct);
         EnsureEditable(campaign);
-        if (campaign.AccountId != input.AccountId)
+        var primaryChanged = campaign.AccountId != input.AccountId;
+        if (primaryChanged && !await db.ServesAsync(input.AccountId, TelegramDepartments.Sales, ct))
         {
-            if (!await db.ServesAsync(input.AccountId, TelegramDepartments.Sales, ct))
-            {
-                throw new TelegramException("Выберите аккаунт Telegram продаж.", TelegramErrorKind.Config);
-            }
-
-            await db.TelegramCampaignRecipients.Where(r => r.CampaignId == id).ExecuteDeleteAsync(ct);
-            campaign.AccountId = input.AccountId;
+            throw new TelegramException("Выберите аккаунт Telegram продаж.", TelegramErrorKind.Config);
         }
 
+        // null — прежний выбор (без нового основного, если он был среди дополнительных).
+        var extras = input.ExtraAccountIds is null
+            ? campaign.ExtraAccountIds.Where(a => a != input.AccountId).ToList()
+            : await ExtraAccountsAsync(input.AccountId, input.ExtraAccountIds, campaign.ExtraAccountIds, ct);
+        var extrasChanged = !extras.SequenceEqual(campaign.ExtraAccountIds);
+
         Apply(campaign, input);
+        if (primaryChanged)
+        {
+            await MovePrimaryAsync(campaign, input.AccountId, ct);
+        }
+
+        if (extrasChanged)
+        {
+            campaign.ExtraAccountIds = extras;
+        }
+
         if (campaign.Status == TelegramCampaignStatus.Scheduled && campaign.ScheduledAt is null)
         {
             campaign.Status = TelegramCampaignStatus.Draft;
@@ -268,8 +375,63 @@ public sealed class TelegramCampaignService(
 
         campaign.UpdatedAt = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
-        await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.campaign.updated", nameof(TelegramCampaign), id.ToString(), new { campaign.Name }, ct);
+        if (primaryChanged || extrasChanged)
+        {
+            await SyncExtraRecipientsAsync(campaign, ct);
+        }
+
+        await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.campaign.updated", nameof(TelegramCampaign), id.ToString(),
+            primaryChanged || extrasChanged ? new { campaign.Name, campaign.AccountId, campaign.ExtraAccountIds } : (object)new { campaign.Name }, ct);
         return await GetAsync(id, ct);
+    }
+
+    /// <summary>
+    /// Дополнительные аккаунты из формы: без основного, без повторов, не больше MaxExtraAccounts; каждый новый должен работать для продаж
+    /// (уже выбранный, который отдали другому подразделению, правке текста не мешает — запуск попросит снять галочку). Порядок — как
+    /// выбрал пользователь.
+    /// </summary>
+    private async Task<List<Guid>> ExtraAccountsAsync(Guid primary, IReadOnlyList<Guid> requested, IReadOnlyList<Guid> current, CancellationToken ct)
+    {
+        var list = requested.Where(a => a != primary && a != Guid.Empty).Distinct().ToList();
+        if (list.Count > MaxExtraAccounts)
+        {
+            throw new TelegramException($"Не больше {MaxExtraAccounts + 1} аккаунтов в одной рассылке.", TelegramErrorKind.Config);
+        }
+
+        var added = list.Except(current).ToList();
+        if (added.Count > 0
+            && await db.AccountsServing(TelegramDepartments.Sales).CountAsync(a => added.Contains(a.Id), ct) != added.Count)
+        {
+            throw new TelegramException("Выберите аккаунты Telegram продаж.", TelegramErrorKind.Config);
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Новый основной аккаунт: получатели переносятся на его чаты (тот же PeerId, куда он может писать); остальные убираются. Строки
+    /// дополнительных аккаунтов пересоберёт SyncExtraRecipientsAsync.
+    /// </summary>
+    private async Task MovePrimaryAsync(TelegramCampaign campaign, Guid accountId, CancellationToken ct)
+    {
+        var peers = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == campaign.Id && r.AccountId == campaign.AccountId)
+            .OrderBy(r => r.CreatedAt).Select(r => r.PeerId).ToListAsync(ct);
+        await db.TelegramCampaignRecipients.Where(r => r.CampaignId == campaign.Id).ExecuteDeleteAsync(ct);
+        campaign.AccountId = accountId;
+        if (peers.Count == 0)
+        {
+            return;
+        }
+
+        var chats = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == accountId && c.CanSend && peers.Contains(c.PeerId))
+            .ToDictionaryAsync(c => c.PeerId, ct);
+        foreach (var peer in peers)
+        {
+            if (chats.TryGetValue(peer, out var chat))
+            {
+                db.TelegramCampaignRecipients.Add(RecipientOf(campaign.Id, chat));
+            }
+        }
     }
 
     private void Apply(TelegramCampaign campaign, CampaignInput input)
@@ -325,14 +487,18 @@ public sealed class TelegramCampaignService(
 
     // ---------- Получатели ----------
 
-    /// <summary>Добавить чаты: только чаты аккаунта рассылки, куда он может писать; повторно один чат не добавляется.</summary>
+    /// <summary>
+    /// Добавить чаты: только чаты основного аккаунта рассылки, куда он может писать; повторно один чат не добавляется. Дополнительным
+    /// аккаунтам — строки тех же чатов (SyncExtraRecipientsAsync).
+    /// </summary>
     public async Task<RecipientsResult> AddRecipientsAsync(Guid id, IReadOnlyList<Guid> chatIds, CancellationToken ct = default)
     {
         var campaign = await CampaignAsync(id, ct);
         EnsureEditable(campaign);
         var ids = chatIds.Distinct().ToList();
         var chats = await db.TelegramChats.AsNoTracking().Where(c => ids.Contains(c.Id)).ToListAsync(ct);
-        var existing = (await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id).Select(r => r.PeerId).ToListAsync(ct)).ToHashSet();
+        var existing = (await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id && r.AccountId == campaign.AccountId)
+            .Select(r => r.PeerId).ToListAsync(ct)).ToHashSet();
         var skipped = new List<SkippedRecipient>();
         var added = 0;
         foreach (var chatId in ids)
@@ -362,27 +528,101 @@ public sealed class TelegramCampaignService(
                 continue;
             }
 
-            db.TelegramCampaignRecipients.Add(new TelegramCampaignRecipient
-            {
-                CampaignId = id,
-                ChatId = chat.Id,
-                PeerId = chat.PeerId,
-                Title = chat.Title,
-                Username = chat.Username,
-                Type = chat.Type,
-            });
+            db.TelegramCampaignRecipients.Add(RecipientOf(id, chat));
             added++;
         }
 
         await db.SaveChangesAsync(ct);
+        if (added > 0)
+        {
+            await SyncExtraRecipientsAsync(campaign, ct);
+        }
+
         return new RecipientsResult(added, skipped);
     }
 
+    /// <summary>Убрать получателя — этот чат со всех аккаунтов рассылки.</summary>
     public async Task RemoveRecipientAsync(Guid id, Guid recipientId, CancellationToken ct = default)
     {
         var campaign = await CampaignAsync(id, ct);
         EnsureEditable(campaign);
-        await db.TelegramCampaignRecipients.Where(r => r.Id == recipientId && r.CampaignId == id).ExecuteDeleteAsync(ct);
+        var peer = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.Id == recipientId && r.CampaignId == id)
+            .Select(r => (long?)r.PeerId).FirstOrDefaultAsync(ct);
+        if (peer is not null)
+        {
+            await db.TelegramCampaignRecipients.Where(r => r.CampaignId == id && r.PeerId == peer).ExecuteDeleteAsync(ct);
+        }
+    }
+
+    private static TelegramCampaignRecipient RecipientOf(Guid campaignId, TelegramChat chat) => new()
+    {
+        CampaignId = campaignId,
+        AccountId = chat.AccountId,
+        ChatId = chat.Id,
+        PeerId = chat.PeerId,
+        Title = chat.Title,
+        Username = chat.Username,
+        Type = chat.Type,
+    };
+
+    /// <summary>Причина, по которой с дополнительного аккаунта в чат не отправится (видна у строки получателя).</summary>
+    internal static string NotVisibleReason(string account) =>
+        $"Аккаунт «{account}» не видит этот чат — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.";
+
+    internal static string CannotWriteReason(string account, string? reason) =>
+        $"Аккаунт «{account}» не может писать в этот чат: {reason ?? "аккаунт не может писать в этот чат"}.";
+
+    /// <summary>
+    /// Строки дополнительных аккаунтов = чаты основного × дополнительные аккаунты (тот же PeerId в диалогах дополнительного аккаунта).
+    /// Только пока рассылку можно менять — ничего ещё не отправлено: лишние строки (аккаунт сняли, чат убрали) удаляются, недостающие
+    /// создаются, у остальных обновляется, видит ли аккаунт чат. Не видит или не может писать — «Отменено» с причиной: с него этому
+    /// получателю не уйдёт, остальные отправки идут. Повторный вызов ничего не дублирует (ключ — рассылка × аккаунт × чат).
+    /// </summary>
+    private async Task SyncExtraRecipientsAsync(TelegramCampaign campaign, CancellationToken ct)
+    {
+        var primaryAccount = campaign.AccountId;
+        var extras = campaign.ExtraAccountIds.ToList();
+        var primary = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == campaign.Id && r.AccountId == primaryAccount)
+            .OrderBy(r => r.CreatedAt).ToListAsync(ct);
+        var peers = primary.Select(r => r.PeerId).ToList();
+        await db.TelegramCampaignRecipients
+            .Where(r => r.CampaignId == campaign.Id && r.AccountId != primaryAccount && (!extras.Contains(r.AccountId) || !peers.Contains(r.PeerId)))
+            .ExecuteDeleteAsync(ct);
+        if (extras.Count == 0 || primary.Count == 0)
+        {
+            return;
+        }
+
+        var names = await AccountNamesAsync(extras, ct);
+        var chats = (await db.TelegramChats.AsNoTracking().Where(c => extras.Contains(c.AccountId) && peers.Contains(c.PeerId)).ToListAsync(ct))
+            .ToDictionary(c => (c.AccountId, c.PeerId));
+        var rows = (await db.TelegramCampaignRecipients.Where(r => r.CampaignId == campaign.Id && r.AccountId != primaryAccount).ToListAsync(ct))
+            .ToDictionary(r => (r.AccountId, r.PeerId));
+        foreach (var account in extras)
+        {
+            var name = names.GetValueOrDefault(account) ?? "—";
+            foreach (var p in primary)
+            {
+                var chat = chats.GetValueOrDefault((account, p.PeerId));
+                var reason = chat is null ? NotVisibleReason(name) : chat.CanSend ? null : CannotWriteReason(name, chat.CannotSendReason);
+                if (!rows.TryGetValue((account, p.PeerId), out var row))
+                {
+                    row = new TelegramCampaignRecipient { CampaignId = campaign.Id, AccountId = account, PeerId = p.PeerId, Title = p.Title };
+                    db.TelegramCampaignRecipients.Add(row);
+                }
+
+                row.ChatId = chat?.Id ?? p.ChatId;
+                row.Title = chat?.Title ?? p.Title;
+                row.Username = chat is null ? p.Username : chat.Username;
+                row.Type = chat?.Type ?? p.Type;
+                row.Status = reason is null ? TelegramRecipientStatus.Pending : TelegramRecipientStatus.Cancelled;
+                row.Error = reason is { Length: > 1000 } ? reason[..1000] : reason;
+                row.Attempts = 0;
+                row.NextAttemptAt = null;
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task ClearRecipientsAsync(Guid id, CancellationToken ct = default)
@@ -471,7 +711,10 @@ public sealed class TelegramCampaignService(
     {
         var campaign = await CampaignAsync(id, ct);
         var attachments = await db.TelegramCampaignAttachments.AsNoTracking().Where(a => a.CampaignId == id).ToListAsync(ct);
-        var recipients = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id).Select(r => r.ChatId).ToListAsync(ct);
+        var primaryRows = await db.TelegramCampaignRecipients.AsNoTracking().Where(r => r.CampaignId == id && r.AccountId == campaign.AccountId)
+            .Select(r => new { r.ChatId, r.PeerId }).ToListAsync(ct);
+        var recipients = primaryRows.Select(r => r.ChatId).ToList();
+        var peers = primaryRows.Select(r => r.PeerId).ToList();
         var unavailable = await db.TelegramChats.AsNoTracking().CountAsync(c => recipients.Contains(c.Id) && !c.CanSend, ct);
         var warnings = new List<string>();
         var html = campaign.Text is null ? null : campaign.Formatted ? TelegramRules.MarkdownToTelegramHtml(campaign.Text) : TelegramRules.Escape(campaign.Text);
@@ -496,6 +739,30 @@ public sealed class TelegramCampaignService(
             warnings.Add($"В {unavailable} чатов аккаунт больше не может писать — им отправка не удастся.");
         }
 
+        // Охват каждого аккаунта: дополнительный отправляет только в чаты, которые он видит и куда может писать.
+        var extras = campaign.ExtraAccountIds.ToList();
+        var accountRows = await AccountRowsAsync(extras.Prepend(campaign.AccountId), ct);
+        var reach = new List<CampaignAccountReach>();
+        foreach (var accountId in extras.Prepend(campaign.AccountId))
+        {
+            var isPrimary = accountId == campaign.AccountId;
+            var row = accountRows.GetValueOrDefault(accountId);
+            var name = row?.Name ?? "—";
+            var missing = isPrimary
+                ? unavailable
+                : recipients.Count - await db.TelegramChats.AsNoTracking().CountAsync(c => c.AccountId == accountId && c.CanSend && peers.Contains(c.PeerId), ct);
+            reach.Add(new CampaignAccountReach(accountId, name, row?.Status.ToString() ?? "—", isPrimary, recipients.Count - missing, missing));
+            if (!isPrimary && missing > 0)
+            {
+                warnings.Add($"Аккаунт «{name}» не видит {missing} из {recipients.Count} получателей — с него им не отправится. Добавьте аккаунт в группы или напишите людям с этого аккаунта и обновите чаты.");
+            }
+
+            if (extras.Count > 0 && row?.Status != TelegramAccountStatus.Connected)
+            {
+                warnings.Add($"Аккаунт «{name}» не подключён — подключите его до отправки или снимите галочку.");
+            }
+        }
+
         var minutes = Math.Ceiling(recipients.Count * campaign.DelaySeconds / 60.0);
         if (recipients.Count > 1)
         {
@@ -503,7 +770,7 @@ public sealed class TelegramCampaignService(
         }
 
         var parts = (campaign.Text is null ? 0 : caption ? 0 : 1) + attachments.Count;
-        return new CampaignPreview(html, parts, caption, warnings, recipients.Count, unavailable);
+        return new CampaignPreview(html, parts, caption, warnings, recipients.Count, unavailable, reach);
     }
 
     /// <summary>Тестовая отправка в один чат аккаунта (например, себе или коллеге) — статусы рассылки не меняются.</summary>
@@ -524,7 +791,7 @@ public sealed class TelegramCampaignService(
         }
 
         await telegram.SendAsync(campaign.AccountId, PeerOf(chat), MessageOf(campaign, attachments), ct);
-        await RecordMaterialsAsync(materials, campaign, chat.PeerId, attachments, await ExtractAllAsync(materials, attachments, ct), userId, ct);
+        await RecordMaterialsAsync(materials, campaign, campaign.AccountId, chat.PeerId, attachments, await ExtractAllAsync(materials, attachments, ct), userId, ct);
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.campaign.test_sent", nameof(TelegramCampaign), id.ToString(), new { chat.Title }, ct);
         return chat.Title;
     }
@@ -544,16 +811,40 @@ public sealed class TelegramCampaignService(
             throw new TelegramException("Аккаунт Telegram не подключён.", TelegramErrorKind.Config);
         }
 
+        // Дополнительные аккаунты: подключены и всё ещё работают для продаж.
+        var extras = campaign.ExtraAccountIds.ToList();
+        if (extras.Count > 0)
+        {
+            var serving = await db.AccountsServing(TelegramDepartments.Sales).AsNoTracking().Where(a => extras.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+            var names = await AccountNamesAsync(extras, ct);
+            foreach (var extra in extras)
+            {
+                if (!serving.TryGetValue(extra, out var a))
+                {
+                    throw new TelegramException($"Аккаунт «{names.GetValueOrDefault(extra) ?? "—"}» больше не работает для продаж — снимите галочку.", TelegramErrorKind.Config);
+                }
+
+                if (a.Status != TelegramAccountStatus.Connected)
+                {
+                    throw new TelegramException($"Аккаунт «{a.Name}» не подключён — подключите его или снимите галочку.", TelegramErrorKind.Config);
+                }
+            }
+        }
+
         var hasFiles = await db.TelegramCampaignAttachments.AnyAsync(a => a.CampaignId == id, ct);
         if (campaign.Text is null && !hasFiles)
         {
             throw new TelegramException("Нечего отправлять: нет ни текста, ни файлов.", TelegramErrorKind.Config);
         }
 
-        if (!await db.TelegramCampaignRecipients.AnyAsync(r => r.CampaignId == id, ct))
+        if (!await db.TelegramCampaignRecipients.AnyAsync(r => r.CampaignId == id && r.AccountId == campaign.AccountId, ct))
         {
             throw new TelegramException("Не выбраны получатели.", TelegramErrorKind.Config);
         }
+
+        // Последняя сверка строк дополнительных аккаунтов: чаты могли обновиться после правки получателей. Ничего ещё не отправлено —
+        // строки пересобираются без дублей.
+        await SyncExtraRecipientsAsync(campaign, ct);
 
         var now = clock.GetUtcNow();
         campaign.Status = campaign.ScheduledAt is { } at && at > now ? TelegramCampaignStatus.Scheduled : TelegramCampaignStatus.Queued;
@@ -678,18 +969,21 @@ public sealed class TelegramCampaignService(
         return texts;
     }
 
-    /// <summary>Отправленное в чат — материалы этого чата (для ответов агента в режиме «Только отправленные данные»).</summary>
-    internal static async Task RecordMaterialsAsync(TelegramMaterialService materials, TelegramCampaign campaign, long peerId, IReadOnlyList<LoadedAttachment> attachments,
-        IReadOnlyDictionary<Guid, string?> texts, Guid? userId, CancellationToken ct)
+    /// <summary>
+    /// Отправленное в чат — материалы этого чата у аккаунта, который отправил (для ответов агента этого аккаунта в режиме «Только
+    /// отправленные данные»).
+    /// </summary>
+    internal static async Task RecordMaterialsAsync(TelegramMaterialService materials, TelegramCampaign campaign, Guid accountId, long peerId,
+        IReadOnlyList<LoadedAttachment> attachments, IReadOnlyDictionary<Guid, string?> texts, Guid? userId, CancellationToken ct)
     {
         if (campaign.Text is { Length: > 0 } text)
         {
-            await materials.RecordTextAsync(campaign.AccountId, peerId, "message", campaign.Name, text, campaign.Id, userId, ct);
+            await materials.RecordTextAsync(accountId, peerId, "message", campaign.Name, text, campaign.Id, userId, ct);
         }
 
         foreach (var a in attachments)
         {
-            await materials.RecordAsync(campaign.AccountId, peerId, a.Row.Kind, a.Row.FileName, a.Row.FileName, a.Row.ObjectKey, a.Row.SizeBytes,
+            await materials.RecordAsync(accountId, peerId, a.Row.Kind, a.Row.FileName, a.Row.FileName, a.Row.ObjectKey, a.Row.SizeBytes,
                 texts.GetValueOrDefault(a.Row.Id), campaign.Id, userId, ct);
         }
     }
@@ -713,6 +1007,26 @@ public sealed class TelegramCampaignService(
                 Of(TelegramRecipientStatus.Failed), Of(TelegramRecipientStatus.Cancelled));
         });
     }
+
+    private async Task<Dictionary<Guid, string>> AccountNamesAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var list = ids.Distinct().ToList();
+        return list.Count == 0
+            ? []
+            : await db.TelegramAccounts.AsNoTracking().Where(a => list.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.Name, ct);
+    }
+
+    private async Task<Dictionary<Guid, TelegramAccount>> AccountRowsAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var list = ids.Distinct().ToList();
+        return list.Count == 0 ? [] : await db.TelegramAccounts.AsNoTracking().Where(a => list.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+    }
+
+    /// <summary>Аккаунты рассылки по порядку: основной, затем дополнительные.</summary>
+    private static List<CampaignAccountRef> AccountRefs(Guid primary, IEnumerable<Guid> extras, IReadOnlyDictionary<Guid, TelegramAccount> accounts) =>
+        extras.Prepend(primary).Select(id => accounts.GetValueOrDefault(id) is { } a
+            ? new CampaignAccountRef(id, a.Name, a.Username, a.Status.ToString(), id == primary)
+            : new CampaignAccountRef(id, "—", null, "—", id == primary)).ToList();
 
     private async Task<Dictionary<Guid, string>> UserNamesAsync(IEnumerable<Guid> ids, CancellationToken ct)
     {

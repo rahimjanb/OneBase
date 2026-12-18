@@ -664,8 +664,8 @@ public sealed class TelegramAgentService(
         }
 
         var upcoming = await db.TelegramCampaignRecipients.AsNoTracking()
-            .Where(r => r.PeerId == peerId && r.Status == TelegramRecipientStatus.Pending && r.Campaign!.AccountId == accountId
-                        && (r.Campaign.Status == TelegramCampaignStatus.Scheduled || r.Campaign.Status == TelegramCampaignStatus.Queued
+            .Where(r => r.PeerId == peerId && r.Status == TelegramRecipientStatus.Pending && r.AccountId == accountId
+                        && (r.Campaign!.Status == TelegramCampaignStatus.Scheduled || r.Campaign.Status == TelegramCampaignStatus.Queued
                             || r.Campaign.Status == TelegramCampaignStatus.Sending))
             .Select(r => new { r.Campaign!.Name, r.Campaign.ScheduledAt, r.Campaign.Status })
             .OrderBy(x => x.ScheduledAt)

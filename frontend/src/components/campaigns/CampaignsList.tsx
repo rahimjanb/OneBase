@@ -8,7 +8,18 @@ import { Loader2, Paperclip, Plus, Users, X } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { Note } from "@/components/sales/bits";
 import { useT } from "@/i18n/client";
-import { active, campaignsApi, campaignStatus, tashkent, type CampaignAccount, type CampaignListItem, type CampaignStatus } from "@/lib/campaigns";
+import {
+  accountNames,
+  active,
+  campaignsApi,
+  campaignStatus,
+  tashkent,
+  type AccountChoice,
+  type CampaignAccount,
+  type CampaignListItem,
+  type CampaignStatus,
+} from "@/lib/campaigns";
+import { AccountPicker } from "./AccountPicker";
 
 const filters: { key: string; label: string; match: (s: CampaignStatus) => boolean }[] = [
   { key: "all", label: "Все", match: () => true },
@@ -98,6 +109,8 @@ function CampaignCard({ r }: { r: CampaignListItem }) {
   const t = useT();
   const s = campaignStatus[r.status];
   const done = r.counts.sent + r.counts.failed + r.counts.cancelled;
+  const several = (r.accounts?.length ?? 1) > 1;
+  const chats = several ? (r.chats ?? r.counts.total) : r.counts.total;
   const when =
     r.status === "Scheduled"
       ? t("отправка {date}", { date: tashkent(r.scheduledAt) })
@@ -114,10 +127,11 @@ function CampaignCard({ r }: { r: CampaignListItem }) {
       </div>
       <p className="mt-1.5 line-clamp-2 text-sm text-ink-2">{r.textPreview ?? <span className="text-ink-3">{t("без текста")}</span>}</p>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
-        <span>{r.accountName}</span>
+        <span>{accountNames(r).join(" + ")}</span>
         <span className="flex items-center gap-1">
           <Users className="size-3.5" />
-          {r.counts.total} {t(plural(r.counts.total, "получатель", "получателя", "получателей"))}
+          {chats} {t(plural(chats, "получатель", "получателя", "получателей"))}
+          {several && ` · ${t("отправок {n}", { n: r.counts.total })}`}
         </span>
         {r.files > 0 && (
           <span className="flex items-center gap-1">
@@ -143,12 +157,13 @@ function CampaignCard({ r }: { r: CampaignListItem }) {
   );
 }
 
-/** Новая рассылка: название и аккаунт → дальше редактор (текст, файлы, получатели). */
+/** Новая рассылка: название и аккаунты галочками (основной — из его чатов выбираются получатели) → дальше редактор (текст, файлы, получатели). */
 function CreateDialog({ accounts, onClose }: { accounts: CampaignAccount[]; onClose: () => void }) {
   const t = useT();
   const router = useRouter();
   const connected = accounts.filter((a) => a.status === "Connected");
-  const [accountId, setAccountId] = useState(connected[0]?.id ?? accounts[0]?.id ?? "");
+  const [choice, setChoice] = useState<AccountChoice>({ primary: connected[0]?.id ?? accounts[0]?.id ?? "", extras: [] });
+  const accountId = choice.primary;
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +178,16 @@ function CreateDialog({ accounts, onClose }: { accounts: CampaignAccount[]; onCl
     setBusy(true);
     setError(null);
     try {
-      const c = await campaignsApi.create({ accountId, name, description: null, text: null, formatted: true, scheduledAt: null, delaySeconds: 5 });
+      const c = await campaignsApi.create({
+        accountId,
+        name,
+        description: null,
+        text: null,
+        formatted: true,
+        scheduledAt: null,
+        delaySeconds: 5,
+        extraAccountIds: choice.extras,
+      });
       router.push(`/campaigns/${c.id}`);
     } catch (e) {
       setError((e as Error).message);
@@ -192,18 +216,10 @@ function CreateDialog({ accounts, onClose }: { accounts: CampaignAccount[]; onCl
           <span className="mb-1.5 block text-sm font-medium text-ink">{t("Название")}</span>
           <input className={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder={t("Например, «Отчёт по продажам — дилерам»")} autoFocus />
         </label>
-        <label className="mt-3 block">
-          <span className="mb-1.5 block text-sm font-medium text-ink">{t("Аккаунт Telegram")}</span>
-          <select className={field} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-                {a.username ? ` (@${a.username})` : ""}
-                {a.status !== "Connected" ? t(" — не подключён") : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="mt-3">
+          <span className="mb-1.5 block text-sm font-medium text-ink">{t("Отправлять с аккаунтов Telegram")}</span>
+          <AccountPicker accounts={accounts} value={choice} onChange={setChoice} disabled={busy} />
+        </div>
         {error && <p className="mt-3 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" className={button} onClick={onClose} disabled={busy}>

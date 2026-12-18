@@ -21,7 +21,9 @@ import {
 } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
 import { useT } from "@/i18n/client";
+import { AccountPicker } from "./AccountPicker";
 import {
+  accountNames,
   active,
   attachmentUrl,
   campaignsApi,
@@ -33,6 +35,7 @@ import {
   tashkent,
   toLocal,
   uploadCampaignFile,
+  type AccountChoice,
   type Campaign,
   type CampaignAccount,
   type CampaignChat,
@@ -51,11 +54,22 @@ const inputOf = (c: Campaign): CampaignInput => ({
   formatted: c.formatted,
   scheduledAt: c.scheduledAt,
   delaySeconds: c.delaySeconds,
+  extraAccountIds: c.extraAccountIds ?? [],
 });
 
+/** Аккаунт строки получателя — подпись «с «…»», когда аккаунтов у рассылки несколько. */
+const accountName = (c: Campaign, id: string) => c.accounts?.find((a) => a.id === id)?.name ?? "—";
+
 /**
- * Рассылка. Черновик — одна страница: слева текст (файлы — перетащить сюда), справа чаты и группы аккаунта галочками (куда писать нельзя —
- * серым, с причиной), внизу — тест и отправка. Изменения сохраняются сами. После запуска — что отправлено, файлы, статус каждого получателя.
+ * Сколько сообщений уйдёт: с несколькими аккаунтами — строки «Ожидает» (строка дополнительного аккаунта, который не видит чат, —
+ * «Отменено» и не считается); с одним — все строки, как раньше.
+ */
+const sendsOf = (c: Campaign) => (c.accounts?.length ?? 1) > 1 ? c.counts.pending : c.counts.total;
+
+/**
+ * Рассылка. Черновик — одна страница: сверху аккаунты галочками (каждый отмеченный отправит всем получателям), слева текст (файлы —
+ * перетащить сюда), справа чаты и группы основного аккаунта галочками (куда писать нельзя — серым, с причиной), внизу — тест и
+ * отправка. Изменения сохраняются сами. После запуска — что отправлено, файлы, статус каждого получателя и с какого аккаунта.
  */
 export function CampaignEditor({ initial, accounts }: { initial: Campaign; accounts: CampaignAccount[] }) {
   const t = useT();
@@ -182,19 +196,37 @@ export function CampaignEditor({ initial, accounts }: { initial: Campaign; accou
 // ---------- Черновик ----------
 
 function Composer({ c, accounts, onChange }: { c: Campaign; accounts: CampaignAccount[]; onChange: (c: Campaign) => void }) {
+  const [preview, setPreview] = useState<CampaignPreview | null>(null);
+
+  // Предпросмотр (текст как у получателя, охват каждого аккаунта) — после каждой правки.
+  useEffect(() => {
+    const timer = setTimeout(() => campaignsApi.preview(c.id).then(setPreview, () => undefined), 300);
+    return () => clearTimeout(timer);
+  }, [c]);
+
   return (
     <>
       <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
-        <MessageCard c={c} accounts={accounts} onChange={onChange} />
+        <MessageCard c={c} accounts={accounts} preview={preview} onChange={onChange} />
         <RecipientsCard c={c} onChange={onChange} />
       </div>
-      <SendBar c={c} onChange={onChange} />
+      <SendBar c={c} preview={preview} onChange={onChange} />
     </>
   );
 }
 
-/** Текст (сохраняется сам), файлы — перетаскиванием или кнопкой, отчёты консультанта, предпросмотр. */
-function MessageCard({ c, accounts, onChange }: { c: Campaign; accounts: CampaignAccount[]; onChange: (c: Campaign) => void }) {
+/** Аккаунты галочками, текст (сохраняется сам), файлы — перетаскиванием или кнопкой, отчёты консультанта, предпросмотр. */
+function MessageCard({
+  c,
+  accounts,
+  preview,
+  onChange,
+}: {
+  c: Campaign;
+  accounts: CampaignAccount[];
+  preview: CampaignPreview | null;
+  onChange: (c: Campaign) => void;
+}) {
   const t = useT();
   const [form, setForm] = useState<CampaignInput>(inputOf(c));
   const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
@@ -202,7 +234,6 @@ function MessageCard({ c, accounts, onChange }: { c: Campaign; accounts: Campaig
   const [dragging, setDragging] = useState(false);
   const [reports, setReports] = useState<UserReport[] | null>(null);
   const [reportId, setReportId] = useState("");
-  const [preview, setPreview] = useState<CampaignPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const saved = useRef(JSON.stringify(inputOf(c)));
   const fileInput = useRef<HTMLInputElement>(null);
@@ -231,14 +262,21 @@ function MessageCard({ c, accounts, onChange }: { c: Campaign; accounts: Campaig
     return () => clearTimeout(timer);
   }, [form, c.id, onChange]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => campaignsApi.preview(c.id).then(setPreview, () => undefined), 300);
-    return () => clearTimeout(timer);
-  }, [c]);
-
-  const changeAccount = (accountId: string) => {
-    if (c.counts.total > 0 && !confirm(t("Сменить аккаунт? Получатели очистятся — у другого аккаунта другие чаты."))) return;
-    setForm((f) => ({ ...f, accountId }));
+  // Аккаунты: смена основного переносит получателей на его чаты — кого он не видит, те уберутся.
+  const choice: AccountChoice = { primary: form.accountId, extras: form.extraAccountIds ?? [] };
+  // Аккаунт рассылки, который больше не работает для продаж (номер отдали другому подразделению), остаётся в списке — чтобы снять галочку.
+  const pickable = [
+    ...accounts,
+    ...(c.accounts ?? [])
+      .filter((a) => !accounts.some((x) => x.id === a.id))
+      .map((a) => ({ id: a.id, name: a.name, username: a.username, status: a.status })),
+  ];
+  const changeAccounts = (next: AccountChoice) => {
+    if (next.primary !== form.accountId && c.chats > 0) {
+      const name = accounts.find((a) => a.id === next.primary)?.name ?? "—";
+      if (!confirm(t("Сделать основным «{name}»? Получатели останутся, если он видит эти чаты; остальные уберутся — у другого аккаунта другие чаты.", { name }))) return;
+    }
+    setForm((f) => ({ ...f, accountId: next.primary, extraAccountIds: next.extras }));
   };
 
   const upload = async (files: FileList | File[]) => {
@@ -262,23 +300,16 @@ function MessageCard({ c, accounts, onChange }: { c: Campaign; accounts: Campaig
 
   return (
     <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
-      <div className="grid gap-3 sm:grid-cols-[1fr_240px]">
-        <input
-          className={`${field} text-base font-semibold`}
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          maxLength={200}
-          aria-label={t("Название рассылки")}
-        />
-        <select className={field} value={form.accountId} onChange={(e) => changeAccount(e.target.value)} aria-label={t("Аккаунт Telegram")}>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-              {a.username ? ` (@${a.username})` : ""}
-              {a.status !== "Connected" ? t(" — не подключён") : ""}
-            </option>
-          ))}
-        </select>
+      <input
+        className={`${field} text-base font-semibold`}
+        value={form.name}
+        onChange={(e) => setForm({ ...form, name: e.target.value })}
+        maxLength={200}
+        aria-label={t("Название рассылки")}
+      />
+      <div className="mt-3">
+        <span className="mb-1.5 block text-sm font-medium text-ink">{t("Отправлять с аккаунтов Telegram")}</span>
+        <AccountPicker accounts={pickable} value={choice} onChange={changeAccounts} />
       </div>
 
       <div
@@ -434,17 +465,18 @@ function RecipientsCard({ c, onChange }: { c: Campaign; onChange: (c: Campaign) 
     }
   }, [c.id, search, type]);
 
+  const extras = (c.extraAccountIds ?? []).join(",");
   useEffect(() => {
     const timer = setTimeout(load, 200);
     return () => clearTimeout(timer);
-  }, [load, c.accountId]);
+  }, [load, c.accountId, extras]);
 
   const toggle = async (chat: CampaignChat) => {
     setBusy(chat.id);
     setError(null);
     try {
       if (chat.added) {
-        const r = c.recipients.find((x) => x.chatId === chat.id);
+        const r = c.recipients.find((x) => x.chatId === chat.id && (x.accountId ?? c.accountId) === c.accountId);
         if (r) await campaignsApi.removeRecipient(c.id, r.id);
       } else {
         const result = await campaignsApi.addRecipients(c.id, [chat.id]);
@@ -482,7 +514,7 @@ function RecipientsCard({ c, onChange }: { c: Campaign; onChange: (c: Campaign) 
     <section className="flex max-h-[720px] flex-col rounded-xl border border-line bg-surface p-4 sm:p-5">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-ink">
-          {t("Получатели")} <span className="text-sm font-normal text-ink-3">· {t("выбрано {n}", { n: c.counts.total })}</span>
+          {t("Получатели")} <span className="text-sm font-normal text-ink-3">· {t("выбрано {n}", { n: c.chats ?? c.counts.total })}</span>
         </h2>
         <button
           className="rounded-lg p-2 text-ink-3 hover:bg-muted hover:text-ink"
@@ -503,6 +535,12 @@ function RecipientsCard({ c, onChange }: { c: Campaign; onChange: (c: Campaign) 
           {busy === "sync" ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
         </button>
       </div>
+
+      {extras && (
+        <p className="mt-1 text-xs text-ink-3">
+          {t("Чаты основного аккаунта «{name}»; дополнительные аккаунты отправят тем же получателям, если видят их.", { name: c.accountName })}
+        </p>
+      )}
 
       <div className="relative mt-3">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
@@ -570,6 +608,11 @@ function RecipientsCard({ c, onChange }: { c: Campaign; onChange: (c: Campaign) 
                   {x.username && ` · @${x.username}`}
                 </span>
                 {!x.canSend && <span className="mt-0.5 block text-xs text-ink-3">{t("Нельзя писать: {reason}", { reason: x.reason ? t(x.reason) : t("нет доступа") })}</span>}
+                {x.canSend && x.missingFrom && x.missingFrom.length > 0 && (
+                  <span className="mt-0.5 block text-xs text-warn">
+                    {t("С {names} не уйдёт: аккаунт не видит этот чат или не может в него писать", { names: x.missingFrom.map((n) => `«${n}»`).join(", ") })}
+                  </span>
+                )}
               </span>
             </label>
           ))
@@ -579,8 +622,8 @@ function RecipientsCard({ c, onChange }: { c: Campaign; onChange: (c: Campaign) 
   );
 }
 
-/** Тест в один чат, отправка сейчас или по расписанию. */
-function SendBar({ c, onChange }: { c: Campaign; onChange: (c: Campaign) => void }) {
+/** Тест в один чат (с основного аккаунта), охват каждого аккаунта, отправка сейчас или по расписанию. */
+function SendBar({ c, preview, onChange }: { c: Campaign; preview: CampaignPreview | null; onChange: (c: Campaign) => void }) {
   const t = useT();
   const [testChat, setTestChat] = useState("");
   const [testChats, setTestChats] = useState<CampaignChat[]>([]);
@@ -594,6 +637,10 @@ function SendBar({ c, onChange }: { c: Campaign; onChange: (c: Campaign) => void
   }, [c.id, c.accountId]);
 
   const empty = !c.text && c.attachments.length === 0;
+  const chats = c.chats ?? c.counts.total;
+  const several = (c.accounts?.length ?? 1) > 1;
+  const sends = sendsOf(c);
+  const reach = several ? (preview?.accounts ?? []) : [];
 
   const run = async (what: string, action: () => Promise<void>) => {
     setBusy(what);
@@ -612,9 +659,19 @@ function SendBar({ c, onChange }: { c: Campaign; onChange: (c: Campaign) => void
     run("launch", async () => {
       const at = scheduled ? fromLocal(schedule) : null;
       if (scheduled && !at) throw new Error(t("Укажите дату и время отправки."));
-      const question = scheduled
-        ? t("Запланировать рассылку на {date} (Ташкент) для {n} получателей?", { date: schedule.replace("T", " "), n: c.counts.total })
-        : t("Отправить сейчас {n} получателям?", { n: c.counts.total });
+      const accounts = c.accounts?.length ?? 1;
+      const question = several
+        ? scheduled
+          ? t("Запланировать рассылку на {date} (Ташкент) для {chats} получателей с {accounts} аккаунтов (отправок: {n})?", {
+              date: schedule.replace("T", " "),
+              chats,
+              accounts,
+              n: sends,
+            })
+          : t("Отправить сейчас {chats} получателям с {accounts} аккаунтов (отправок: {n})?", { chats, accounts, n: sends })
+        : scheduled
+          ? t("Запланировать рассылку на {date} (Ташкент) для {n} получателей?", { date: schedule.replace("T", " "), n: chats })
+          : t("Отправить сейчас {n} получателям?", { n: chats });
       if (!confirm(question)) return;
       if (at !== c.scheduledAt) await campaignsApi.update(c.id, { ...inputOf(c), scheduledAt: at });
       onChange(await campaignsApi.launch(c.id));
@@ -624,7 +681,10 @@ function SendBar({ c, onChange }: { c: Campaign; onChange: (c: Campaign) => void
     <section className="mt-5 rounded-xl border border-line bg-surface p-4 sm:p-5">
       <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
         <div className="min-w-[260px] flex-1">
-          <span className="mb-1.5 block text-sm font-medium text-ink">{t("Тест — отправить себе или коллеге")}</span>
+          <span className="mb-1.5 block text-sm font-medium text-ink">
+            {t("Тест — отправить себе или коллеге")}
+            {several && <span className="font-normal text-ink-3"> · {t("с аккаунта «{name}»", { name: c.accountName })}</span>}
+          </span>
           <div className="flex gap-2">
             <select className={field} value={testChat} onChange={(e) => setTestChat(e.target.value)} aria-label={t("Чат для теста")}>
               <option value="">{t("Выберите чат…")}</option>
@@ -655,17 +715,36 @@ function SendBar({ c, onChange }: { c: Campaign; onChange: (c: Campaign) => void
             <span className="mb-1.5 block text-sm font-medium text-ink">{t("По расписанию (Ташкент)")}</span>
             <input className={field.replace("w-full", "w-auto")} type="datetime-local" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
           </label>
-          <button className={button} disabled={!!busy || !schedule || c.counts.total === 0 || empty} onClick={() => launch(true)}>
+          <button className={button} disabled={!!busy || !schedule || chats === 0 || empty} onClick={() => launch(true)}>
             <CalendarClock className="size-4" />
             {t("Запланировать")}
           </button>
-          <button className={`${primary} h-10 px-5`} disabled={!!busy || c.counts.total === 0 || empty} onClick={() => launch(false)}>
+          <button className={`${primary} h-10 px-5`} disabled={!!busy || chats === 0 || empty} onClick={() => launch(false)}>
             {busy === "launch" ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-            {t("Отправить сейчас")} · {c.counts.total}
+            {t("Отправить сейчас")} · {sends}
           </button>
         </div>
       </div>
-      {(empty || c.counts.total === 0) && (
+      {reach.length > 1 && chats > 0 && (
+        <ul className="mt-3 space-y-1 text-xs text-ink-2">
+          {reach.map((a) => (
+            <li key={a.id}>
+              <span className="font-medium text-ink">{a.name}</span>
+              {a.primary && <span className="text-ink-3"> · {t("основной")}</span>}
+              {" — "}
+              {t("уйдёт {n}", { n: a.sends })}
+              {a.missing > 0 && <span className="text-warn"> · {t("не уйдёт {n}", { n: a.missing })}</span>}
+              {a.status !== "Connected" && <span className="text-bad"> · {t("не подключён")}</span>}
+            </li>
+          ))}
+          {reach.some((a) => !a.primary && a.missing > 0) && (
+            <li className="text-ink-3">
+              {t("Дополнительный аккаунт отправляет только в чаты, которые видит: добавьте его в группы или напишите людям с этого аккаунта и обновите чаты (кнопка у списка получателей).")}
+            </li>
+          )}
+        </ul>
+      )}
+      {(empty || chats === 0) && (
         <p className="mt-3 text-xs text-ink-3">{empty ? t("Напишите текст или прикрепите файл.") : t("Отметьте получателей справа.")}</p>
       )}
       {message && <p className="mt-3 rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">{message}</p>}
@@ -681,19 +760,21 @@ function Details({ c }: { c: Campaign }) {
   const t = useT();
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
   const [filter, setFilter] = useState("");
+  const [account, setAccount] = useState("");
+  const several = (c.accounts?.length ?? 1) > 1;
 
   useEffect(() => {
     campaignsApi.preview(c.id).then(setPreview, () => undefined);
   }, [c.id]);
 
-  const rows = filter ? c.recipients.filter((r) => r.status === filter) : c.recipients;
+  const rows = c.recipients.filter((r) => (!filter || r.status === filter) && (!account || r.accountId === account));
 
   return (
     <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
         <h2 className="text-base font-semibold text-ink">{t("Отправленные данные")}</h2>
         <p className="mt-0.5 text-xs text-ink-3">
-          {c.accountName}
+          {accountNames(c).join(" + ")}
           {c.startedAt && ` · ${t("начата {date}", { date: tashkent(c.startedAt) })}`}
           {c.finishedAt && ` · ${t("завершена {date}", { date: tashkent(c.finishedAt) })}`}
           {c.createdBy && ` · ${c.createdBy}`}
@@ -725,16 +806,36 @@ function Details({ c }: { c: Campaign }) {
       <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-ink">
-            {t("Получатели")} <span className="text-sm font-normal text-ink-3">· {c.counts.total}</span>
+            {t("Получатели")}{" "}
+            <span className="text-sm font-normal text-ink-3">
+              · {several ? t("{chats} · отправок {n}", { chats: c.chats ?? c.counts.total, n: c.counts.total }) : c.counts.total}
+            </span>
           </h2>
-          <select className={field.replace("w-full", "w-auto").replace("h-10", "h-9")} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t("Статус")}>
-            <option value="">{t("Все")}</option>
-            {Object.entries(recipientStatus).map(([key, v]) => (
-              <option key={key} value={key}>
-                {t(v.label)}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap gap-2">
+            {several && (
+              <select
+                className={field.replace("w-full", "w-auto").replace("h-10", "h-9")}
+                value={account}
+                onChange={(e) => setAccount(e.target.value)}
+                aria-label={t("Аккаунт Telegram")}
+              >
+                <option value="">{t("Все аккаунты")}</option>
+                {c.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <select className={field.replace("w-full", "w-auto").replace("h-10", "h-9")} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={t("Статус")}>
+              <option value="">{t("Все")}</option>
+              {Object.entries(recipientStatus).map(([key, v]) => (
+                <option key={key} value={key}>
+                  {t(v.label)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="mt-3 max-h-[600px] overflow-y-auto">
           {rows.map((r) => (
@@ -744,6 +845,7 @@ function Details({ c }: { c: Campaign }) {
                 <span className="text-xs text-ink-3">
                   {t(typeLabel[r.type])}
                   {r.username && ` · @${r.username}`}
+                  {several && ` · ${t("с «{name}»", { name: accountName(c, r.accountId) })}`}
                   {r.attempts > 1 && ` · ${t("попыток {n}", { n: r.attempts })}`}
                 </span>
                 {r.error && <span className="mt-0.5 block text-xs text-bad">{t(r.error)}</span>}

@@ -87,7 +87,18 @@ export type ReportJobInput = Pick<ReportJob, "enabled" | "time" | "timeZone" | "
 
 export type ChatType = "Private" | "Group" | "Channel";
 
-export type ReportChatRef = { id: string; title: string; type: ChatType; canSend: boolean; peerId: number; linked: string | null };
+export type ReportChatRef = {
+  id: string;
+  title: string;
+  type: ChatType;
+  canSend: boolean;
+  peerId: number;
+  linked: string | null;
+  /** Чей это чат (аккаунт Telegram). */
+  accountId?: string | null;
+  /** С каких аккаунтов получателя отчёт уйдёт в этот чат (тот же человек или группа в их диалогах). */
+  via?: string[] | null;
+};
 
 export type DeliveryStatus = "pending" | "sending" | "sent" | "failed" | "skipped" | "unknown";
 
@@ -130,6 +141,10 @@ export type ReportRecipient = {
   failedWeek?: number;
   /** РМ — пользователь OneBase с ролью «РМ»: отчёт по регионам из его профиля; null — РМ по направлению или вся страна. */
   userId?: string | null;
+  /** «Отправлять через», как сохранено: [] — основной аккаунт автоотчётов. */
+  accountIds?: string[] | null;
+  /** С каких аккаунтов уходят отчёты (выбранные или основной). */
+  sendAccounts?: string[] | null;
   /** Только в интерфейсе: имя для списка (telegram-recipients displayName) — не уходит на сервер. */
   display?: string;
 };
@@ -151,6 +166,8 @@ export type ReportRecipientInput = {
   /** Только у выключенного: причина и срок (yyyy-mm-dd). */
   disabledReason?: string | null;
   disabledUntil?: string | null;
+  /** «Отправлять через»: аккаунты Telegram продаж; [] — основной аккаунт автоотчётов; не передано — не менять (массовые действия). */
+  accountIds?: string[];
 };
 
 export type ReportPerson = { id: number; name: string };
@@ -182,6 +199,8 @@ export type ReportChat = {
   /** Пользователь OneBase, чей Telegram подтверждён кодом и чей это личный чат. */
   linkedUser: string | null;
   linkedUserId?: string | null;
+  /** Чей это чат (аккаунт Telegram). */
+  accountId?: string | null;
 };
 
 /** Причина пропуска отправки (сервер, ReportSkipReasons). */
@@ -208,6 +227,8 @@ export type ReportOverview = {
   freshness: ReportFreshness;
   /** Пользователи с ролью «РМ» — выбор получателя-РМ. */
   rmUsers?: ReportRmUser[] | null;
+  /** Чаты остальных аккаунтов продаж (chats — только основного): выбор чатов при «Отправлять через» с нескольких аккаунтов. */
+  otherChats?: ReportChat[] | null;
 };
 
 /** Формулы целей недели и пороги еженедельного PDF (доли: 0.3 = 30%). */

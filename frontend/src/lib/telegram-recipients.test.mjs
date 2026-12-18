@@ -5,6 +5,7 @@ import {
   NO_FILTERS,
   activeCount,
   addReports,
+  chosenPeers,
   attention,
   disable,
   displayName,
@@ -19,16 +20,23 @@ import {
   matrix,
   nearSends,
   parseFilters,
+  peerChats,
   isProblem,
   regionIdsOf,
   reportSummary,
   scopeProblem,
+  sendAccounts,
   setTimes,
   sortRows,
   templateCodes,
   templateOf,
+  testTargets,
   timesOf,
+  toggleAccount,
+  togglePeer,
+  unseenChats,
 } from "./telegram-recipients.ts";
+import { readFileSync } from "node:fs";
 
 const ALL = [1, 2, 3, 4, 5, 6, 7];
 const WORK = [1, 2, 3, 4, 5, 6];
@@ -218,4 +226,80 @@ test("массовые действия: отчёт, время, отключе�
   assert.deepEqual([off.enabled, off.disabledReason, off.disabledUntil], [false, "отпуск", "2026-11-20"]);
   assert.deepEqual([enable(off).enabled, enable(off).disabledReason, enable(off).disabledUntil], [true, null, null]);
   assert.deepEqual([inputOf(jamshid).disabledReason, inputOf(jamshid).disabledUntil], ["отпуск", "2026-11-10"]);
+});
+
+test("«Отправлять через»: галочки аккаунтов, один человек или группа — одна строка, чего аккаунт не видит", () => {
+  // Основной — A, второй — B. Группа −100 есть у обоих, Нодира (77) — только у A, Бахтиёр (88) — только у B.
+  const opt = (id, account, peerId, title, extra = {}) => ({ id, title, type: "Group", username: null, peerId, canSend: true, reason: null, linkedUser: null, accountId: account, ...extra });
+  const chats = [
+    opt("a-grp", "A", -100, "Группа Навои"),
+    opt("a-77", "A", 77, "Нодира", { type: "Private", linkedUser: "Нодира С.", linkedUserId: "u77" }),
+    opt("b-grp", "B", -100, "Группа Навои", { canSend: false, reason: "нет прав" }),
+    opt("b-88", "B", 88, "Бахтиёр", { type: "Private" }),
+  ];
+
+  // Без отметок — основной; только основной — пусто (как хранит сервер); последний аккаунт не снимается.
+  assert.deepEqual(sendAccounts([], "A"), ["A"]);
+  assert.deepEqual(sendAccounts(["B", "B"], "A"), ["B"]);
+  assert.deepEqual(toggleAccount([], "A", "B"), ["A", "B"]);
+  assert.deepEqual(toggleAccount(["A", "B"], "A", "B"), []);
+  assert.deepEqual(toggleAccount(["A", "B"], "A", "A"), ["B"]);
+  assert.deepEqual(toggleAccount(["B"], "A", "B"), ["B"]);
+  assert.deepEqual(toggleAccount([], "A", "A"), []);
+
+  // Только A: его чаты. Оба: группа — одна строка (чат основного), писать можно хоть с одного; у каждой строки — кто её видит.
+  assert.deepEqual(peerChats(chats, ["A"], "A").map((c) => c.id), ["a-grp", "a-77"]);
+  const both = peerChats(chats, ["A", "B"], "A");
+  assert.deepEqual(both.map((c) => [c.id, c.accounts.join("+"), c.canSend]), [["a-grp", "A+B", true], ["a-77", "A", true], ["b-88", "B", true]]);
+  assert.deepEqual(peerChats(chats, ["B"], "A").map((c) => [c.id, c.canSend, c.reason]), [["b-grp", false, "нет прав"], ["b-88", true, null]]);
+  assert.equal(both[1].linkedUserId, "u77");
+
+  // Выбор — по человеку или группе: сохранённый чат A отмечает группу и в списке B; снять — убрать все её чаты.
+  assert.deepEqual([...chosenPeers(["a-grp"], chats)], [-100]);
+  const grpB = peerChats(chats, ["B"], "A")[0];
+  assert.deepEqual(togglePeer(["a-grp", "a-77"], chats, grpB), ["a-77"]);
+  assert.deepEqual(togglePeer(["a-77"], chats, grpB), ["a-77", "b-grp"]);
+
+  // Чего не видит отмеченный аккаунт; тест уходит с каждого аккаунта в его чат, куда можно писать.
+  assert.deepEqual(unseenChats(["a-grp", "a-77"], chats, ["A", "B"], "A"), [{ account: "B", peerId: 77, title: "Нодира" }]);
+  assert.deepEqual(unseenChats(["a-77"], chats, ["B"], "A"), [{ account: "B", peerId: 77, title: "Нодира" }]);
+  assert.deepEqual(testTargets(["a-grp", "a-77"], chats, ["A", "B"], "A").map((c) => c.id), ["a-grp", "a-77"]); // у B в группе писать нельзя, Нодиры нет
+  assert.deepEqual(testTargets(["a-grp", "b-88"], chats, ["A", "B"], "A").map((c) => c.id), ["a-grp", "b-88"]);
+  // Чат без accountId (старый сервер) — основной аккаунт.
+  assert.deepEqual(peerChats([{ ...chats[0], accountId: undefined }], ["A"], "A").map((c) => c.accounts), [["A"]]);
+
+  // Сохранение получателя несёт выбор аккаунтов, а массовые действия его не теряют.
+  assert.deepEqual(inputOf({ ...shahzod, accountIds: ["A", "B"] }).accountIds, ["A", "B"]);
+  assert.deepEqual(inputOf(shahzod).accountIds, []);
+});
+
+test("«Отправлять через»: у всех надписей есть узбекский перевод", () => {
+  const uz = readFileSync(new URL("../i18n/uz/telegramRecipients.ts", import.meta.url), "utf8") + readFileSync(new URL("../i18n/uz/telegramReports.ts", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../components/telegram/recipients/RecipientPanel.tsx", import.meta.url), "utf8");
+  const sheet = readFileSync(new URL("../components/telegram/TelegramReports.tsx", import.meta.url), "utf8");
+  const keys = [
+    "Отправлять через",
+    "основной",
+    "Отчёты уйдут с каждого отмеченного аккаунта — в те же чаты (тот же человек или группа в его диалогах).",
+    "Отметьте второй аккаунт, чтобы отчёты уходили с обоих.",
+    "через: {names}",
+    "Чат «{chat}» не видит ни один отмеченный аккаунт — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.",
+    "Аккаунт «{account}» не видит чат «{chat}» — туда отчёт уйдёт только с остальных аккаунтов.",
+    "с {n} аккаунтов",
+    "Основной аккаунт Telegram",
+    "С него уходят отчёты получателям без своих галочек «Отправлять через». У получателя можно отметить и другие аккаунты — тогда отчёты уйдут с каждого.",
+    "Получатели без своих галочек «Отправлять через» будут получать отчёты с нового аккаунта — в те же чаты, если он их видит. Сменить аккаунт?",
+  ];
+  for (const key of keys) {
+    assert.ok(uz.includes(`"${key}"`), `нет перевода: ${key}`);
+    assert.ok(panel.includes(`"${key}"`) || sheet.includes(`"${key}"`) || key === "с {n} аккаунтов", `надпись не используется: ${key}`);
+  }
+  // Сообщения сервера о нескольких аккаунтах — тоже с переводом.
+  for (const key of [
+    "Аккаунт «{account}» не видит чат «{chat}» — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.",
+    "Чат «{chat}» не виден ни одному из отмеченных аккаунтов — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.",
+    "Аккаунт Telegram «{account}» убран у получателя из «Отправлять через».",
+  ]) {
+    assert.ok(uz.includes(`"${key}"`), `нет перевода: ${key}`);
+  }
 });

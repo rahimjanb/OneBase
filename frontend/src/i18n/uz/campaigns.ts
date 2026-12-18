@@ -320,6 +320,34 @@ const dict: Dict = {
   "попыток {n}": "urinishlar: {n}",
   "повтор {date}": "takror {date}",
 
+  // Рассылка с нескольких аккаунтов (галочки аккаунтов, охват, с какого аккаунта ушло).
+  "Нужен хотя бы один аккаунт": "Kamida bitta akkaunt kerak",
+  "Из чатов основного аккаунта выбираются получатели; через него — тест": "Qabul qiluvchilar asosiy akkaunt chatlaridan tanlanadi; test ham u orqali yuboriladi",
+  "основной": "asosiy",
+  "сделать основным": "asosiy qilish",
+  "Каждый отмеченный аккаунт отправит сообщение всем получателям — со своего номера. Получатели выбираются из чатов основного аккаунта; если дополнительный аккаунт не видит чат, с него туда не уйдёт.":
+    "Belgilangan har bir akkaunt xabarni barcha qabul qiluvchilarga o'z raqamidan yuboradi. Qabul qiluvchilar asosiy akkaunt chatlaridan tanlanadi; qo'shimcha akkaunt chatni ko'rmasa, undan u yerga xabar ketmaydi.",
+  "Отметьте второй аккаунт, чтобы получатели получили сообщение с обоих номеров.": "Qabul qiluvchilar xabarni ikkala raqamdan olishi uchun ikkinchi akkauntni belgilang.",
+  "Отправлять с аккаунтов Telegram": "Telegram akkauntlaridan yuborish",
+  "Сделать основным «{name}»? Получатели останутся, если он видит эти чаты; остальные уберутся — у другого аккаунта другие чаты.":
+    "«{name}» asosiy qilinsinmi? U ko'radigan chatlardagi qabul qiluvchilar qoladi, qolganlari olib tashlanadi — boshqa akkauntda boshqa chatlar.",
+  "Чаты основного аккаунта «{name}»; дополнительные аккаунты отправят тем же получателям, если видят их.":
+    "«{name}» asosiy akkaunti chatlari; qo'shimcha akkauntlar shu qabul qiluvchilarga, agar ularni ko'rsa, yuboradi.",
+  "С {names} не уйдёт: аккаунт не видит этот чат или не может в него писать": "{names} dan ketmaydi: akkaunt bu chatni ko'rmaydi yoki unga yoza olmaydi",
+  "Запланировать рассылку на {date} (Ташкент) для {chats} получателей с {accounts} аккаунтов (отправок: {n})?":
+    "Tarqatma {date} (Toshkent) ga {chats} ta qabul qiluvchi uchun {accounts} ta akkauntdan rejalashtirilsinmi (yuborishlar: {n})?",
+  "Отправить сейчас {chats} получателям с {accounts} аккаунтов (отправок: {n})?": "Hozir {chats} ta qabul qiluvchiga {accounts} ta akkauntdan yuborilsinmi (yuborishlar: {n})?",
+  "с аккаунта «{name}»": "«{name}» akkauntidan",
+  "уйдёт {n}": "ketadi: {n}",
+  "не уйдёт {n}": "ketmaydi: {n}",
+  "Дополнительный аккаунт отправляет только в чаты, которые видит: добавьте его в группы или напишите людям с этого аккаунта и обновите чаты (кнопка у списка получателей).":
+    "Qo'shimcha akkaunt faqat o'zi ko'radigan chatlarga yuboradi: uni guruhlarga qo'shing yoki odamlarga shu akkauntdan yozing va chatlarni yangilang (qabul qiluvchilar ro'yxatidagi tugma).",
+  "{chats} · отправок {n}": "{chats} · yuborishlar: {n}",
+  "Все аккаунты": "Barcha akkauntlar",
+  "с «{name}»": "«{name}» dan",
+  "отправок {n}": "yuborishlar: {n}",
+  "Аккаунты: {names}": "Akkauntlar: {names}",
+
   // Подразделения аккаунта Telegram (components/telegram/TelegramDepartments).
   "Подразделения": "Bo'linmalar",
   "Подразделение": "Bo'linma",

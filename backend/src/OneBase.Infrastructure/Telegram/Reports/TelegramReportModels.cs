@@ -41,8 +41,12 @@ public sealed record ReportJobView(
 
 public sealed record ReportJobInput(bool Enabled, string? Time, string? TimeZone, IReadOnlyList<int>? Days, int? CatchUpMinutes);
 
-/// <summary>Чат получателя. Linked — личный чат человека, чей Telegram подтверждён кодом привязки в OneBase (имя пользователя OneBase).</summary>
-public sealed record ReportChatRef(Guid Id, string Title, string Type, bool CanSend, long PeerId, string? Linked);
+/// <summary>
+/// Чат получателя. Linked — личный чат человека, чей Telegram подтверждён кодом привязки в OneBase (имя пользователя OneBase). AccountId — чей это
+/// чат; Via — с каких аккаунтов получателя отчёт уйдёт в этот чат (тот же человек или группа в их диалогах).
+/// </summary>
+public sealed record ReportChatRef(Guid Id, string Title, string Type, bool CanSend, long PeerId, string? Linked, Guid? AccountId = null,
+    IReadOnlyList<Guid>? Via = null);
 
 /// <summary>Последняя отправка получателю — для строки списка.</summary>
 public sealed record ReportDeliveryBrief(string Report, string Chat, string Status, DateTimeOffset At, string? Error);
@@ -77,12 +81,15 @@ public sealed record ReportRecipientView(
     string? Supervisor = null,
     DateTimeOffset? LastSentAt = null,
     int FailedWeek = 0,
-    Guid? UserId = null);
+    Guid? UserId = null,
+    IReadOnlyList<Guid>? AccountIds = null,
+    IReadOnlyList<Guid>? SendAccounts = null);
 
 /// <summary>
 /// Получатель для сохранения. РМ — UserId (пользователь с ролью «РМ», отчёт по регионам из его профиля) или DirectionId (направление; оба
 /// пусто — вся страна). DisabledReason и DisabledUntil — только у выключенного (у включённого очищаются): причина и срок — напоминание, сам
-/// получатель после срока не включается.
+/// получатель после срока не включается. AccountIds — «Отправлять через»: аккаунты Telegram продаж ([] — основной аккаунт автоотчётов; null —
+/// не менять: массовые действия и прежние клиенты выбор не стирают).
 /// </summary>
 public sealed record ReportRecipientInput(
     string? Role,
@@ -98,7 +105,8 @@ public sealed record ReportRecipientInput(
     string? Language = null,
     string? DisabledReason = null,
     DateOnly? DisabledUntil = null,
-    Guid? UserId = null);
+    Guid? UserId = null,
+    IReadOnlyList<Guid>? AccountIds = null);
 
 /// <summary>Массовое действие над получателями («Включить отчёт», «Привязать чат», «Отключить», отмена) — все строки одним сохранением.</summary>
 public sealed record ReportRecipientsBulkInput(IReadOnlyList<ReportRecipientBulkItem>? Items);
@@ -117,16 +125,21 @@ public sealed record ReportDirectionOption(Guid Id, string Name, string? Manager
 public sealed record ReportRmUserOption(Guid Id, string Name, IReadOnlyList<Guid> RegionIds, int Agents);
 
 /// <summary>
-/// Чат аккаунта для выбора получателя; LinkedUser (LinkedUserId) — пользователь OneBase, чей Telegram подтверждён кодом и чей это личный чат.
+/// Чат аккаунта для выбора получателя; LinkedUser (LinkedUserId) — пользователь OneBase, чей Telegram подтверждён кодом и чей это личный чат;
+/// AccountId — чей это чат.
 /// </summary>
 public sealed record ReportChatOption(Guid Id, string Title, string Type, string? Username, long PeerId, bool CanSend, string? Reason, string? LinkedUser,
-    Guid? LinkedUserId = null);
+    Guid? LinkedUserId = null, Guid? AccountId = null);
 
 /// <summary>Отправки за 7 дней — для плитки мониторинга; SkippedBy — пропуски по причинам (ReportSkipReasons), больше — первыми.</summary>
 public sealed record ReportMetrics(int Sent, int Failed, int Skipped, int Unknown, int Pending, IReadOnlyList<ReportSkipCount>? SkippedBy = null);
 
 public sealed record ReportSkipCount(string Key, int Count);
 
+/// <summary>
+/// Всё для «Автоматических отчётов». Chats — чаты основного аккаунта (тестовые отправки, массовые действия), OtherChats — чаты остальных аккаунтов
+/// продаж (получатель с галочками «Отправлять через» выбирает чаты и из них).
+/// </summary>
 public sealed record ReportOverview(
     ReportSettingsView Settings,
     IReadOnlyList<ReportAccountOption> Accounts,
@@ -140,7 +153,8 @@ public sealed record ReportOverview(
     ReportMetrics Metrics,
     WeeklyPdfSettingsView WeeklyPdf,
     ReportFreshness Freshness,
-    IReadOnlyList<ReportRmUserOption>? RmUsers = null);
+    IReadOnlyList<ReportRmUserOption>? RmUsers = null,
+    IReadOnlyList<ReportChatOption>? OtherChats = null);
 
 /// <summary>Формулы целей недели и пороги еженедельного PDF (доли — 0,3 = 30%).</summary>
 public sealed record WeeklyPdfFormulas(decimal GoalAkbFactor, decimal GoalPromoFactor, int GoalPromoMin, decimal ReturnShare15To30, decimal ReturnShare30Plus,

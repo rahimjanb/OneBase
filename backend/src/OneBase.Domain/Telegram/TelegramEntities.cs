@@ -291,11 +291,18 @@ public enum TelegramCampaignStatus
     Failed,
 }
 
-/// <summary>Рассылка: аккаунт, текст, вложения (зафиксированы при добавлении), получатели со своими статусами, расписание и скорость.</summary>
+/// <summary>
+/// Рассылка: аккаунты, текст, вложения (зафиксированы при добавлении), получатели со своими статусами, расписание и скорость.
+/// Основной аккаунт (AccountId) — из его диалогов выбираются получатели, через него тест; дополнительные (ExtraAccountIds) отправляют
+/// тем же получателям ещё раз, каждый со своего номера.
+/// </summary>
 public class TelegramCampaign : Entity
 {
     public Guid AccountId { get; set; }
     public TelegramAccount? Account { get; set; }
+
+    /// <summary>Дополнительные аккаунты Telegram продаж (без основного, без повторов); пусто — рассылка с одного основного, как раньше.</summary>
+    public List<Guid> ExtraAccountIds { get; set; } = [];
 
     public required string Name { get; set; }
     public string? Description { get; set; }
@@ -333,14 +340,18 @@ public enum TelegramRecipientStatus
 }
 
 /// <summary>
-/// Получатель рассылки: один чат — одна строка (уникально по рассылке и чату). Отправленный не отправляется повторно; «Повторить ошибки»
-/// возвращает в очередь только ошибочные.
+/// Получатель рассылки — одна отправка: чат × аккаунт (уникально по рассылке, аккаунту и чату). Отправленный не отправляется повторно;
+/// «Повторить ошибки» возвращает в очередь только ошибочные.
 /// </summary>
 public class TelegramCampaignRecipient : Entity
 {
     public Guid CampaignId { get; set; }
     public TelegramCampaign? Campaign { get; set; }
 
+    /// <summary>Аккаунт, с которого уходит эта отправка: основной аккаунт рассылки или один из дополнительных.</summary>
+    public Guid AccountId { get; set; }
+
+    /// <summary>Чат аккаунта отправки; дополнительный аккаунт не видит чат — чат основного аккаунта (строка «Отменено» с причиной).</summary>
     public Guid ChatId { get; set; }
     public long PeerId { get; set; }
     public required string Title { get; set; }

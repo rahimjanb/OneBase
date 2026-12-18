@@ -23,7 +23,11 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
     <>
       <PageHeader
         title={campaign.name}
-        subtitle={t("Аккаунт «{name}»", { name: campaign.accountName })}
+        subtitle={
+          (campaign.accounts?.length ?? 1) > 1
+            ? t("Аккаунты: {names}", { names: campaign.accounts.map((a) => `«${a.name}»`).join(", ") })
+            : t("Аккаунт «{name}»", { name: campaign.accountName })
+        }
         back="/campaigns"
         breadcrumbs={[{ label: "OneBase", href: "/" }, { label: t("Рассылки"), href: "/campaigns" }, { label: campaign.name }]}
       />

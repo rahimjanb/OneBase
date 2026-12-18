@@ -321,7 +321,13 @@ function SettingsSheet({ data, open, onClose, onSaved }: { data: ReportOverview;
   const account = data.accounts.find((a) => a.id === form.accountId);
   const edit = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const save = async () => {
-    if (s.accountId && form.accountId !== s.accountId && data.recipients.length > 0 && !window.confirm(t("Чаты другого аккаунта уберутся у получателей. Сменить аккаунт?"))) return;
+    if (
+      s.accountId &&
+      form.accountId !== s.accountId &&
+      data.recipients.length > 0 &&
+      !window.confirm(t("Получатели без своих галочек «Отправлять через» будут получать отчёты с нового аккаунта — в те же чаты, если он их видит. Сменить аккаунт?"))
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -354,7 +360,7 @@ function SettingsSheet({ data, open, onClose, onSaved }: { data: ReportOverview;
     >
       <div className="space-y-4">
         <label className="block">
-          <span className="mb-1.5 block text-sm font-medium text-ink">{t("Аккаунт Telegram")}</span>
+          <span className="mb-1.5 block text-sm font-medium text-ink">{data.accounts.length > 1 ? t("Основной аккаунт Telegram") : t("Аккаунт Telegram")}</span>
           <select className={field} value={form.accountId} onChange={(e) => edit({ accountId: e.target.value })}>
             <option value="">{t("Не выбран")}</option>
             {data.accounts.map((a) => (
@@ -367,6 +373,11 @@ function SettingsSheet({ data, open, onClose, onSaved }: { data: ReportOverview;
           </select>
         </label>
         {account && account.status !== "Connected" && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{t("Аккаунт не подключён — отчёты не уйдут, пока его не подключить на странице Telegram.")}</p>}
+        {data.accounts.length > 1 && (
+          <p className="text-[12px] text-ink-3">
+            {t("С него уходят отчёты получателям без своих галочек «Отправлять через». У получателя можно отметить и другие аккаунты — тогда отчёты уйдут с каждого.")}
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium text-ink">{t("Язык картинок")}</span>

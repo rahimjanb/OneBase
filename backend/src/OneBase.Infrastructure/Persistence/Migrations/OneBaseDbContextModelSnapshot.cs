@@ -19374,6 +19374,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.PrimitiveCollection<List<Guid>>("ExtraAccountIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
                     b.Property<DateTimeOffset?>("FinishedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -19485,6 +19489,9 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
@@ -19541,10 +19548,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CampaignId", "PeerId")
-                        .IsUnique();
+                    b.HasIndex("AccountId");
 
                     b.HasIndex("Status", "NextAttemptAt");
+
+                    b.HasIndex("CampaignId", "AccountId", "PeerId")
+                        .IsUnique();
 
                     b.ToTable("CampaignRecipients", "telegram");
                 });
@@ -20457,6 +20466,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<List<Guid>>("AccountIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
 
                     b.Property<long?>("AgentId")
                         .HasColumnType("bigint");
@@ -24115,6 +24128,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("OneBase.Domain.Telegram.TelegramCampaignRecipient", b =>
                 {
+                    b.HasOne("OneBase.Domain.Telegram.TelegramAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("OneBase.Domain.Telegram.TelegramCampaign", "Campaign")
                         .WithMany("Recipients")
                         .HasForeignKey("CampaignId")

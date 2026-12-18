@@ -406,6 +406,33 @@ const telegramReports: Dict = {
   "Время формирования — ЧЧ:ММ.": "Shakllantirish vaqti — SS:DD.",
   "Чат не найден у аккаунта автоотчётов — обновите чаты в «Настройки → Telegram → Чаты».": "Avtomatik hisobotlar akkauntida chat topilmadi — «Sozlamalar → Telegram → Chatlar» da chatlarni yangilang.",
   "Чат принадлежит другому аккаунту Telegram.": "Chat boshqa Telegram akkauntiga tegishli.",
+  // Несколько аккаунтов Telegram: «Отправлять через» у получателя, основной аккаунт (18.12).
+  "Получатели без своих галочек «Отправлять через» будут получать отчёты с нового аккаунта — в те же чаты, если он их видит. Сменить аккаунт?":
+    "«Qaysi akkauntdan yuborish» belgilanmagan qabul qiluvchilar hisobotlarni yangi akkauntdan oladi — agar u ko'rsa, o'sha chatlarga. Akkauntni almashtirasizmi?",
+  "Основной аккаунт Telegram": "Asosiy Telegram akkaunti",
+  "С него уходят отчёты получателям без своих галочек «Отправлять через». У получателя можно отметить и другие аккаунты — тогда отчёты уйдут с каждого.":
+    "Undan «Qaysi akkauntdan yuborish» belgilanmagan qabul qiluvchilarga hisobotlar yuboriladi. Qabul qiluvchida boshqa akkauntlarni ham belgilash mumkin — unda hisobotlar har biridan yuboriladi.",
+  "Аккаунт «{account}» не видит чат «{chat}» — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.":
+    "«{account}» akkaunti «{chat}» chatini ko'rmaydi — akkauntni guruhga qo'shing yoki shu akkauntdan odamga yozing va chatlarni yangilang.",
+  "Не выбран аккаунт Telegram автоотчётов.": "Avtohisobotlar uchun Telegram akkaunti tanlanmagan.",
+  "Аккаунт Telegram из «Отправлять через» удалён или работает не для продаж — выберите другой.":
+    "«Qaysi akkauntdan yuborish»dagi Telegram akkaunti o'chirilgan yoki savdo uchun ishlamaydi — boshqasini tanlang.",
+  "Аккаунт Telegram не найден или работает не для продаж — выберите другой в «Отправлять через».":
+    "Telegram akkaunti topilmadi yoki savdo uchun ishlamaydi — «Qaysi akkauntdan yuborish»da boshqasini tanlang.",
+  "Чат не найден у аккаунтов автоотчётов — обновите чаты.": "Chat avtohisobotlar akkauntlarida topilmadi — chatlarni yangilang.",
+  "Чат «{chat}» не виден ни одному из отмеченных аккаунтов — добавьте аккаунт в группу или напишите человеку с этого аккаунта и обновите чаты.":
+    "«{chat}» chati belgilangan akkauntlarning hech biriga ko'rinmaydi — akkauntni guruhga qo'shing yoki shu akkauntdan odamga yozing va chatlarni yangilang.",
+  "Чат принадлежит аккаунту Telegram, который работает не для продаж.": "Chat savdo uchun ishlamaydigan Telegram akkauntiga tegishli.",
+  "Аккаунт Telegram «{account}» работает не для продаж — выберите другой в «Отправлять через».":
+    "«{account}» Telegram akkaunti savdo uchun ishlamaydi — «Qaysi akkauntdan yuborish»da boshqasini tanlang.",
+  "Аккаунт Telegram «{account}» работает не для продаж — выберите другой в «Отправлять через» у получателя.":
+    "«{account}» Telegram akkaunti savdo uchun ishlamaydi — qabul qiluvchining «Qaysi akkauntdan yuborish» bo'limida boshqasini tanlang.",
+  "Аккаунт Telegram «{account}» не подключён — «Настройки → Telegram → Подключение».":
+    "«{account}» Telegram akkaunti ulanmagan — «Sozlamalar → Telegram → Ulanish».",
+  "Аккаунт Telegram удалён — выберите другой в «Отправлять через» у получателя.":
+    "Telegram akkaunti o'chirilgan — qabul qiluvchining «Qaysi akkauntdan yuborish» bo'limida boshqasini tanlang.",
+  "Аккаунт Telegram «{account}» убран у получателя из «Отправлять через».":
+    "«{account}» Telegram akkaunti qabul qiluvchining «Qaysi akkauntdan yuborish» ro'yxatidan olib tashlangan.",
   "В этот чат писать нельзя (бот заблокирован или нет прав).": "Bu chatga yozib bo'lmaydi (bloklangan yoki huquq yo'q).",
   "Условие отчёта не выполнено.": "Hisobot sharti bajarilmagan.",
   "У ТП есть заказы ({n}) — напоминание не нужно": "TP da buyurtmalar bor ({n}) — eslatma kerak emas",

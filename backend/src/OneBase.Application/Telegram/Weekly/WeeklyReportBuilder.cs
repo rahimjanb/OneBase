@@ -167,7 +167,8 @@ public sealed partial class WeeklyReportBuilder(
         var kpi = new WeeklyKpiMetrics(kpiPeople.Count > 0, money, kpiView.LoadedAt, kpiPeople.Select(p => ToKpiPerson(p, calendar.MonthWorkDaysLeft)).ToList());
         if (kpiPeople.Count == 0)
         {
-            warnings.Add(WeeklyNote.Of("kpi-missing"));
+            // KPI месяца не загружены — пробел в данных; загружены, но у области их нет (нет KPI-плана в Linko) — так и пишем.
+            warnings.Add(WeeklyNote.Of(kpiView.LoadedAt is null ? "kpi-missing" : "kpi-none"));
         }
 
         var team = regionViews.Values.SelectMany(v => v.Team).GroupBy(t => t.AgentId).ToDictionary(g => g.Key, g => g.First());

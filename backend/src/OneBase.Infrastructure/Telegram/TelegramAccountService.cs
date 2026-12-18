@@ -185,12 +185,19 @@ public sealed class TelegramAccountService(
     public async Task DeleteAccountAsync(Guid id, Guid userId, CancellationToken ct = default)
     {
         var account = await AccountAsync(id, ct);
-        if (await db.TelegramCampaigns.AnyAsync(c => c.AccountId == id, ct))
+        if (await db.TelegramCampaigns.AnyAsync(c => c.AccountId == id || c.ExtraAccountIds.Contains(id), ct)
+            || await db.TelegramCampaignRecipients.AnyAsync(r => r.AccountId == id, ct))
         {
             throw new TelegramException("У аккаунта есть рассылки — их журнал нужен. Отключите аккаунт вместо удаления.", TelegramErrorKind.Config);
         }
 
         await SafeLogoutAsync(id, ct);
+        // «Отправлять через» у получателей автоотчётов: удалённый аккаунт убирается (не осталось ни одного — основной аккаунт автоотчётов).
+        foreach (var subscription in await db.TelegramReportSubscriptions.Where(s => s.AccountIds.Contains(id)).ToListAsync(ct))
+        {
+            subscription.AccountIds = subscription.AccountIds.Where(a => a != id).ToList();
+        }
+
         db.TelegramAccounts.Remove(account);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.account.deleted", nameof(TelegramAccount), id.ToString(), new { account.Name }, ct);

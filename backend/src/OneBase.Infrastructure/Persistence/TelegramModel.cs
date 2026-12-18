@@ -206,8 +206,10 @@ internal static class TelegramModel
             e.Property(x => x.Error).HasMaxLength(1000);
             e.Property(x => x.MessageIds).HasMaxLength(500);
             e.HasOne(x => x.Campaign).WithMany(x => x.Recipients).HasForeignKey(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
-            // Один чат — один раз в рассылке: повторный запуск и «повторить ошибки» не создают второе отправление.
-            e.HasIndex(x => new { x.CampaignId, x.PeerId }).IsUnique();
+            // Аккаунт отправки: аккаунт с рассылками не удаляется — их журнал нужен.
+            e.HasOne<TelegramAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Restrict);
+            // Один чат — один раз с каждого аккаунта рассылки: повторный запуск и «повторить ошибки» не создают второе отправление.
+            e.HasIndex(x => new { x.CampaignId, x.AccountId, x.PeerId }).IsUnique();
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
         });
 

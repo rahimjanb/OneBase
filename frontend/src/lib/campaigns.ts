@@ -10,6 +10,9 @@ export type RecipientStatus = "Pending" | "Sending" | "Sent" | "Failed" | "Cance
 
 export type CampaignCounts = { total: number; pending: number; sending: number; sent: number; failed: number; cancelled: number };
 
+/** Аккаунт рассылки: основной (primary — из его диалогов выбираются получатели, через него тест) или дополнительный. */
+export type CampaignAccountRef = { id: string; name: string; username: string | null; status: string; primary: boolean };
+
 export type CampaignListItem = {
   id: string;
   name: string;
@@ -25,6 +28,10 @@ export type CampaignListItem = {
   /** Начало текста (до 160 символов). */
   textPreview: string | null;
   files: number;
+  /** Аккаунты рассылки: основной первым, затем дополнительные. */
+  accounts: CampaignAccountRef[] | null;
+  /** Выбранные чаты (получатели основного аккаунта); counts — отправки, по строке на чат × аккаунт. */
+  chats: number;
 };
 
 export type CampaignRecipient = {
@@ -39,6 +46,8 @@ export type CampaignRecipient = {
   nextAttemptAt: string | null;
   sentAt: string | null;
   error: string | null;
+  /** Аккаунт, с которого уходит эта отправка. */
+  accountId: string;
 };
 
 export type CampaignAttachment = { id: string; kind: "file" | "report"; fileName: string; contentType: string; sizeBytes: number; reportId: string | null };
@@ -61,9 +70,16 @@ export type Campaign = {
   finishedAt: string | null;
   lastError: string | null;
   createdBy: string | null;
+  /** Отправки: по строке на чат × аккаунт. */
   counts: CampaignCounts;
   attachments: CampaignAttachment[];
   recipients: CampaignRecipient[];
+  /** Дополнительные аккаунты (без основного). */
+  extraAccountIds: string[];
+  /** Аккаунты рассылки: основной первым. */
+  accounts: CampaignAccountRef[];
+  /** Выбранные чаты (получатели основного аккаунта). */
+  chats: number;
 };
 
 export type CampaignInput = {
@@ -74,11 +90,13 @@ export type CampaignInput = {
   formatted: boolean;
   scheduledAt: string | null;
   delaySeconds: number;
+  /** Дополнительные аккаунты; не передано — не менять. */
+  extraAccountIds?: string[];
 };
 
 export type CampaignAccount = { id: string; name: string; username: string | null; status: string };
 
-/** Чат аккаунта; canSend = false — reason объясняет, почему писать нельзя. */
+/** Чат основного аккаунта; canSend = false — reason объясняет, почему писать нельзя; missingFrom — дополнительные аккаунты, с которых сюда не уйдёт. */
 export type CampaignChat = {
   id: string;
   peerId: number;
@@ -88,11 +106,23 @@ export type CampaignChat = {
   canSend: boolean;
   added: boolean;
   reason: string | null;
+  missingFrom: string[] | null;
 };
 
 export type RecipientsResult = { added: number; skipped: { title: string; reason: string }[] };
 
-export type CampaignPreview = { html: string | null; parts: number; captionWithFile: boolean; warnings: string[]; recipients: number; unavailable: number };
+/** Охват аккаунта: sends — скольким получателям уйдёт с него, missing — скольких он не видит или не может им писать. */
+export type CampaignAccountReach = { id: string; name: string; status: string; primary: boolean; sends: number; missing: number };
+
+export type CampaignPreview = {
+  html: string | null;
+  parts: number;
+  captionWithFile: boolean;
+  warnings: string[];
+  recipients: number;
+  unavailable: number;
+  accounts: CampaignAccountReach[] | null;
+};
 
 export type UserReport = { id: string; title: string; createdAt: string };
 
@@ -166,6 +196,9 @@ export const recipientStatus: Record<RecipientStatus, { label: string; className
 export const attachmentUrl = (id: string, attachmentId: string) => `/bff/api/telegram/campaigns/${id}/attachments/${attachmentId}`;
 
 export const editable = (s: CampaignStatus) => s === "Draft" || s === "Scheduled";
+
+/** Выбор аккаунтов галочками (основной и дополнительные) — без зависимостей, проверяется node --test. */
+export { accountNames, makePrimary, toggleAccount, type AccountChoice } from "./campaign-accounts";
 
 export const active = (s: CampaignStatus) => s === "Queued" || s === "Sending";
 

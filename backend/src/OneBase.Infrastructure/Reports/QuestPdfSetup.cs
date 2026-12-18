@@ -19,6 +19,9 @@ internal static class QuestPdfSetup
             }
 
             QuestPDF.Settings.License = LicenseType.Community;
+            // С QuestPDF 2026.9 символ, которого нет в шрифтах, останавливает весь документ. Названия из Linko бывают с эмодзи («Hulkar agent😍»):
+            // из-за одной точки еженедельный PDF ТП, СВ, РМ и РОП не уходил. Такой символ просто не рисуется — документ строится.
+            QuestPDF.Settings.ThrowOnMissingTextGlyphs = false;
             var assembly = typeof(QuestPdfSetup).Assembly;
             foreach (var name in new[] { "Regular", "Medium", "SemiBold", "Bold" })
             {

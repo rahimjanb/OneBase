@@ -7,7 +7,9 @@ public static class WeeklyReportMath
 {
     /// <summary>
     /// Обязательные данные PDF: заказы и визиты Linko и KPI Linko. Неделя прошла — заказы и визиты обновлены после её конца (полночь после
-    /// субботы, Ташкент); неделя идёт — не устарели (6 ч). KPI — есть люди области. Остальное (акции, остатки, DSO, ДМП) — «нет данных» в PDF.
+    /// субботы, Ташкент); неделя идёт — не устарели (6 ч). KPI — загружены за месяц отчёта: у ТП или региона без KPI-плана в Linko (Кибрай,
+    /// новый ТП) это не пробел в данных — PDF уходит с пометкой «нет показателей», иначе такой получатель не получал бы его никогда.
+    /// Остальное (акции, остатки, DSO, ДМП) — «нет данных» в PDF.
     /// </summary>
     public static IReadOnlyList<string> Incomplete(WeeklySupervisorReport r)
     {
@@ -17,7 +19,7 @@ public static class WeeklyReportMath
             .Where(s => s.Key is WeeklySources.Orders or WeeklySources.Visits && (s.AsOf is not { } at || (finished ? at < weekOver : s.State != WeeklySourceStates.Ok)))
             .Select(s => s.Key)
             .ToList();
-        if (!r.KpiMetrics.Available)
+        if (!r.KpiMetrics.Available && r.KpiMetrics.LoadedAt is null)
         {
             bad.Add(WeeklySources.Kpi);
         }

@@ -157,6 +157,8 @@ public class TelegramRoutingTests(DataManagerDb fixture) : IClassFixture<DataMan
         var campaigns = sp.GetRequiredService<TelegramCampaignService>();
         Assert.Equal([salesId], (await campaigns.AccountsAsync()).Select(a => a.Id));
         await Assert.ThrowsAsync<TelegramException>(() => campaigns.CreateAsync(new CampaignInput(hrId, "Акция", null, "Текст", false, null, 5), fixture.AdminId));
+        // И вторым аккаунтом рассылки продаж номер HR не отметить.
+        await Assert.ThrowsAsync<TelegramException>(() => campaigns.CreateAsync(new CampaignInput(salesId, "Акция", null, "Текст", false, null, 5, [hrId]), fixture.AdminId));
         var reports = sp.GetRequiredService<TelegramReportService>();
         Assert.Equal([salesId], (await reports.OverviewAsync(false, default)).Accounts.Select(a => a.Id));
         await Assert.ThrowsAsync<ReportValidationException>(() => reports.SaveSettingsAsync(new ReportSettingsInput(hrId, "ru", 30, true), fixture.AdminId, default));

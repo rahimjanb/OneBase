@@ -150,6 +150,7 @@ export function ChatCell({ r, onBind, narrow }: { r: ReportRecipient; onBind: ()
         <span className="line-clamp-2 min-w-0 text-[12px] leading-tight text-ink-2">
           {first.title}
           {r.chats.length === 1 && first.type === "Private" && <span className="text-ink-4"> · {kind}</span>}
+          {(r.sendAccounts?.length ?? 0) > 1 && <span className="text-ink-4"> · {t("с {n} аккаунтов", { n: r.sendAccounts!.length })}</span>}
         </span>
       )}
     </span>

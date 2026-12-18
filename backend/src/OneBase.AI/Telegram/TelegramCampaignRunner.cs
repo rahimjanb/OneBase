@@ -8,8 +8,9 @@ using OneBase.Domain.Telegram;
 namespace OneBase.AI.Telegram;
 
 /// <summary>
-/// Очередь рассылок (в PostgreSQL — строки получателей). Один аккаунт отправляет строго по одному сообщению с паузой рассылки;
-/// разные аккаунты — параллельно. Перед отправкой строка получателя помечается «Отправляется» — если сервер упал посреди отправки,
+/// Очередь рассылок (в PostgreSQL — строки получателей; у каждой строки свой аккаунт отправки — основной или дополнительный аккаунт
+/// рассылки). Один аккаунт отправляет строго по одному сообщению с паузой рассылки; разные аккаунты — параллельно, в том числе одной
+/// рассылки. Перед отправкой строка получателя помечается «Отправляется» — если сервер упал посреди отправки,
 /// после запуска она уходит в ошибку «неизвестно, ушло ли» без автоповтора (лучше пропуск, чем дубль). FLOOD_WAIT — ждём сколько
 /// просит Telegram, не считая попыткой; PEER_FLOOD и отозванная сессия — пауза всей рассылки; временные ошибки — до 3 попыток.
 /// </summary>
@@ -40,17 +41,17 @@ public sealed class TelegramCampaignRunner(IServiceScopeFactory scopes, TimeProv
         await FailSendingAsync(db, now - TelegramRules.StaleSending, ct);
         var active = await db.TelegramCampaigns.AsNoTracking()
             .Where(c => c.Status == TelegramCampaignStatus.Queued || c.Status == TelegramCampaignStatus.Sending)
-            .Select(c => new { c.Id, c.AccountId }).ToListAsync(ct);
+            .Select(c => c.Id).ToListAsync(ct);
         foreach (var campaign in active)
         {
-            await FinishIfDoneAsync(db, campaign.Id, ct);
+            await FinishIfDoneAsync(db, campaign, ct);
         }
 
-        return await db.TelegramCampaigns.AsNoTracking()
-            .Where(c => (c.Status == TelegramCampaignStatus.Queued || c.Status == TelegramCampaignStatus.Sending)
-                        && db.TelegramCampaignRecipients.Any(r => r.CampaignId == c.Id && r.Status == TelegramRecipientStatus.Pending
-                                                                  && (r.NextAttemptAt == null || r.NextAttemptAt <= now)))
-            .Select(c => c.AccountId).Distinct().ToListAsync(ct);
+        // Аккаунты отправки готовых строк (у рассылки с дополнительными аккаунтами — несколько).
+        return await db.TelegramCampaignRecipients.AsNoTracking()
+            .Where(r => r.Status == TelegramRecipientStatus.Pending && (r.NextAttemptAt == null || r.NextAttemptAt <= now)
+                        && (r.Campaign!.Status == TelegramCampaignStatus.Queued || r.Campaign.Status == TelegramCampaignStatus.Sending))
+            .Select(r => r.AccountId).Distinct().ToListAsync(ct);
     }
 
     /// <summary>Для тестов и ручного запуска: все готовые к отправке аккаунты по очереди.</summary>
@@ -62,7 +63,7 @@ public sealed class TelegramCampaignRunner(IServiceScopeFactory scopes, TimeProv
         }
     }
 
-    /// <summary>Отправлять, пока у аккаунта есть готовые получатели (рассылки — в порядке создания).</summary>
+    /// <summary>Отправлять, пока у аккаунта есть готовые строки получателей (рассылки — в порядке создания).</summary>
     public async Task RunAccountAsync(Guid accountId, CancellationToken ct)
     {
         var cache = new Dictionary<Guid, (IReadOnlyList<TelegramCampaignService.LoadedAttachment> Files, IReadOnlyDictionary<Guid, string?> Texts)>();
@@ -74,8 +75,8 @@ public sealed class TelegramCampaignRunner(IServiceScopeFactory scopes, TimeProv
             var now = clock.GetUtcNow();
             var next = await db.TelegramCampaignRecipients
                 .Where(r => r.Status == TelegramRecipientStatus.Pending && (r.NextAttemptAt == null || r.NextAttemptAt <= now)
-                            && r.Campaign!.AccountId == accountId
-                            && (r.Campaign.Status == TelegramCampaignStatus.Queued || r.Campaign.Status == TelegramCampaignStatus.Sending))
+                            && r.AccountId == accountId
+                            && (r.Campaign!.Status == TelegramCampaignStatus.Queued || r.Campaign.Status == TelegramCampaignStatus.Sending))
                 .OrderBy(r => r.Campaign!.CreatedAt).ThenBy(r => r.CreatedAt)
                 .Select(r => new { r.Id, r.CampaignId })
                 .FirstOrDefaultAsync(ct);
@@ -88,7 +89,9 @@ public sealed class TelegramCampaignRunner(IServiceScopeFactory scopes, TimeProv
             var account = await db.TelegramAccounts.AsNoTracking().FirstAsync(a => a.Id == accountId, ct);
             if (account.Status != TelegramAccountStatus.Connected)
             {
-                await PauseAsync(db, campaign.Id, "Рассылка приостановлена: аккаунт Telegram не подключён. Подключите его и нажмите «Продолжить».", ct);
+                await PauseAsync(db, campaign.Id, campaign.ExtraAccountIds.Count == 0
+                    ? "Рассылка приостановлена: аккаунт Telegram не подключён. Подключите его и нажмите «Продолжить»."
+                    : $"Рассылка приостановлена: аккаунт Telegram «{account.Name}» не подключён. Подключите его и нажмите «Продолжить».", ct);
                 continue;
             }
 
@@ -130,7 +133,8 @@ public sealed class TelegramCampaignRunner(IServiceScopeFactory scopes, TimeProv
                 await db.SaveChangesAsync(CancellationToken.None);
                 try
                 {
-                    await TelegramCampaignService.RecordMaterialsAsync(materials, campaign, recipient.PeerId, files.Files, files.Texts, campaign.CreatedById, CancellationToken.None);
+                    await TelegramCampaignService.RecordMaterialsAsync(materials, campaign, accountId, recipient.PeerId, files.Files, files.Texts, campaign.CreatedById,
+                        CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -163,7 +167,9 @@ public sealed class TelegramCampaignRunner(IServiceScopeFactory scopes, TimeProv
                 recipient.Attempts = Math.Max(0, recipient.Attempts - 1);
                 recipient.Error = ex.Message;
                 await db.SaveChangesAsync(CancellationToken.None);
-                await PauseAsync(db, campaign.Id, "Рассылка приостановлена: " + ex.Message, ct);
+                await PauseAsync(db, campaign.Id, campaign.ExtraAccountIds.Count == 0
+                    ? "Рассылка приостановлена: " + ex.Message
+                    : $"Рассылка приостановлена (аккаунт «{account.Name}»): {ex.Message}", ct);
                 stop = true;
             }
             catch (TelegramException ex) when (ex.Kind == TelegramErrorKind.Transient && recipient.Attempts < TelegramRules.MaxAttempts)

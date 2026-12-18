@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using OneBase.Application.Abstractions;
 using OneBase.Application.Telegram;
+using OneBase.Application.Telegram.Routing;
 using OneBase.Application.Telegram.Incentive;
 using OneBase.Application.Telegram.Reports;
 using OneBase.Domain.Telegram;
@@ -206,12 +207,21 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
         return added;
     }
 
-    /// <summary>Строки отправок запуска: каждый включённый получатель с этим запуском × каждый его чат; ключ — запуск, день, чат, область.</summary>
-    private async Task<int> EnqueueRunAsync(OneBaseDbContext db, TelegramReportRun run, ReportJobInfo info, Guid account, CancellationToken ct)
+    /// <summary>
+    /// Строки отправок запуска: каждый включённый получатель с этим запуском × каждый его аккаунт («Отправлять через», без отметок — основной
+    /// аккаунт main) × каждый его чат в диалогах этого аккаунта (тот же человек или группа по PeerId); ключ — запуск, день, чат, область. Чат,
+    /// которого аккаунт не видит, в очередь не ставится — причина у получателя в «Требуют внимания».
+    /// </summary>
+    private async Task<int> EnqueueRunAsync(OneBaseDbContext db, TelegramReportRun run, ReportJobInfo info, Guid main, CancellationToken ct)
     {
         var recipients = (await db.TelegramReportSubscriptions.AsNoTracking().Include(s => s.Chats).Where(s => s.Enabled).ToListAsync(ct))
             .Where(s => ReportCatalog.Parse(s.Reports).Contains(info.Code) && info.Roles.Contains(s.Role))
             .ToList();
+        var chosenIds = recipients.SelectMany(r => r.Chats.Select(c => c.ChatId)).Distinct().ToArray();
+        var chosen = await db.TelegramChats.AsNoTracking().Where(c => chosenIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        var accounts = recipients.SelectMany(r => ReportAccounts.Of(r, main)).Distinct().ToArray();
+        var peers = chosen.Values.Select(c => c.PeerId).Distinct().ToArray();
+        var known = await db.TelegramChats.AsNoTracking().Where(c => accounts.Contains(c.AccountId) && peers.Contains(c.PeerId)).ToListAsync(ct);
         var done = (await db.TelegramReportDeliveries.AsNoTracking()
                 .Where(d => d.Trigger == "schedule" && d.Report == info.Code && d.Period == run.Period && d.ChatId != null)
                 .Select(d => new { Chat = d.ChatId!.Value, d.ScopeKey }).ToListAsync(ct))
@@ -221,7 +231,9 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
         foreach (var recipient in recipients)
         {
             var key = ReportScope.Of(recipient).Key;
-            foreach (var chat in recipient.Chats.Where(c => done.Add((c.ChatId, key))))
+            var own = recipient.Chats.Select(c => chosen.GetValueOrDefault(c.ChatId)).Where(c => c is not null).Select(c => c!).ToList();
+            var targets = ReportAccounts.Targets(ReportAccounts.Of(recipient, main), own, known).Targets;
+            foreach (var target in targets.Where(t => done.Add((t.Chat!.Id, key))))
             {
                 db.TelegramReportDeliveries.Add(new TelegramReportDelivery
                 {
@@ -233,8 +245,8 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
                     SubscriptionId = recipient.Id,
                     Role = recipient.Role,
                     ScopeKey = key,
-                    AccountId = account,
-                    ChatId = chat.ChatId,
+                    AccountId = target.Account,
+                    ChatId = target.Chat!.Id,
                     RecipientTitle = "…",
                     ScopeTitle = "…",
                     RegionId = recipient.RegionId,
@@ -386,16 +398,35 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
             return await sender.FailAsync(delivery, "Область отчёта не определена.");
         }
 
-        var settings = await db.TelegramReportSettings.AsNoTracking().FirstOrDefaultAsync(ct);
-        var account = settings?.AccountId is { } accountId ? await db.TelegramAccounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == accountId, ct) : null;
-        if (account is not null)
+        // Аккаунт — тот, чей это чат: строка поставлена для одного из аккаунтов получателя («Отправлять через»).
+        if (chat is null)
         {
-            delivery.AccountId = account.Id; // аккаунт сменили после постановки в очередь — шлём с текущего
+            return await sender.SkipAsync(delivery, TelegramReportSender.ChatProblem(null, null)!);
         }
 
+        delivery.AccountId = chat.AccountId;
+        var account = await db.TelegramAccounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == chat.AccountId, ct);
         if (account is not { Status: TelegramAccountStatus.Connected })
         {
-            return await sender.FailAsync(delivery, "Аккаунт Telegram автоотчётов не подключён — «Настройки → Telegram → Подключение».");
+            return await sender.FailAsync(delivery, account is null
+                ? "Аккаунт Telegram удалён — выберите другой в «Отправлять через» у получателя."
+                : $"Аккаунт Telegram «{account.Name}» не подключён — «Настройки → Telegram → Подключение».");
+        }
+
+        if (!await db.ServesAsync(account.Id, TelegramDepartments.Sales, ct))
+        {
+            return await sender.SkipAsync(delivery, $"Аккаунт Telegram «{account.Name}» работает не для продаж — выберите другой в «Отправлять через» у получателя.");
+        }
+
+        if (delivery.SubscriptionId is { } owner)
+        {
+            // Галочку аккаунта сняли (или сменили основной аккаунт) после постановки в очередь — с него уже не отправляем.
+            var main = await db.TelegramReportSettings.AsNoTracking().Select(x => x.AccountId).FirstOrDefaultAsync(ct);
+            var picked = await db.TelegramReportSubscriptions.AsNoTracking().Where(x => x.Id == owner).Select(x => x.AccountIds).FirstOrDefaultAsync(ct) ?? [];
+            if (!ReportAccounts.Of(picked, main).Contains(account.Id))
+            {
+                return await sender.SkipAsync(delivery, $"Аккаунт Telegram «{account.Name}» убран у получателя из «Отправлять через».");
+            }
         }
 
         if (TelegramReportSender.ChatProblem(chat, account.Id) is { } problem)
@@ -408,7 +439,7 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
         if (ReportCatalog.IsPdf(job))
         {
             // Еженедельный PDF: отчёт за последнюю полную неделю дня запуска, документом с подписью; файлы — в хранилище.
-            return await sp.GetRequiredService<WeeklyPdfService>().AttemptAsync(delivery, chat!, scope, retry: true, ct);
+            return await sp.GetRequiredService<WeeklyPdfService>().AttemptAsync(delivery, chat, scope, retry: true, ct);
         }
 
         // Язык картинок и категории карточек получателя (если заданы), иначе — из общих настроек.
@@ -416,7 +447,7 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
             ? await db.TelegramReportSubscriptions.AsNoTracking().Where(x => x.Id == sid).Select(x => new { x.Language, x.Categories }).FirstOrDefaultAsync(ct)
             : null;
         var categories = recipient?.Categories is { } chosen ? CategoryCardChoice.Parse(chosen) : null;
-        return await sender.AttemptAsync(delivery, chat!, token => sender.BuildAsync(job, scope, period, null, recipient?.Language, token, categories), retry: true, ct);
+        return await sender.AttemptAsync(delivery, chat, token => sender.BuildAsync(job, scope, period, null, recipient?.Language, token, categories), retry: true, ct);
     }
 
     /// <summary>Запуски, у которых не осталось отправок в очереди: итог (done / partial) и счётчики.</summary>

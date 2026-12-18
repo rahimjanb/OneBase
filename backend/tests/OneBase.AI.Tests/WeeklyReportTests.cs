@@ -443,7 +443,21 @@ public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
             var again = await scope.ServiceProvider.GetRequiredService<WeeklyReportBuilder>()
                 .BuildAsync(new ReportScope(TelegramReportRoles.Sv, RegionId: fixture.KhorazmId), new DateOnly(2026, 10, 29), money: true, CancellationToken.None);
             Assert.Empty(again.Incomplete);
-            Assert.Equal((1, 2), (again.WeeklyGoals.Agents.Single(a => a.AgentId == Second).AkbWas, again.WeeklyGoals.Agents.Single(a => a.AgentId == Second).Akb));
+
+            // KPI месяца загружены, а у области их нет (ТП или регион без KPI-плана в Linko) — данные полные, PDF уходит с пометкой;
+            // KPI месяца не загружены вовсе — неполные.
+            Assert.NotNull(again.KpiMetrics.LoadedAt);
+            var noKpi = again with { KpiMetrics = again.KpiMetrics with { Available = false, People = [] } };
+            Assert.Empty(noKpi.Incomplete);
+            Assert.Equal([WeeklySources.Kpi], (noKpi with { KpiMetrics = noKpi.KpiMetrics with { LoadedAt = null } }).Incomplete);
+            Assert.StartsWith("Linko KPI'da bu oy", WeeklyTexts.Note(WeeklyNote.Of("kpi-none"), "uz"));
+            Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(renderer.Render(noKpi, "uz"), 0, 4));
+
+            // Эмодзи в названиях из Linko (точка «Hulkar agent😍», ТП, регион) — символа нет в шрифте, но PDF и карточки строятся.
+            var emoji = again with { ScopeName = "Хоразм 😍", RegionName = "Хоразм 🌟" };
+            Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(renderer.Render(emoji, "ru"), 0, 4));
+            Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(renderer.RenderCards(emoji, "uz"), 0, 4));
+            Assert.Equal((1, 2),(again.WeeklyGoals.Agents.Single(a => a.AgentId == Second).AkbWas, again.WeeklyGoals.Agents.Single(a => a.AgentId == Second).Akb));
             await db.TelegramWeeklyPdfSettings.ExecuteDeleteAsync();
 
             // План РОП региона на ноябрь есть, а планов ТП на ноябрь в Linko нет — цели 02–07.11 из плана РОП, разложенного по ТП по их планам

@@ -861,6 +861,189 @@ public class TelegramTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
         Assert.Contains("не подключён", view.LastError);
         fixture.Clock.Now = null;
     }
+
+    // ---------- 2б: рассылка с нескольких аккаунтов ----------
+
+    /// <summary>Второй аккаунт продаж («Продажи 2», другой номер): вход по коду, чаты — из тех же диалогов подставного Telegram.</summary>
+    private async Task<Guid> SecondAccountAsync(IServiceProvider sp)
+    {
+        fixture.Telegram.Me = new TelegramMe(777_000_222, "onebase_sales2", "OneBase Продажи 2");
+        var accounts = sp.GetRequiredService<TelegramAccountService>();
+        var account = await accounts.CreateAccountAsync("Продажи 2", fixture.AdminId);
+        await accounts.StartLoginAsync(account.Id, "+998 90 765 43 21", fixture.AdminId);
+        await accounts.SubmitCodeAsync(account.Id, fixture.Telegram.Code, fixture.AdminId);
+        return account.Id;
+    }
+
+    [PostgresFact]
+    public async Task Campaign_from_two_accounts_reaches_every_recipient_from_both_and_skips_chats_the_second_cannot_see_without_duplicates()
+    {
+        await fixture.ResetAsync();
+        fixture.Clock.Now = new DateTimeOffset(2026, 10, 17, 9, 0, 0, TimeSpan.Zero);
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<OneBaseDbContext>();
+        var runner = fixture.Services.GetRequiredService<TelegramCampaignRunner>();
+        runner.Delay = (_, _) => Task.CompletedTask;
+        var first = await ConnectAsync(sp);
+        var second = await SecondAccountAsync(sp);
+        // Второй номер Ольге не писал — её чата в его диалогах нет.
+        await db.TelegramChats.Where(c => c.AccountId == second && c.PeerId == Olga.PeerId).ExecuteDeleteAsync();
+        var chats = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == first).ToDictionaryAsync(c => c.PeerId, c => c.Id);
+
+        // Оба аккаунта галочками: повтор и сам основной среди дополнительных отбрасываются; основной — первым.
+        var campaign = await Campaigns(c => c.CreateAsync(new CampaignInput(first, "Акция", null, "Скидка 10% до пятницы.", false, null, 5, [second, second, first]),
+            fixture.AdminId));
+        Assert.Equal([second], campaign.ExtraAccountIds);
+        Assert.Equal([(first, true), (second, false)], campaign.Accounts.Select(a => (a.Id, a.Primary)));
+        Assert.Equal("Продажи 2", campaign.Accounts[1].Name);
+
+        // Получатели — чаты основного; второму аккаунту — строки тех же чатов, Ольге с него — «Отменено» с причиной.
+        await Campaigns(c => c.AddRecipientsAsync(campaign.Id, [chats[Ivan.PeerId], chats[Dealer.PeerId], chats[Olga.PeerId]]));
+        var view = await Campaigns(c => c.GetAsync(campaign.Id));
+        Assert.Equal((3, 6, 5, 1), (view.Chats, view.Counts.Total, view.Counts.Pending, view.Counts.Cancelled));
+        var olgaFromSecond = view.Recipients.Single(r => r.AccountId == second && r.PeerId == Olga.PeerId);
+        Assert.Equal("Cancelled", olgaFromSecond.Status);
+        Assert.Contains("«Продажи 2» не видит этот чат", olgaFromSecond.Error);
+        var secondChats = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == second).ToDictionaryAsync(c => c.PeerId, c => c.Id);
+        Assert.Equal(secondChats[Ivan.PeerId], view.Recipients.Single(r => r.AccountId == second && r.PeerId == Ivan.PeerId).ChatId);
+        // Строки одного получателя — рядом, основной аккаунт первым.
+        Assert.Equal([first, second], view.Recipients.Take(2).Select(r => r.AccountId));
+        Assert.Equal(view.Recipients[0].PeerId, view.Recipients[1].PeerId);
+
+        var list = await Campaigns(c => c.ChatsAsync(campaign.Id, null, null));
+        Assert.Equal(["Продажи 2"], list.Single(x => x.PeerId == Olga.PeerId).MissingFrom);
+        Assert.Empty(list.Single(x => x.PeerId == Ivan.PeerId).MissingFrom!);
+        Assert.True(list.Single(x => x.PeerId == Ivan.PeerId).Added);
+
+        var preview = await Campaigns(c => c.PreviewAsync(campaign.Id));
+        Assert.Equal(3, preview.Recipients);
+        var reach = preview.Accounts!.ToDictionary(a => a.Id);
+        Assert.Equal((true, 3, 0), (reach[first].Primary, reach[first].Sends, reach[first].Missing));
+        Assert.Equal((false, 2, 1), (reach[second].Primary, reach[second].Sends, reach[second].Missing));
+        Assert.Contains(preview.Warnings, w => w.Contains("«Продажи 2» не видит 1 из 3 получателей"));
+
+        // Тот же чат ещё раз — не добавляется ни основному, ни второму аккаунту.
+        Assert.Equal(0, (await Campaigns(c => c.AddRecipientsAsync(campaign.Id, [chats[Ivan.PeerId]]))).Added);
+        Assert.Equal(6, await db.TelegramCampaignRecipients.CountAsync(r => r.CampaignId == campaign.Id));
+
+        // Вторая отправка дилеру (с какого аккаунта — неважно) — запрет приватности: ошибка только у этой строки.
+        fixture.Telegram.Fail = (peer, attempt) => peer.PeerId == Dealer.PeerId && attempt == 2 ? TelegramRules.Classify(403, "USER_PRIVACY_RESTRICTED", 0) : null;
+        Assert.Equal("Queued", (await Campaigns(c => c.LaunchAsync(campaign.Id, fixture.AdminId))).Status);
+        await Assert.ThrowsAsync<TelegramException>(() => Campaigns(c => c.LaunchAsync(campaign.Id, fixture.AdminId))); // второй запуск — нет
+        Assert.Equal(new[] { first, second }.Order(), (await runner.DueAccountsAsync(default)).Order());
+        await runner.RunAllAsync(default);
+        view = await Campaigns(c => c.GetAsync(campaign.Id));
+        Assert.Equal(("CompletedWithErrors", 4, 1, 1), (view.Status, view.Counts.Sent, view.Counts.Failed, view.Counts.Cancelled));
+        var sent = fixture.Telegram.Sent.Select(x => (x.Account, x.Peer.PeerId)).ToList();
+        Assert.Equal(sent.Count, sent.Distinct().Count());
+        Assert.Contains((first, Ivan.PeerId), sent);
+        Assert.Contains((second, Ivan.PeerId), sent);
+        Assert.Contains((first, Olga.PeerId), sent);
+        Assert.DoesNotContain((second, Olga.PeerId), sent);
+        Assert.Equal(1, sent.Count(x => x.PeerId == Dealer.PeerId));
+
+        // Материалы — у аккаунта, который отправил: агент второго номера знает, что он прислал Ивану.
+        Assert.True(await db.TelegramMaterials.AnyAsync(m => m.AccountId == second && m.PeerId == Ivan.PeerId));
+        Assert.False(await db.TelegramMaterials.AnyAsync(m => m.AccountId == second && m.PeerId == Olga.PeerId));
+
+        // «Повторить ошибки»: только ошибочная строка; отправленные и «не видит» — нет; строк не прибавилось.
+        fixture.Telegram.Fail = null;
+        Assert.Equal("Queued", (await Campaigns(c => c.RetryFailedAsync(campaign.Id, fixture.AdminId))).Status);
+        await runner.RunAllAsync(default);
+        view = await Campaigns(c => c.GetAsync(campaign.Id));
+        Assert.Equal(("Completed", 5, 1), (view.Status, view.Counts.Sent, view.Counts.Cancelled));
+        Assert.Equal(5, fixture.Telegram.Sent.Count);
+        Assert.Equal(new[] { first, second }.Order(), fixture.Telegram.Sent.Where(x => x.Peer.PeerId == Dealer.PeerId).Select(x => x.Account).Order());
+        Assert.Equal(6, await db.TelegramCampaignRecipients.CountAsync(r => r.CampaignId == campaign.Id));
+
+        // «Повторить как новую»: те же аккаунты и чаты, строки второго — заново и без дублей.
+        var copy = await Campaigns(c => c.DuplicateAsync(campaign.Id, fixture.AdminId));
+        Assert.Equal([second], copy.ExtraAccountIds);
+        Assert.Equal((3, 6, 5), (copy.Chats, copy.Counts.Total, copy.Counts.Pending));
+        // Второй номер написал Ольге, чаты обновили — теперь и ей уйдёт с него.
+        await Campaigns(c => c.SyncChatsAsync(copy.Id));
+        copy = await Campaigns(c => c.GetAsync(copy.Id));
+        Assert.Equal((6, 6), (copy.Counts.Total, copy.Counts.Pending));
+
+        // Прежний клиент (без ExtraAccountIds) выбор не стирает; сняли галочку — строки второго убраны.
+        var input = new CampaignInput(first, copy.Name, null, copy.Text, false, null, 5);
+        Assert.Equal([second], (await Campaigns(c => c.UpdateAsync(copy.Id, input, fixture.AdminId))).ExtraAccountIds);
+        copy = await Campaigns(c => c.UpdateAsync(copy.Id, input with { ExtraAccountIds = [] }, fixture.AdminId));
+        Assert.Equal((3, 3, 1), (copy.Chats, copy.Counts.Total, copy.Accounts.Count));
+
+        // Основным стал второй: получатели — те же люди в его чатах (Ольга теперь есть и у него), первый — дополнительный.
+        secondChats = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == second).ToDictionaryAsync(c => c.PeerId, c => c.Id);
+        copy = await Campaigns(c => c.UpdateAsync(copy.Id, input with { AccountId = second, ExtraAccountIds = [first] }, fixture.AdminId));
+        Assert.Equal((second, 3, 6), (copy.AccountId, copy.Chats, copy.Counts.Total));
+        Assert.All(copy.Recipients.Where(r => r.AccountId == second), r => Assert.Equal(secondChats[r.PeerId], r.ChatId));
+        Assert.All(copy.Recipients.Where(r => r.AccountId == first), r => Assert.Equal(chats[r.PeerId], r.ChatId));
+
+        // Убрать получателя — со всех аккаунтов сразу.
+        await Campaigns(async c =>
+        {
+            await c.RemoveRecipientAsync(copy.Id, copy.Recipients.First(r => r.PeerId == Ivan.PeerId && r.AccountId == second).Id);
+            return true;
+        });
+        Assert.Equal((2, 4), ((await Campaigns(c => c.GetAsync(copy.Id))).Chats, (await Campaigns(c => c.GetAsync(copy.Id))).Counts.Total));
+
+        // Аккаунт с рассылками (в том числе дополнительный) не удаляется — журнал нужен.
+        await Assert.ThrowsAsync<TelegramException>(() => sp.GetRequiredService<TelegramAccountService>().DeleteAccountAsync(second, fixture.AdminId));
+        var listed = (await Campaigns(c => c.ListAsync(null))).Single(x => x.Id == campaign.Id);
+        Assert.Equal((3, 6), (listed.Chats, listed.Counts.Total));
+        Assert.Equal([(first, "Отдел продаж"), (second, "Продажи 2")], listed.Accounts!.Select(a => (a.Id, a.Name)));
+        fixture.Clock.Now = null;
+    }
+
+    [PostgresFact]
+    public async Task Disconnected_extra_account_blocks_the_launch_and_pauses_the_campaign_with_its_name()
+    {
+        await fixture.ResetAsync();
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<OneBaseDbContext>();
+        var accounts = sp.GetRequiredService<TelegramAccountService>();
+        var runner = fixture.Services.GetRequiredService<TelegramCampaignRunner>();
+        runner.Delay = (_, _) => Task.CompletedTask;
+        var first = await ConnectAsync(sp);
+        var second = await SecondAccountAsync(sp);
+        var chats = await db.TelegramChats.AsNoTracking().Where(c => c.AccountId == first).ToDictionaryAsync(c => c.PeerId, c => c.Id);
+        var campaign = await Campaigns(c => c.CreateAsync(new CampaignInput(first, "Новинка", null, "Новый кекс уже на складе.", false, null, 5, [second]), fixture.AdminId));
+        await Campaigns(c => c.AddRecipientsAsync(campaign.Id, [chats[Ivan.PeerId], chats[Dealer.PeerId]]));
+
+        async Task ReconnectSecondAsync()
+        {
+            fixture.Telegram.Me = new TelegramMe(777_000_222, "onebase_sales2", "OneBase Продажи 2");
+            await accounts.StartLoginAsync(second, "+998 90 765 43 21", fixture.AdminId);
+            await accounts.SubmitCodeAsync(second, fixture.Telegram.Code, fixture.AdminId);
+        }
+
+        // Второй номер отключён — запуск не проходит, понятно почему.
+        await accounts.DisconnectAsync(second, fixture.AdminId);
+        var error = await Assert.ThrowsAsync<TelegramException>(() => Campaigns(c => c.LaunchAsync(campaign.Id, fixture.AdminId)));
+        Assert.Contains("«Продажи 2» не подключён", error.Message);
+        Assert.Contains((await Campaigns(c => c.PreviewAsync(campaign.Id))).Warnings, w => w.Contains("«Продажи 2» не подключён"));
+
+        // Подключили, запустили, отключили посреди очереди — рассылка на паузе с именем аккаунта; с него ничего не ушло.
+        await ReconnectSecondAsync();
+        await Campaigns(c => c.LaunchAsync(campaign.Id, fixture.AdminId));
+        await accounts.DisconnectAsync(second, fixture.AdminId);
+        await runner.RunAllAsync(default);
+        var view = await Campaigns(c => c.GetAsync(campaign.Id));
+        Assert.Equal("Paused", view.Status);
+        Assert.Contains("«Продажи 2» не подключён", view.LastError);
+        Assert.DoesNotContain(fixture.Telegram.Sent, x => x.Account == second);
+
+        // Подключили снова, «Продолжить» — досылается всё, по одному разу с каждого аккаунта.
+        await ReconnectSecondAsync();
+        await Campaigns(c => c.ResumeAsync(campaign.Id, fixture.AdminId));
+        await runner.RunAllAsync(default);
+        view = await Campaigns(c => c.GetAsync(campaign.Id));
+        Assert.Equal(("Completed", 4), (view.Status, view.Counts.Sent));
+        var sent = fixture.Telegram.Sent.Select(x => (x.Account, x.Peer.PeerId)).ToList();
+        Assert.Equal(4, sent.Count);
+        Assert.Equal(4, sent.Distinct().Count());
+    }
 }
 
 /// <summary>Правила модуля Telegram без базы: ошибки Telegram, повторы, итог рассылки, разметка, коды привязки, номера.</summary>
