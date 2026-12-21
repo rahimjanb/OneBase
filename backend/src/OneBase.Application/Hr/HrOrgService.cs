@@ -13,9 +13,13 @@ public sealed record HrOrgAccess(Guid UserId, bool CanEdit);
 /// <summary>Ставки: сколько положено по штатному расписанию, сколько занято, сколько открытых вакансий (из HR как есть).</summary>
 public sealed record HrOrgStaffing(int Positions, int Filled, int Vacancies);
 
+/// <summary>СВР регионов: сколько положено по плану и сколько работает (факт вводят РМ региона и HR).</summary>
+public sealed record HrOrgSvr(int Plan, int Filled);
+
 /// <summary>
 /// Узел дерева. Own — свои ставки узла, Total — свои + все подчинённые. Regions / RegionsWithoutSvr / Pms — регионы, регионы без СВР
-/// и PM среди подчинённых (с самим узлом). Tone — цвет роли (по виду узла, если не задан).
+/// и PM среди подчинённых (с самим узлом). Tone — цвет роли (по виду узла, если не задан). Svr / SvrTotal — план и факт СВР (свои — только
+/// у региона; итог — с подчинёнными); FactUpdatedAt — когда последний раз меняли фактическую численность региона.
 /// </summary>
 public sealed record HrOrgNodeView(
     Guid Id,
@@ -36,24 +40,31 @@ public sealed record HrOrgNodeView(
     string? DepartmentName,
     Guid? EmployeeId,
     DateTimeOffset? UpdatedAt,
-    IReadOnlyList<HrOrgNodeView> Children);
+    IReadOnlyList<HrOrgNodeView> Children,
+    HrOrgSvr Svr,
+    HrOrgSvr SvrTotal,
+    DateTimeOffset? FactUpdatedAt);
 
-/// <summary>Оргструктура целиком: Root — управляющая команда (узлы без руководителя), Totals — итог по всем узлам.</summary>
+/// <summary>Оргструктура целиком: Root — управляющая команда (узлы без руководителя), Totals — итог по всем узлам, SvrTotals — СВР всех регионов.</summary>
 public sealed record HrOrgTree(
     IReadOnlyList<HrOrgNodeView> Root,
     HrOrgStaffing Totals,
     int Regions,
     int RegionsWithoutSvr,
     DateTimeOffset? UpdatedAt,
-    bool CanEdit);
+    bool CanEdit,
+    HrOrgSvr SvrTotals);
 
 /// <summary>Изменение поля в истории узла: field — ключ (positions, filled, person…), значения — как текст.</summary>
 public sealed record HrOrgChange(string Field, string? From, string? To);
 
-/// <summary>Запись истории узла: action — created | updated | deleted, actor — ФИО пользователя.</summary>
+/// <summary>Запись истории узла: action — created | updated | deleted | fact (РМ или HR ввёл фактическую численность), actor — ФИО пользователя.</summary>
 public sealed record HrOrgHistoryEntry(DateTimeOffset At, string Action, string? Actor, IReadOnlyList<HrOrgChange> Changes);
 
-/// <summary>Поля узла при создании и правке. ParentId = null — управляющая команда (только директор).</summary>
+/// <summary>
+/// Поля узла при создании и правке. ParentId = null — управляющая команда (только директор). SvrPlan / SvrFilled — план и факт СВР региона:
+/// null — не менять (новый регион — план 1, факт 1, если СВР указан); у остальных видов узлов — 0.
+/// </summary>
 public sealed record HrOrgNodeInput(
     Guid? ParentId,
     string Kind,
@@ -67,7 +78,9 @@ public sealed record HrOrgNodeInput(
     int Vacancies,
     int? SortOrder,
     Guid? DepartmentId,
-    Guid? EmployeeId);
+    Guid? EmployeeId,
+    int? SvrPlan = null,
+    int? SvrFilled = null);
 
 /// <summary>
 /// Оргструктура HR — штатное расписание OneBase: кто кому подчиняется, сколько ставок, занято и открытых вакансий на каждом уровне.
@@ -118,6 +131,8 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
                 own.Filled + kids.Sum(k => k.Total.Filled),
                 own.Vacancies + kids.Sum(k => k.Total.Vacancies));
             var region = n.Kind == HrOrgKinds.Region;
+            var svr = region ? new HrOrgSvr(n.SvrPlan, n.SvrFilled) : new HrOrgSvr(0, 0);
+            var svrTotal = new HrOrgSvr(svr.Plan + kids.Sum(k => k.SvrTotal.Plan), svr.Filled + kids.Sum(k => k.SvrTotal.Filled));
             return new HrOrgNodeView(
                 n.Id, n.ParentId, n.Kind, n.Title, n.Tag, n.PersonName, n.Meta, n.Tone ?? DefaultTone(n.Kind), own, total,
                 (region ? 1 : 0) + kids.Sum(k => k.Regions),
@@ -128,7 +143,10 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
                 n.DepartmentId is { } d && departments.TryGetValue(d, out var name) ? name : null,
                 n.EmployeeId,
                 n.UpdatedAt ?? n.CreatedAt,
-                kids);
+                kids,
+                svr,
+                svrTotal,
+                n.FactUpdatedAt);
         }
 
         var root = Order(nodes.Where(n => n.ParentId == null)).Select(n => Build(n, 0)).ToList();
@@ -138,14 +156,15 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
             root.Sum(r => r.Regions),
             root.Sum(r => r.RegionsWithoutSvr),
             nodes.Count == 0 ? null : nodes.Max(n => n.UpdatedAt ?? n.CreatedAt),
-            access.CanEdit);
+            access.CanEdit,
+            new HrOrgSvr(root.Sum(r => r.SvrTotal.Plan), root.Sum(r => r.SvrTotal.Filled)));
     }
 
     public async Task<HrOrgNodeView> CreateAsync(HrOrgAccess access, HrOrgNodeInput input, CancellationToken ct)
     {
         Edit(access);
         var node = new HrOrgNode { Kind = HrOrgKinds.Role, Title = "" };
-        await ApplyAsync(node, input, ct);
+        await ApplyAsync(node, input, true, ct);
         node.SortOrder = input.SortOrder ?? (await db.HrOrgNodes.Where(n => n.ParentId == node.ParentId).MaxAsync(n => (int?)n.SortOrder, ct) ?? 0) + 10;
         node.CreatedAt = time.GetUtcNow();
         node.UpdatedById = access.UserId;
@@ -160,7 +179,7 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         Edit(access);
         var node = await db.HrOrgNodes.FirstOrDefaultAsync(n => n.Id == id, ct) ?? throw new FieldNotFoundException("Узел оргструктуры не найден.");
         var before = Snapshot(node);
-        await ApplyAsync(node, input, ct);
+        await ApplyAsync(node, input, false, ct);
         if (input.SortOrder is { } order)
         {
             node.SortOrder = order;
@@ -174,6 +193,13 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
 
         node.UpdatedAt = time.GetUtcNow();
         node.UpdatedById = access.UserId;
+        // Факт численности (ТП — занято, СВР) поменял HR — это тоже ввод факта: «Численность по регионам» показывает, кто и когда.
+        if (!Equals(before["filled"], after["filled"]) || !Equals(before["svrFilled"], after["svrFilled"]))
+        {
+            node.FactUpdatedAt = node.UpdatedAt;
+            node.FactUpdatedById = access.UserId;
+        }
+
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, access.UserId.ToString(), "hr.org.updated", nameof(HrOrgNode), id.ToString(), new { before, after }, ct);
         return await ViewAsync(access, id, ct);
@@ -210,7 +236,7 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
 
         using var doc = System.Text.Json.JsonDocument.Parse(data);
         var root = doc.RootElement;
-        if (action == "hr.org.updated" && root.TryGetProperty("before", out var before) && root.TryGetProperty("after", out var after))
+        if (action is "hr.org.updated" or HrOrgHeadcountService.FactAction && root.TryGetProperty("before", out var before) && root.TryGetProperty("after", out var after))
         {
             return after.EnumerateObject()
                 .Select(p => new HrOrgChange(p.Name, Text(before.TryGetProperty(p.Name, out var b) ? b : null), Text(p.Value)))
@@ -269,7 +295,7 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         }
     }
 
-    private async Task ApplyAsync(HrOrgNode node, HrOrgNodeInput input, CancellationToken ct)
+    private async Task ApplyAsync(HrOrgNode node, HrOrgNodeInput input, bool isNew, CancellationToken ct)
     {
         var kind = (input.Kind ?? "").Trim().ToLowerInvariant();
         if (!HrOrgKinds.All.Contains(kind))
@@ -292,9 +318,24 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
             }
         }
 
-        if (input.Filled > input.Positions)
+        // Занято больше ставок — опечатка HR. Но факт ТП региона вводит и РМ, и людей бывает больше плана: если HR не меняет ни ставки, ни занято
+        // (правит название, СВР, вакансии), уже введённый факт не мешает сохранить узел.
+        if (input.Filled > input.Positions && (isNew || input.Filled != node.Filled || input.Positions != node.Positions))
         {
             throw new FieldValidationException("Занято не может быть больше ставок.");
+        }
+
+        foreach (var (value, label) in new[] { (input.SvrPlan, "План СВР"), (input.SvrFilled, "Факт СВР") })
+        {
+            if (value is < 0 or > HrOrgHeadcountService.MaxCount)
+            {
+                throw new FieldValidationException($"{label} — от 0 до {HrOrgHeadcountService.MaxCount}.");
+            }
+
+            if (value > 0 && kind != HrOrgKinds.Region)
+            {
+                throw new FieldValidationException("План и факт СВР — только у региона.");
+            }
         }
 
         if (input.ParentId is null && kind != HrOrgKinds.Director)
@@ -328,6 +369,7 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
             person ??= employee;
         }
 
+        var becameRegion = kind == HrOrgKinds.Region && (isNew || node.Kind != HrOrgKinds.Region);
         node.ParentId = input.ParentId;
         node.Kind = kind;
         node.Title = title;
@@ -340,6 +382,18 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         node.Vacancies = input.Vacancies;
         node.DepartmentId = input.DepartmentId;
         node.EmployeeId = input.EmployeeId;
+
+        // СВР — только у региона. Новый регион (или узел стал регионом) без значений — один СВР по плану, работает, если он указан.
+        if (kind != HrOrgKinds.Region)
+        {
+            node.SvrPlan = 0;
+            node.SvrFilled = 0;
+        }
+        else
+        {
+            node.SvrPlan = input.SvrPlan ?? (becameRegion ? 1 : node.SvrPlan);
+            node.SvrFilled = input.SvrFilled ?? (becameRegion ? (person is null ? 0 : 1) : node.SvrFilled);
+        }
     }
 
     /// <summary>Новый руководитель — сам узел или его подчинённый (на любой глубине)?</summary>
@@ -391,6 +445,8 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         ["positions"] = n.Positions,
         ["filled"] = n.Filled,
         ["vacancies"] = n.Vacancies,
+        ["svrPlan"] = n.SvrPlan,
+        ["svrFilled"] = n.SvrFilled,
         ["sortOrder"] = n.SortOrder,
         ["departmentId"] = n.DepartmentId,
         ["employeeId"] = n.EmployeeId,

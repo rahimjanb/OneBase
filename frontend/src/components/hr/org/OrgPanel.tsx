@@ -65,7 +65,8 @@ import { RegionPeopleSection, ReplaceNodeForm } from "./OrgPeople";
 import { toneDot, toneSoft, VacBadge } from "./OrgBits";
 
 type Change = { field: string; from: string | null; to: string | null };
-type Entry = { at: string; action: "created" | "updated" | "deleted"; actor: string | null; changes: Change[] };
+/** fact — фактическую численность региона ввёл РМ или HR («Численность по регионам»). */
+type Entry = { at: string; action: "created" | "updated" | "deleted" | "fact"; actor: string | null; changes: Change[] };
 
 const TONE_VAR: Record<OrgTone, string> = { accent: "var(--color-accent)", success: "var(--color-ok)", warning: "var(--color-warn)", violet: "var(--color-violet)" };
 const TONE_SOLID: Record<OrgTone, string> = { accent: "bg-accent", success: "bg-ok", warning: "bg-warn", violet: "bg-violet" };
@@ -438,9 +439,10 @@ function Section({
   );
 }
 
-/** ШТАТ: ставок / занято / вакансий, полоска 8 px цветом порога, пояснение — откуда ставки (свои или у подчинённых). */
+/** ШТАТ: ставок / занято / вакансий, полоска 8 px цветом порога, пояснение — откуда ставки (свои или у подчинённых); у региона — ещё СВР по плану и факту. */
 function Staffing({ node }: { node: OrgNode }) {
   const t = useT();
+  const locale = useLocale();
   const s = node.total;
   const pct = fillPct(s);
   const tone = fillTone(s);
@@ -466,6 +468,33 @@ function Staffing({ node }: { node: OrgNode }) {
         <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
           <div className={`h-full rounded-full ${FILL_BAR[tone]}`} style={{ width: `${Math.max(ratio > 0 ? 2 : 0, ratio * 100)}%` }} />
         </div>
+      )}
+      {node.kind === "region" && (
+        <>
+          <div className="mt-3.5 grid grid-cols-3 gap-2.5">
+            <div className={`${tile} border-line`}>
+              <span className="block text-[20px] font-bold leading-none tabular-nums text-ink">{node.svr.plan}</span>
+              <span className="mt-2 block text-[12px] text-ink-3">{t("СВР по плану")}</span>
+            </div>
+            <div className={`${tile} border-line`}>
+              <span className="block text-[20px] font-bold leading-none tabular-nums text-ink">{node.svr.filled}</span>
+              <span className="mt-2 block text-[12px] text-ink-3">{t("СВР по факту")}</span>
+            </div>
+            <div className={`${tile} ${node.svr.plan > node.svr.filled ? "border-bad/25" : "border-line"}`}>
+              <span className={`block text-[20px] font-bold leading-none tabular-nums ${node.svr.plan > node.svr.filled ? "text-bad" : "text-ink"}`}>
+                {Math.max(0, node.svr.plan - node.svr.filled)}
+              </span>
+              <span className="mt-2 block text-[12px] text-ink-3">{t("Не хватает СВР")}</span>
+            </div>
+          </div>
+          {node.factUpdatedAt && (
+            <p className="mt-2.5 text-[12px] text-ink-3">
+              {t("Факт численности обновлён {date}", {
+                date: formatDate(new Date(node.factUpdatedAt), locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+              })}
+            </p>
+          )}
+        </>
       )}
       {node.children.length > 0 && (
         <p className="mt-3 flex items-start gap-2 text-[12px] leading-snug text-ink-3">
@@ -800,8 +829,10 @@ function HistorySection({
         else out.push(svr ? t("СВР: {from} → {to}", { from, to }) : t("Сотрудник: {from} → {to}", { from, to }));
       } else if (c.field === "vacancies") {
         out.push(Number(c.to) - Number(c.from) === 1 ? t("Открыта вакансия · {from} → {to}", { from, to }) : t("Вакансий {from} → {to}", { from, to }));
-      } else if (c.field === "positions") out.push(t("Ставок {from} → {to}", { from, to }));
-      else if (c.field === "filled") out.push(t("Занято {from} → {to}", { from, to }));
+      } else if (c.field === "positions") out.push(node.kind === "region" ? t("План ТП {from} → {to}", { from, to }) : t("Ставок {from} → {to}", { from, to }));
+      else if (c.field === "filled") out.push(node.kind === "region" ? t("Факт ТП {from} → {to}", { from, to }) : t("Занято {from} → {to}", { from, to }));
+      else if (c.field === "svrPlan") out.push(t("План СВР {from} → {to}", { from, to }));
+      else if (c.field === "svrFilled") out.push(t("Факт СВР {from} → {to}", { from, to }));
       else if (c.field === "parentId") {
         const name = (id: string | null) => (id ? (findNode(tree.root, id)?.title ?? "—") : "—");
         out.push(t("Руководитель: {from} → {to}", { from: name(c.from), to: name(c.to) }));

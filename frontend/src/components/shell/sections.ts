@@ -97,6 +97,16 @@ const hrTabs: SectionTab[] = [
   { key: "overview", label: "Обзор", href: "/hr", icon: LayoutGrid, permission: hrData, description: "сводка дня и посещаемость" },
   { key: "employees", label: "Сотрудники", href: "/hr/employees", icon: Users, permission: hrData, description: "список и карточки сотрудников" },
   { key: "org", label: "Оргструктура", href: "/hr/org", icon: Network, permission: ["hr.org"], description: "кто кому подчиняется, ставки и вакансии" },
+  // «Численность по регионам» — HR и РМ своих регионов (hr.headcount — признак из /api/auth/me): план и факт ТП и СВР, нехватка.
+  {
+    key: "headcount",
+    label: "Численность по регионам",
+    short: "Численность",
+    href: "/hr/org/headcount",
+    icon: UsersRound,
+    permission: ["hr.headcount"],
+    description: "план и факт ТП и СВР, нехватка по регионам",
+  },
   { key: "attendance", label: "Посещаемость", href: "/hr/attendance", icon: DoorOpen, permission: hrData, description: "приходы и уходы по дням" },
   { key: "deviations", label: "Опоздания и отсутствия", short: "Опоздания", href: "/hr/deviations", icon: CalendarClock, permission: hrData, description: "кто опоздал или не пришёл" },
   { key: "timesheets", label: "Табели", href: "/hr/timesheets", icon: Table2, permission: hrData, description: "рабочее время за период" },
@@ -238,8 +248,11 @@ export const sections: SectionDef[] = [
     title: "HR",
     back: toDepartments,
     tabs: hrTabs,
-    // Карточка сотрудника — «Сотрудники».
-    active: (pathname) => (pathname === "/hr" ? "overview" : hrTabs.find((t) => t.key !== "overview" && under(pathname, t.href))?.key ?? null),
+    // Карточка сотрудника — «Сотрудники»; вложенные адреса — самая точная вкладка («Численность» внутри «Оргструктуры»).
+    active: (pathname) =>
+      pathname === "/hr"
+        ? "overview"
+        : ([...hrTabs].filter((t) => t.key !== "overview" && under(pathname, t.href)).sort((a, b) => b.href.length - a.href.length)[0]?.key ?? null),
   },
   {
     id: "tasks",

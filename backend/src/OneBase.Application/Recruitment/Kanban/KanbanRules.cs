@@ -8,80 +8,108 @@ public sealed record KanbanColumn(string Key, string Title, IReadOnlyList<Applic
 /// <summary>Причина отказа: код (CandidateApplication.CloseReason) и подпись.</summary>
 public sealed record RejectReasonOption(string Code, string Label);
 
+/// <summary>Раздел колонки «Кандидаты»: ключ, название (источник привлечения или «Ожидание ответа»).</summary>
+public sealed record KanbanSection(string Key, string Title);
+
 /// <summary>
-/// Правила доски подбора без базы: девять колонок, допустимые ручные переходы, что требует формы (причина отказа, собеседование, оффер,
-/// стажировка), причины отказа и быстрые представления.
+/// Правила доски подбора без базы: шесть колонок (Кандидаты → Собеседование 1 → Собеседование 2 → Стажер → Принят; Отказ), разделы
+/// «Кандидатов» по источнику (Telegram, HeadHunter, другие) и «Ожидание ответа», допустимые ручные переходы, что требует формы (причина отказа,
+/// собеседование, стажировка, итог стажировки), причины отказа и быстрые представления. «Ожидают решения» и «Оффер» — не колонки, а отметки
+/// на карточке: решение — в колонке своего собеседования, оффер — в «Стажере».
 /// </summary>
 public static class KanbanRules
 {
-    public const string Applications = "applications";
     public const string Candidates = "candidates";
-    public const string Waiting = "waiting";
-    public const string Interview = "interview";
-    public const string Decision = "decision";
-    public const string Offer = "offer";
+    public const string Interview = "interview1";
+    public const string Interview2 = "interview2";
     public const string Internship = "internship";
+    public const string Hired = "hired";
     public const string Rejected = "rejected";
-    public const string Closed = "closed";
+
+    /// <summary>Разделы «Кандидатов»: all — все; telegram, hh, other — по источнику; waiting — «Ожидание ответа» (последнее сообщение наше).</summary>
+    public const string SectionAll = "all";
+    public const string SectionTelegram = "telegram";
+    public const string SectionHh = "hh";
+    public const string SectionOther = "other";
+    public const string SectionWaiting = "waiting";
+
+    public static readonly IReadOnlyList<KanbanSection> Sections =
+    [
+        new(SectionAll, "Все"),
+        new(SectionTelegram, "Telegram"),
+        new(SectionHh, "HeadHunter"),
+        new(SectionOther, "Другие"),
+        new(SectionWaiting, "Ожидание ответа"),
+    ];
 
     /// <summary>
-    /// Колонки в порядке воронки. «Ожидание отклика» этапов не имеет: туда сами попадают заявки «Заявки на вакансию» и «Кандидаты», у которых
-    /// последнее сообщение в диалоге наше (AI или HR) и кандидат ещё не ответил; ответил — заявка снова в своей колонке.
+    /// Колонки в порядке воронки. «Собеседование 1» — ещё и заявки «ждут решения» после первого собеседования, «Собеседование 2» — после второго
+    /// (этап Decision хранится один, колонку решает история: было ли второе собеседование).
     /// </summary>
     public static readonly IReadOnlyList<KanbanColumn> Columns =
     [
-        new(Applications, "Заявки на вакансию", [ApplicationStage.New]),
-        new(Candidates, "Кандидаты", [ApplicationStage.Screening]),
-        new(Waiting, "Ожидание отклика", []),
-        new(Interview, "Собеседование", [ApplicationStage.Interview]),
-        new(Decision, "Ожидают решения", [ApplicationStage.Decision]),
-        new(Offer, "Оффер", [ApplicationStage.Offer]),
-        new(Internship, "На стажировке", [ApplicationStage.Internship]),
+        new(Candidates, "Кандидаты", [ApplicationStage.New, ApplicationStage.Screening]),
+        new(Interview, "Собеседование 1", [ApplicationStage.Interview, ApplicationStage.Decision]),
+        new(Interview2, "Собеседование 2", [ApplicationStage.Interview2]),
+        new(Internship, "Стажер", [ApplicationStage.Offer, ApplicationStage.Internship]),
+        new(Hired, "Принят", [ApplicationStage.Hired]),
         new(Rejected, "Отказ", [ApplicationStage.Rejected, ApplicationStage.Withdrawn]),
-        new(Closed, "Закрыто", [ApplicationStage.Hired]),
     ];
+
+    /// <summary>Колонки активной воронки (без «Принят» и «Отказ»).</summary>
+    public static readonly IReadOnlyList<string> Active = [Candidates, Interview, Interview2, Internship];
 
     public static KanbanColumn? Column(string? key) => Columns.FirstOrDefault(c => c.Key == key);
 
-    /// <summary>Колонка этапа без учёта ожидания ответа.</summary>
-    public static string ColumnOf(ApplicationStage stage) => Columns.First(c => c.Stages.Contains(stage)).Key;
+    /// <summary>Колонка этапа; «ждёт решения» после второго собеседования — «Собеседование 2».</summary>
+    public static string ColumnOf(ApplicationStage stage, bool secondRound = false) =>
+        stage == ApplicationStage.Decision && secondRound ? Interview2 : Columns.First(c => c.Stages.Contains(stage)).Key;
 
-    /// <summary>Колонка заявки: открытая заявка New/Screening, где ждём ответа кандидата, — «Ожидание отклика».</summary>
-    public static string ColumnOf(ApplicationStage stage, bool waiting) =>
-        waiting && stage is ApplicationStage.New or ApplicationStage.Screening ? Waiting : ColumnOf(stage);
+    /// <summary>Раздел «Кандидатов» по источнику заявки.</summary>
+    public static string SectionOf(string source) => source switch
+    {
+        "telegram" => SectionTelegram,
+        "hh" => SectionHh,
+        _ => SectionOther,
+    };
 
     /// <summary>
-    /// Куда HR может перенести заявку вручную. Вперёд — по воронке, назад — на шаг (с комментарием в истории), в «Отказ» — из любой открытой.
-    /// Закрытую («Отказ», «Закрыто») можно только вернуть в работу: в «Заявки» или «Кандидаты».
+    /// Куда HR может перенести заявку вручную: открытую — в любую другую колонку (назад — с комментарием в истории), в «Отказ» — с причиной;
+    /// закрытую («Принят», «Отказ») — только вернуть в работу («Кандидаты»).
     /// </summary>
     public static IReadOnlyList<ApplicationStage> Targets(ApplicationStage from) => from switch
     {
-        ApplicationStage.New => [ApplicationStage.Screening, ApplicationStage.Interview, ApplicationStage.Rejected],
-        ApplicationStage.Screening => [ApplicationStage.New, ApplicationStage.Interview, ApplicationStage.Rejected],
-        ApplicationStage.Interview => [ApplicationStage.Screening, ApplicationStage.Decision, ApplicationStage.Rejected],
-        ApplicationStage.Decision => [ApplicationStage.Interview, ApplicationStage.Offer, ApplicationStage.Rejected],
-        ApplicationStage.Offer => [ApplicationStage.Decision, ApplicationStage.Internship, ApplicationStage.Hired, ApplicationStage.Rejected],
+        ApplicationStage.New => [ApplicationStage.Screening, ApplicationStage.Interview, ApplicationStage.Interview2, ApplicationStage.Internship, ApplicationStage.Rejected],
+        ApplicationStage.Screening => [ApplicationStage.Interview, ApplicationStage.Interview2, ApplicationStage.Internship, ApplicationStage.Rejected],
+        ApplicationStage.Interview or ApplicationStage.Decision =>
+            [ApplicationStage.Screening, ApplicationStage.Interview, ApplicationStage.Interview2, ApplicationStage.Internship, ApplicationStage.Hired, ApplicationStage.Rejected],
+        ApplicationStage.Interview2 => [ApplicationStage.Screening, ApplicationStage.Interview, ApplicationStage.Internship, ApplicationStage.Hired, ApplicationStage.Rejected],
+        ApplicationStage.Offer => [ApplicationStage.Interview2, ApplicationStage.Internship, ApplicationStage.Hired, ApplicationStage.Rejected],
         ApplicationStage.Internship => [ApplicationStage.Hired, ApplicationStage.Rejected],
-        _ => [ApplicationStage.New, ApplicationStage.Screening], // Hired, Rejected, Withdrawn — повторно открыть
+        _ => [ApplicationStage.Screening], // Hired, Rejected, Withdrawn — повторно открыть
     };
 
-    /// <summary>Этап колонки, куда переносят карточку (у «Отказа» — Rejected; «Ожидание отклика» не принимает карточки).</summary>
+    /// <summary>Этап колонки, куда переносят карточку («Кандидаты» — отбор, «Стажер» — стажировка, «Отказ» — Rejected).</summary>
     public static ApplicationStage? StageOf(string column) => column switch
     {
-        Waiting => null,
+        Candidates => ApplicationStage.Screening,
+        Interview => ApplicationStage.Interview,
+        Interview2 => ApplicationStage.Interview2,
+        Internship => ApplicationStage.Internship,
+        Hired => ApplicationStage.Hired,
         Rejected => ApplicationStage.Rejected,
-        _ => Column(column)?.Stages.FirstOrDefault() is { } s ? s : null,
+        _ => null,
     };
 
     /// <summary>
-    /// Что нужно для переноса: reason — причина отказа; interview — назначить собеседование (если его нет); offer — оффер (форма); internship —
-    /// стажировка (форма); internship_result — итог стажировки (оценка, пройдена ли). null — переносится сразу.
+    /// Что нужно для переноса: reason — причина отказа; interview — назначить собеседование (если живого нет); internship — стажировка (форма);
+    /// internship_result — итог стажировки (оценка, пройдена ли); offer_accepted — оффер не принят. null — переносится сразу.
     /// </summary>
     public static string? Requirement(ApplicationStage from, ApplicationStage to, bool hasInterview, bool offerAccepted) => to switch
     {
         ApplicationStage.Rejected => "reason",
         ApplicationStage.Interview when !hasInterview && from is ApplicationStage.New or ApplicationStage.Screening => "interview",
-        ApplicationStage.Offer when from == ApplicationStage.Decision => "offer",
+        ApplicationStage.Interview2 when !hasInterview => "interview",
         ApplicationStage.Internship => "internship",
         ApplicationStage.Hired when from == ApplicationStage.Offer && !offerAccepted => "offer_accepted",
         ApplicationStage.Hired when from == ApplicationStage.Internship => "internship_result",
@@ -113,6 +141,22 @@ public static class KanbanRules
     public static bool ByCandidate(string? code) => code is "CANDIDATE_WITHDREW" or "OFFER_DECLINED";
 
     public static readonly string[] QuickViews = ["all", "mine", "new", "ai", "attention", "waiting", "today", "hired", "rejected"];
+
+    /// <summary>Подпись этапа для истории и отказа («с этапа …»).</summary>
+    public static string StageTitle(ApplicationStage stage) => stage switch
+    {
+        ApplicationStage.New => "Кандидаты · новый",
+        ApplicationStage.Screening => "Кандидаты · отбор",
+        ApplicationStage.Interview => "Собеседование 1",
+        ApplicationStage.Interview2 => "Собеседование 2",
+        ApplicationStage.Decision => "Ждёт решения",
+        ApplicationStage.Offer => "Стажер · оффер",
+        ApplicationStage.Internship => "Стажер",
+        ApplicationStage.Hired => "Принят",
+        ApplicationStage.Rejected => "Отказ",
+        ApplicationStage.Withdrawn => "Отказ кандидата",
+        _ => stage.ToString(),
+    };
 
     /// <summary>Длина колонки за один запрос (дальше — «Показать ещё»).</summary>
     public const int PageSize = 30;

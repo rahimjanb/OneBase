@@ -223,17 +223,17 @@ public sealed partial class KanbanService
     // ---------- Оффер ----------
 
     /// <summary>
-    /// Отправить оффер («Ожидают решения» или новый оффер вместо прежнего): утверждает человек с правом «Подбор: офферы». Текст — кандидату в его
-    /// диалог Telegram HR (если отмечено и диалог есть; диалог переходит к сотруднику), заявка — в «Оффер».
+    /// Отправить оффер (после собеседования или новый вместо прежнего): утверждает человек с правом «Подбор: офферы». Текст — кандидату в его
+    /// диалог Telegram HR (если отмечено и диалог есть; диалог переходит к сотруднику), заявка — в «Стажер» с отметкой «оффер».
     /// </summary>
     public async Task<KanbanCardDetail> SendOfferAsync(RecruitmentContext ctx, Guid applicationId, KanbanOfferInput input, CancellationToken ct)
     {
         Offers(ctx);
         var app = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy).FirstOrDefaultAsync(a => a.Id == applicationId, ct)
                   ?? throw new FieldNotFoundException("Заявка не найдена.");
-        if (app.Stage is not (ApplicationStage.Decision or ApplicationStage.Offer))
+        if (app.Stage is not (ApplicationStage.Interview or ApplicationStage.Interview2 or ApplicationStage.Decision or ApplicationStage.Offer))
         {
-            throw new FieldValidationException("Оффер отправляют после собеседования: заявка должна быть в «Ожидают решения» (или уже в «Оффере»).");
+            throw new FieldValidationException("Оффер отправляют после собеседования: заявка должна быть в «Собеседовании 1» или «Собеседовании 2».");
         }
 
         var position = Clean(input.Position, 300) ?? app.Vacancy?.Title ?? throw new FieldValidationException("Укажите должность.");
@@ -284,7 +284,7 @@ public sealed partial class KanbanService
 
     /// <summary>
     /// Ответ кандидата на оффер. Принят — стажировка (по настройке подбора; даты и руководитель из формы, по умолчанию — с сегодня) или сразу
-    /// «Закрыто». Отклонён — «Отказ» (кандидат отклонил оффер). Требует обсуждения — заявка остаётся в «Оффере» с этой отметкой.
+    /// «Принят». Отклонён — «Отказ» (кандидат отклонил оффер). Требует обсуждения — заявка остаётся в «Оффере» с этой отметкой.
     /// </summary>
     public async Task<KanbanCardDetail> RespondOfferAsync(RecruitmentContext ctx, Guid offerId, KanbanOfferResponseInput input, CancellationToken ct)
     {
@@ -370,9 +370,11 @@ public sealed partial class KanbanService
         Manage(ctx);
         var app = await db.CandidateApplications.AsNoTracking().Include(a => a.Vacancy).FirstOrDefaultAsync(a => a.Id == applicationId, ct)
                   ?? throw new FieldNotFoundException("Заявка не найдена.");
-        if (app.Stage != ApplicationStage.Offer)
+        if (app.Stage == ApplicationStage.Internship || !KanbanRules.Targets(app.Stage).Contains(ApplicationStage.Internship))
         {
-            throw new FieldValidationException("На стажировку переводят из «Оффера».");
+            throw new FieldValidationException(app.Stage == ApplicationStage.Internship
+                ? "Кандидат уже на стажировке."
+                : "На стажировку переводят из «Кандидатов» или после собеседования.");
         }
 
         foreach (var offer in await db.CandidateOffers.Where(o => o.ApplicationId == applicationId && (o.Status == OfferStatus.Pending || o.Status == OfferStatus.Negotiation))
@@ -409,6 +411,9 @@ public sealed partial class KanbanService
         });
         await db.SaveChangesAsync(ct);
         await recruitment.ChangeStageAsync(ctx, app.Id, new StageInput(ApplicationStage.Internship, comment, null), ct);
+        // Стажёру — ссылка на обучающие материалы (один раз на заявку; ссылки нет — уйдёт кругом автоматики, когда её зададут).
+        await training.SendAsync(app.Id, ctx.UserId, false, ct);
+
         if (supervisorId is { } supervisor && supervisor != ctx.UserId)
         {
             new Work.UserNotifier(db).Notify(supervisor, Domain.Work.UserNotificationKind.RecruitmentAlert, "Вы — руководитель стажировки",
@@ -418,7 +423,7 @@ public sealed partial class KanbanService
         }
     }
 
-    /// <summary>Итог стажировки: пройдена — «Закрыто» (принят), не пройдена — «Отказ» (не прошёл стажировку). Оценка 1–5, итог, комментарий руководителя.</summary>
+    /// <summary>Итог стажировки: пройдена — «Принят», не пройдена — «Отказ» (не прошёл стажировку). Оценка 1–5, итог, комментарий руководителя.</summary>
     public async Task<KanbanCardDetail> CompleteInternshipAsync(RecruitmentContext ctx, Guid internshipId, KanbanInternshipResultInput input, CancellationToken ct)
     {
         Manage(ctx);

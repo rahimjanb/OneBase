@@ -34,6 +34,10 @@ public sealed class RecruitmentTelegramController(RecruitmentService recruitment
     [HttpGet("dialogs/{id:guid}")]
     public async Task<HrDialog> Dialog(Guid id, CancellationToken ct) => await dialogs.GetAsync(await ContextAsync(ct), id, ct);
 
+    /// <summary>История переключений AI ↔ рекрутер в диалоге (новые сверху).</summary>
+    [HttpGet("dialogs/{id:guid}/modes")]
+    public async Task<IReadOnlyList<AiModeChangeView>> Modes(Guid id, CancellationToken ct) => await dialogs.ModesAsync(await ContextAsync(ct), id, ct);
+
     /// <summary>Файл кандидату от HR (multipart: file, text — подпись, clientKey).</summary>
     [HttpPost("dialogs/{id:guid}/files")]
     [RequestSizeLimit(HrDialogService.MaxFileBytes + 1024 * 1024)]

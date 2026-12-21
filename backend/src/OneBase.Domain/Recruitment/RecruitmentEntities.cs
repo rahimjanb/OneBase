@@ -116,9 +116,28 @@ public class Vacancy : Entity
     /// <summary>Условия работы: график, место, оформление, что даёт компания.</summary>
     public string? Conditions { get; set; }
 
+    /// <summary>Итоговый заработок в месяц, сум: от (с переменной частью, если она есть).</summary>
     public decimal? SalaryFrom { get; set; }
+
+    /// <summary>Итоговый заработок в месяц, сум: до.</summary>
     public decimal? SalaryTo { get; set; }
+
+    /// <summary>Фиксированная часть (оклад) в месяц, сум; null — в вакансии не указана: AI сумму оклада не называет.</summary>
+    public decimal? SalaryFixed { get; set; }
+
+    /// <summary>Переменная часть (KPI, бонусы, премии) в месяц — до этой суммы, сум.</summary>
+    public decimal? SalaryVariableMax { get; set; }
+
+    /// <summary>Как считается переменная часть: за что KPI, бонусы, премии (словами, для кандидата).</summary>
+    public string? SalaryVariableNote { get; set; }
+
     public string? City { get; set; }
+
+    /// <summary>Районы работы (у ТП и супервайзеров — территория): AI-рекрутер называет только их; пусто — районы не называет.</summary>
+    public List<string> Districts { get; set; } = [];
+
+    /// <summary>Ссылка на обучающие материалы для стажёров этой вакансии; пусто — общая из настроек подбора.</summary>
+    public string? TrainingUrl { get; set; }
 
     /// <summary>full, part, shift, remote, temporary.</summary>
     public string? EmploymentType { get; set; }
@@ -185,6 +204,9 @@ public class Candidate : Entity
     public required string FullName { get; set; }
     public string? City { get; set; }
 
+    /// <summary>Район (например, район Ташкента «Чиланзарский район») — вносит HR рядом с городом; для поиска «Открытых резюме».</summary>
+    public string? District { get; set; }
+
     /// <summary>Язык общения (предпочтительный): ru, uz.</summary>
     public string? Language { get; set; }
 
@@ -200,7 +222,18 @@ public class Candidate : Entity
     /// <summary>Кто выбрал язык: auto (по переписке), candidate (попросил сам), hr (выбрал сотрудник). Выбранный человеком меняет только новая просьба.</summary>
     public string? LanguageSource { get; set; }
 
+    /// <summary>«Комментарий» рекрутеров к кандидату (одно общее поле карточки, до 4000 символов).</summary>
     public string? Notes { get; set; }
+
+    /// <summary>Когда комментарий изменён в последний раз и кем (null — системой: приём кандидата, объединение дублей).</summary>
+    public DateTimeOffset? NotesUpdatedAt { get; set; }
+
+    public Guid? NotesUpdatedById { get; set; }
+
+    /// <summary>«Сохранённый» кандидат (звёздочка в «Открытых резюме»): когда и кто сохранил; null — не сохранён.</summary>
+    public DateTimeOffset? SavedAt { get; set; }
+
+    public Guid? SavedById { get; set; }
 
     /// <summary>Последнее действие с кандидатом или от него (правка, отклик, этап, резюме, сообщение).</summary>
     public DateTimeOffset LastActivityAt { get; set; }
@@ -432,29 +465,29 @@ public class CandidateResume : Entity
 
 /// <summary>
 /// Этап отклика — колонка доски подбора (HR → Подбор → Kanban). Хранится строкой: новые этапы не ломают старые записи.
-/// «Ожидание отклика» — не этап, а состояние New/Screening, когда последнее сообщение в диалоге наше (KanbanRules.Waiting).
+/// «Ожидание ответа» — не этап, а раздел «Кандидатов»: New/Screening, когда последнее сообщение в диалоге наше (KanbanRules.SectionWaiting).
 /// </summary>
 public enum ApplicationStage
 {
-    /// <summary>«Заявки на вакансию»: отклик пришёл (HH, Telegram, вручную), ещё не разобран.</summary>
+    /// <summary>Колонка «Кандидаты» (разделы Telegram, HeadHunter, другие): отклик пришёл (HH, Telegram, вручную), ещё не разобран.</summary>
     New,
 
-    /// <summary>«Кандидаты»: прошёл первичную обработку, идёт отбор.</summary>
+    /// <summary>Колонка «Кандидаты»: прошёл первичную обработку, идёт первичный отбор.</summary>
     Screening,
 
-    /// <summary>«Собеседование»: приглашение отправлено или собеседование назначено.</summary>
+    /// <summary>«Собеседование 1»: приглашение отправлено или первое собеседование назначено.</summary>
     Interview,
 
-    /// <summary>«Ожидают решения»: собеседование прошло, решение за HR или руководителем.</summary>
+    /// <summary>Отметка «ждёт решения» в колонке своего собеседования (1 или 2): собеседование прошло, решение за HR или руководителем.</summary>
     Decision,
 
-    /// <summary>«Оффер»: предложение о работе отправлено.</summary>
+    /// <summary>Отметка «оффер» в колонке «Стажер»: предложение о работе отправлено.</summary>
     Offer,
 
-    /// <summary>«На стажировке»: оффер принят, идёт стажировка.</summary>
+    /// <summary>«Стажер»: идёт стажировка.</summary>
     Internship,
 
-    /// <summary>«Закрыто»: принят на работу.</summary>
+    /// <summary>«Принят»: принят на работу.</summary>
     Hired,
 
     /// <summary>«Отказ»: отказ компании (с причиной).</summary>
@@ -462,6 +495,9 @@ public enum ApplicationStage
 
     /// <summary>«Отказ»: кандидат сам отказался или просил не писать.</summary>
     Withdrawn,
+
+    /// <summary>«Собеседование 2»: второе собеседование (с руководителем) — приглашение или назначено. Хранится строкой, поэтому в конце списка.</summary>
+    Interview2,
 }
 
 /// <summary>Кандидат на вакансию (один раз на вакансию): этап найма и его история.</summary>
@@ -607,11 +643,20 @@ public class RecruitmentSettings
     /// <summary>Разбирать резюме AI (поля, сводка) и оценивать под вакансию — платный вызов на резюме. Выключено — только контакты из текста. По умолчанию — да.</summary>
     public bool AnalyzeResumes { get; set; } = true;
 
-    /// <summary>Автопереходы доски подбора по событиям: оценка AI → «Кандидаты», приглашение → «Собеседование», итог собеседования → «Ожидают решения».</summary>
+    /// <summary>Автопереходы доски подбора по событиям: оценка AI → «Кандидаты», приглашение → «Собеседование 1» (после проведённого — «Собеседование 2»), итог собеседования → отметка «ждёт решения».</summary>
     public bool KanbanAutomation { get; set; } = true;
 
-    /// <summary>Принятый оффер ведёт на стажировку (иначе — сразу «Закрыто»).</summary>
+    /// <summary>Принятый оффер ведёт в «Стажер» (иначе — сразу «Принят»).</summary>
     public bool InternshipAfterOffer { get; set; } = true;
+
+    /// <summary>Общая ссылка на обучающие материалы стажёрам (у вакансии может быть своя); пусто — не отправляется.</summary>
+    public string? TrainingUrl { get; set; }
+
+    /// <summary>Свой текст сообщения стажёру: {имя}, {вакансия}, {ссылка}; пусто — стандартный на языке кандидата.</summary>
+    public string? TrainingMessage { get; set; }
+
+    /// <summary>Материалы получают стажёры, ставшие стажёрами с этого времени (раньше — до появления автоматики; им не пишем задним числом).</summary>
+    public DateTimeOffset? TrainingSince { get; set; }
 
     /// <summary>
     /// Офис компании: адрес (собеседование в офисе, если у вакансии своего адреса нет) и точка на карте — AI-рекрутер отправляет её в Telegram,

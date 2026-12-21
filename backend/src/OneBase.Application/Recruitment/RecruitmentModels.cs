@@ -99,7 +99,12 @@ public sealed record VacancyInput(
     string? City,
     string? EmploymentType,
     int Headcount,
-    Guid? RecruiterId);
+    Guid? RecruiterId,
+    decimal? SalaryFixed = null,
+    decimal? SalaryVariableMax = null,
+    string? SalaryVariableNote = null,
+    IReadOnlyList<string>? Districts = null,
+    string? TrainingUrl = null);
 
 public sealed record VacancyStatusInput(VacancyStatus Status);
 
@@ -174,7 +179,12 @@ public sealed record VacancyView(
     string? HhState = null,
     DateTimeOffset? HhSyncedAt = null,
     string? HhSyncError = null,
-    DateTimeOffset? ArchivedAt = null);
+    DateTimeOffset? ArchivedAt = null,
+    decimal? SalaryFixed = null,
+    decimal? SalaryVariableMax = null,
+    string? SalaryVariableNote = null,
+    IReadOnlyList<string>? Districts = null,
+    string? TrainingUrl = null);
 
 // ---------- Кандидаты ----------
 
@@ -190,10 +200,14 @@ public sealed record CandidateInput(
     string? Source,
     string? SourceNote,
     Guid? VacancyId,
-    string? ConsentChannel);
+    string? ConsentChannel,
+    string? District = null);
 
-/// <summary>LanguageCode — язык переписки (ru-Cyrl, uz-Latn, uz-Cyrl или «auto» — по переписке); null — по-старому из Language (ru/uz).</summary>
-public sealed record CandidateUpdateInput(string FullName, string? City, string? Language, string? Notes, string? LanguageCode = null);
+/// <summary>
+/// LanguageCode — язык переписки (ru-Cyrl, uz-Latn, uz-Cyrl или «auto» — по переписке); null — по-старому из Language (ru/uz). Notes — «Комментарий»
+/// (изменился — запоминается, кто и когда); District — район (null — очистить).
+/// </summary>
+public sealed record CandidateUpdateInput(string FullName, string? City, string? Language, string? Notes, string? LanguageCode = null, string? District = null);
 
 /// <summary>Контакт при приёме кандидата: Verified — подтверждён источником (Telegram, с которого человек написал; контакт из отклика HH).</summary>
 public sealed record IntakeContact(CandidateContactKind Kind, string Value, bool Verified);
@@ -212,7 +226,8 @@ public sealed record CandidateIntake(
     string? ExternalId,
     string? SourceNote,
     Guid? VacancyId,
-    string? ConsentChannel);
+    string? ConsentChannel,
+    string? District = null);
 
 /// <summary>
 /// MatchedBy: null — новый кандидат; source — тот же ID в источнике; contact — тот же подтверждённый контакт. DoNotContact — у кандидата запрет
@@ -234,7 +249,10 @@ public sealed record CandidateRow(
     DateTimeOffset? DeleteAt,
     bool HasConsent,
     int OpenDuplicates,
-    int Resumes);
+    int Resumes,
+    string? District = null,
+    bool Saved = false,
+    string? Place = null);
 
 public sealed record CandidatePage(IReadOnlyList<CandidateRow> Items, int Total, int Page, int PageSize);
 
@@ -292,7 +310,13 @@ public sealed record CandidateCard(
     CandidateLanguageView? LanguageInfo = null,
     CandidateContactControlView? ContactControl = null,
     IReadOnlyList<IntentEventView>? Intents = null,
-    DateTimeOffset? AvatarAt = null);
+    DateTimeOffset? AvatarAt = null,
+    string? District = null,
+    DateTimeOffset? NotesUpdatedAt = null,
+    string? NotesUpdatedBy = null,
+    DateTimeOffset? SavedAt = null,
+    string? SavedBy = null,
+    string? Place = null);
 
 /// <summary>Запрет связи (DO_NOT_CONTACT) и пауза по просьбе кандидата — для карточки и экрана диалогов.</summary>
 public sealed record CandidateContactControlView(bool DoNotContact, DateTimeOffset? Since, string? Reason, string? Source, DateTimeOffset? PausedUntil, string? PauseReason);

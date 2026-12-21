@@ -91,10 +91,12 @@ public sealed partial class RecruitmentService
         {
             candidate = await db.Candidates.Include(c => c.Contacts).Include(c => c.Sources).FirstAsync(c => c.Id == id, ct);
             candidate.City ??= Clean(intake.City, 100);
+            candidate.District ??= Clean(intake.District, 100);
             candidate.Language ??= language;
             if (Clean(intake.Notes, 2000) is { } notes && !(candidate.Notes ?? string.Empty).Contains(notes, StringComparison.Ordinal))
             {
                 candidate.Notes = Clean(string.IsNullOrEmpty(candidate.Notes) ? notes : $"{candidate.Notes}\n{notes}", 4000);
+                (candidate.NotesUpdatedAt, candidate.NotesUpdatedById) = (clock.GetUtcNow(), actorId);
             }
         }
         else
@@ -103,8 +105,11 @@ public sealed partial class RecruitmentService
             {
                 FullName = name,
                 City = Clean(intake.City, 100),
+                District = Clean(intake.District, 100),
                 Language = language,
                 Notes = Clean(intake.Notes, 4000),
+                NotesUpdatedAt = Clean(intake.Notes, 4000) is null ? null : now,
+                NotesUpdatedById = Clean(intake.Notes, 4000) is null ? null : actorId,
                 LastActivityAt = now,
                 CreatedById = actorId ?? Guid.Empty,
             };
@@ -223,6 +228,7 @@ public sealed partial class RecruitmentService
         }
 
         candidate.Notes = Clean(string.IsNullOrEmpty(candidate.Notes) ? note : $"{candidate.Notes}\n{note}", 4000);
+        (candidate.NotesUpdatedAt, candidate.NotesUpdatedById) = (clock.GetUtcNow(), null); // дописал AI-рекрутер (не сотрудник)
         await db.SaveChangesAsync(ct);
     }
 
@@ -422,7 +428,8 @@ public sealed partial class RecruitmentService
             phones.Where(p => p.CandidateId == c.Id).OrderByDescending(p => p.Verified).Select(p => p.Value).FirstOrDefault(),
             applications.Where(a => a.CandidateId == c.Id).Select(a => new CandidateApplicationBrief(a.VacancyId, a.Vacancy?.Code ?? "—", a.Vacancy?.Title ?? "—", a.Stage.ToString())).ToList(),
             c.LastActivityAt, RecruitmentRules.DeleteAt(c.RetentionFrom, days), consents.Contains(c.Id),
-            duplicates.Count(d => d.CandidateId == c.Id || d.OtherCandidateId == c.Id), resumes.GetValueOrDefault(c.Id))).ToList(), total, page, size);
+            duplicates.Count(d => d.CandidateId == c.Id || d.OtherCandidateId == c.Id), resumes.GetValueOrDefault(c.Id),
+            OpenResumeRules.DistrictOf(c.City, c.District), c.SavedAt is not null, OpenResumeRules.PlaceLine(c.City, c.District))).ToList(), total, page, size);
     }
 
     public async Task<CandidateCard> CandidateAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)
@@ -440,7 +447,8 @@ public sealed partial class RecruitmentService
         var otherIds = duplicates.Select(d => d.CandidateId == id ? d.OtherCandidateId : d.CandidateId).ToList();
         var others = await db.Candidates.AsNoTracking().Where(x => otherIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.FullName, ct);
         var intents = await db.CandidateIntentEvents.AsNoTracking().Where(e => e.CandidateId == id).OrderByDescending(e => e.CreatedAt).Take(50).ToListAsync(ct);
-        var names = await NamesAsync(events.Select(e => e.ActorId).Concat(c.Consents.Select(x => x.RecordedById)).Concat(intents.Select(e => e.ActorId)), ct);
+        var names = await NamesAsync(events.Select(e => e.ActorId).Concat(c.Consents.Select(x => x.RecordedById)).Concat(intents.Select(e => e.ActorId))
+            .Append(c.NotesUpdatedById).Append(c.SavedById), ct);
         var days = await RetentionDaysAsync(ct);
         return new CandidateCard(c.Id, c.FullName, c.City, c.Language, c.Notes, c.CreatedAt, c.LastActivityAt, RecruitmentRules.DeleteAt(c.RetentionFrom, days), days,
             c.Consents.Any(x => x.WithdrawnAt == null),
@@ -473,7 +481,9 @@ public sealed partial class RecruitmentService
             intents.Select(e => new IntentEventView(e.Id, e.Intent, CandidateIntents.Label(e.Intent), e.Text, e.Language, e.Confidence, e.Detector, e.Action, e.Result,
                 e.StatusBefore, e.StatusAfter, e.Reason, e.CancelledMessages, e.CancelledInterviews, e.ActorId is { } a ? names.GetValueOrDefault(a) : null,
                 e.CreatedAt)).ToList(),
-            c.AvatarKey is null ? null : c.AvatarUpdatedAt ?? c.CreatedAt);
+            c.AvatarKey is null ? null : c.AvatarUpdatedAt ?? c.CreatedAt,
+            c.District, c.NotesUpdatedAt, c.NotesUpdatedById is { } notesBy ? names.GetValueOrDefault(notesBy) : null, c.SavedAt,
+            c.SavedById is { } savedBy ? names.GetValueOrDefault(savedBy) : null, OpenResumeRules.PlaceLine(c.City, c.District));
     }
 
     public async Task<IntakeResult> CreateCandidateAsync(RecruitmentContext ctx, CandidateInput input, CancellationToken ct)
@@ -487,7 +497,7 @@ public sealed partial class RecruitmentService
 
         return await IntakeAsync(new CandidateIntake(input.FullName, input.City, input.Language, input.Notes,
             (input.Contacts ?? []).Select(c => new IntakeContact(c.Kind, c.Value, false)).ToList(), source, null, input.SourceNote, input.VacancyId,
-            input.ConsentChannel), ctx.UserId, ct);
+            input.ConsentChannel, input.District), ctx.UserId, ct);
     }
 
     public async Task<CandidateCard> UpdateCandidateAsync(RecruitmentContext ctx, Guid id, CandidateUpdateInput input, CancellationToken ct)
@@ -526,11 +536,24 @@ public sealed partial class RecruitmentService
             candidate.LanguageSource = language is null ? null : "hr";
         }
 
-        candidate.Notes = Clean(input.Notes, 4000);
-        candidate.UpdatedAt = clock.GetUtcNow();
+        candidate.District = Clean(input.District, 100);
+        var now = clock.GetUtcNow();
+        var notes = Clean(input.Notes, OpenResumeRules.CommentMax);
+        var notesBefore = candidate.Notes;
+        if (notes != candidate.Notes)
+        {
+            (candidate.Notes, candidate.NotesUpdatedAt, candidate.NotesUpdatedById) = (notes, now, ctx.UserId);
+        }
+
+        candidate.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         await RefreshRetentionAsync(id, touch: true, ct);
         await AuditAsync(ctx, "recruitment.candidate.updated", nameof(Candidate), id, null, ct);
+        if (notes != notesBefore)
+        {
+            await AuditAsync(ctx, "recruitment.candidate.comment", nameof(Candidate), id, new { before = notesBefore, after = notes }, ct);
+        }
+
         return await CandidateAsync(ctx, id, ct);
     }
 
@@ -961,7 +984,13 @@ public sealed partial class RecruitmentService
         }
 
         keep.City ??= drop.City;
+        keep.District ??= drop.District;
         keep.Language ??= drop.Language;
+        if (keep.SavedAt is null && drop.SavedAt is not null)
+        {
+            (keep.SavedAt, keep.SavedById) = (drop.SavedAt, drop.SavedById);
+        }
+
         // Аватар: у оставшегося нет — берётся у второго; иначе файл второго больше не нужен.
         if (keep.AvatarKey is null && drop.AvatarKey is not null)
         {
@@ -975,6 +1004,7 @@ public sealed partial class RecruitmentService
         if (!string.IsNullOrEmpty(drop.Notes) && !(keep.Notes ?? string.Empty).Contains(drop.Notes, StringComparison.Ordinal))
         {
             keep.Notes = Clean(string.IsNullOrEmpty(keep.Notes) ? drop.Notes : $"{keep.Notes}\n{drop.Notes}", 4000);
+            (keep.NotesUpdatedAt, keep.NotesUpdatedById) = (clock.GetUtcNow(), ctx.UserId);
         }
 
         keep.UpdatedAt = clock.GetUtcNow();

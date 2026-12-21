@@ -110,10 +110,15 @@ public class HrHandBackTests(DataManagerDb fixture) : IClassFixture<DataManagerD
             Assert.Contains((await sp.GetRequiredService<HrDialogService>().GetAsync(_hr.Hr, firstId, default)).Items,
                 i => i.Event == "returned_to_ai" && i.Text == "Диалог вернулся к AI — HR не ответил за час");
 
-            // Второй: час с ответа HR — снова у AI; кандидат после HR не писал — AI молчит до его сообщения.
+            // Второй: HR написал сам — AI на паузе до «Передать AI» (ТЗ 21.12.2026): час молчания его не возвращает.
             fixture.Clock.Now = start.AddMinutes(91);
             var calls = fixture.Gateway.Calls.Count;
-            Assert.Equal(1, (await waiting.RunAsync(default)).Returned);
+            Assert.Equal(0, (await waiting.RunAsync(default)).Returned);
+            var held = await db.TelegramConversations.AsNoTracking().Where(c => c.Id == secondId).Select(c => new { c.Mode, c.ModeReason }).SingleAsync();
+            Assert.Equal((TelegramConversationMode.Manual, TelegramConversationModeReasons.HrMessage), (held.Mode, held.ModeReason));
+
+            // «Передать AI» — кандидат после HR не писал, AI молчит до его сообщения.
+            await sp.GetRequiredService<RecruitmentTelegramService>().SetModeAsync(_hr.Hr, secondId, TelegramConversationMode.Ai, default);
             Assert.Equal(calls, fixture.Gateway.Calls.Count);
 
             // Кандидат пишет — AI видит, что писал HR (пометка сотрудника, не реплика кандидата и не своя), и продолжает от этого.

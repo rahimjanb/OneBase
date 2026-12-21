@@ -139,7 +139,7 @@ export function AnalyticsView() {
               <tr className="text-left text-xs text-ink-3">
                 <th className="py-1 pr-2">{t("Вакансия")}</th>
                 <th className="py-1 pr-2 text-right">{t("Всего")}</th>
-                {(["New", "Screening", "Interview", "Offer", "Hired", "Rejected"] as Stage[]).map((s) => (
+                {(["New", "Screening", "Interview", "Interview2", "Offer", "Hired", "Rejected"] as Stage[]).map((s) => (
                   <th key={s} className="py-1 pr-2 text-right">
                     {t(stageLabel[s])}
                   </th>
@@ -156,7 +156,7 @@ export function AnalyticsView() {
                     </Link>
                   </td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">{v.total}</td>
-                  {(["New", "Screening", "Interview", "Offer", "Hired", "Rejected"] as Stage[]).map((s) => (
+                  {(["New", "Screening", "Interview", "Interview2", "Offer", "Hired", "Rejected"] as Stage[]).map((s) => (
                     <td key={s} className="py-1.5 pr-2 text-right tabular-nums">
                       {v.stages[s] ?? 0}
                     </td>

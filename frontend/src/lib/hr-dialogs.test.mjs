@@ -47,6 +47,7 @@ test("аватар: инициалы и постоянный цвет; преф�
   assert.equal(authorPrefix("hr"), "Вы: ");
   assert.equal(authorPrefix("candidate"), "");
   assert.equal(stageIndex("Interview"), 2);
+  assert.equal(stageIndex("Interview2"), 2); // второе собеседование — тот же шаг «Собес.»
   assert.equal(stageIndex("Hired"), 4);
   assert.equal(stageIndex("Rejected"), -1);
   assert.deepEqual([82, 55, 20].map(scoreTone), ["ok", "warn", "bad"]);

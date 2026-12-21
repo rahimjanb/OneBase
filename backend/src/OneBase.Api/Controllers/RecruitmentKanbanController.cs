@@ -7,8 +7,9 @@ using OneBase.Application.Recruitment.Kanban;
 namespace OneBase.Api.Controllers;
 
 /// <summary>
-/// HR → Подбор → Kanban: доска заявок по девяти колонкам, карточка кандидата (информация, действия, комментарии, история), переносы с проверкой
-/// правил, офферы, стажировки, «Неразобранные» обращения и показатели. Права — как у подбора (KanbanService): нет права — 403.
+/// HR → Подбор → Kanban: доска заявок по шести колонкам (Кандидаты с разделами Telegram/HeadHunter/«Ожидание ответа», Собеседование 1 и 2,
+/// Стажер, Принят, Отказ), карточка кандидата (информация, действия, комментарии, история), переносы с проверкой правил, офферы, стажировки и
+/// обучающие материалы, «Неразобранные» обращения и показатели. Права — как у подбора (KanbanService): нет права — 403.
 /// </summary>
 [ApiController]
 [Authorize]
@@ -29,12 +30,15 @@ public sealed class RecruitmentKanbanController(RecruitmentService recruitment, 
     [HttpGet("kpi")]
     public async Task<KanbanKpiView> Kpi([FromQuery] KanbanQuery query, CancellationToken ct) => await kanban.KpiAsync(await ContextAsync(ct), query, ct);
 
+    [HttpGet("settings")]
+    public async Task<KanbanSettingsView> GetSettings(CancellationToken ct) => await kanban.SettingsAsync(await ContextAsync(ct), ct);
+
     [HttpPut("settings")]
-    public async Task<IActionResult> Settings(KanbanSettingsInput input, CancellationToken ct)
-    {
-        var (automation, internship) = await kanban.SaveSettingsAsync(await ContextAsync(ct), input, ct);
-        return Ok(new { automation, internshipAfterOffer = internship });
-    }
+    public async Task<KanbanSettingsView> Settings(KanbanSettingsInput input, CancellationToken ct) => await kanban.SaveSettingsAsync(await ContextAsync(ct), input, ct);
+
+    /// <summary>Отправить стажёру ссылку на обучающие материалы ещё раз.</summary>
+    [HttpPost("cards/{id:guid}/training")]
+    public async Task<KanbanCardDetail> Training(Guid id, CancellationToken ct) => await kanban.SendTrainingAsync(await ContextAsync(ct), id, ct);
 
     [HttpGet("cards/{id:guid}")]
     public async Task<KanbanCardDetail> Card(Guid id, CancellationToken ct) => await kanban.CardAsync(await ContextAsync(ct), id, ct);

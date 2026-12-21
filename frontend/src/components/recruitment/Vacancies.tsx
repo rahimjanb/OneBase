@@ -49,22 +49,31 @@ export const emptyInput = (ctx: RecruitmentContext): VacancyInput => ({
   employmentType: "full",
   headcount: 1,
   recruiterId: null,
+  salaryFixed: null,
+  salaryVariableMax: null,
+  salaryVariableNote: null,
+  districts: [],
+  trainingUrl: null,
 });
 
 const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(/\s/g, "")));
 
-/** Форма вакансии: должность, отдел, требования, условия, вилка, город, занятость, сколько человек, рекрутер. */
+/**
+ * Форма вакансии: должность, отдел, требования, условия, итоговый заработок и его структура (оклад, переменная часть/KPI), город и районы
+ * работы, занятость, сколько человек, рекрутер, ссылка на обучающие материалы стажёру.
+ */
 export function VacancyForm({ ctx, initial, onSave, onCancel }: { ctx: RecruitmentContext; initial: VacancyInput; onSave: (v: VacancyInput) => Promise<void>; onCancel: () => void }) {
   const t = useT();
   const [v, setV] = useState(initial);
   const { busy, error, run } = useAction();
   const set = (patch: Partial<VacancyInput>) => setV((x) => ({ ...x, ...patch }));
+  const [districts, setDistricts] = useState((initial.districts ?? []).join(", "));
   return (
     <form
       className="grid gap-3 sm:grid-cols-2"
       onSubmit={(e) => {
         e.preventDefault();
-        run("save", () => onSave(v));
+        run("save", () => onSave({ ...v, districts: districts.split(/[,;\n]/).map((d) => d.trim()).filter(Boolean) }));
       }}
     >
       <Label label="Должность" className="sm:col-span-2">
@@ -89,14 +98,26 @@ export function VacancyForm({ ctx, initial, onSave, onCancel }: { ctx: Recruitme
           ))}
         </select>
       </Label>
-      <Label label="Зарплата от, сум">
+      <Label label="Итоговый заработок от, сум" hint="Вместе с KPI и бонусами.">
         <input className={field} inputMode="numeric" value={v.salaryFrom ?? ""} onChange={(e) => set({ salaryFrom: num(e.target.value) })} />
       </Label>
-      <Label label="Зарплата до, сум">
+      <Label label="Итоговый заработок до, сум" hint="Максимум при выполнении KPI.">
         <input className={field} inputMode="numeric" value={v.salaryTo ?? ""} onChange={(e) => set({ salaryTo: num(e.target.value) })} />
+      </Label>
+      <Label label="Фиксированная часть (оклад), сум" hint="Гарантированная сумма. Пусто — AI не называет оклад.">
+        <input className={field} inputMode="numeric" value={v.salaryFixed ?? ""} onChange={(e) => set({ salaryFixed: num(e.target.value) })} />
+      </Label>
+      <Label label="Переменная часть до, сум" hint="KPI, премии, бонусы — максимум сверх оклада.">
+        <input className={field} inputMode="numeric" value={v.salaryVariableMax ?? ""} onChange={(e) => set({ salaryVariableMax: num(e.target.value) })} />
+      </Label>
+      <Label label="Как считается KPI и бонусы" hint="AI объясняет кандидату только это; чего нет — уточнит рекрутер." className="sm:col-span-2">
+        <textarea className={textarea} value={v.salaryVariableNote ?? ""} onChange={(e) => set({ salaryVariableNote: e.target.value || null })} maxLength={1000} />
       </Label>
       <Label label="Город">
         <input className={field} value={v.city ?? ""} onChange={(e) => set({ city: e.target.value || null })} maxLength={100} />
+      </Label>
+      <Label label="Районы работы" hint="Через запятую. AI называет кандидату только их; для ТП и СВР без районов — не называет.">
+        <input className={field} value={districts} onChange={(e) => setDistricts(e.target.value)} maxLength={1500} placeholder={t("Чиланзар, Юнусабад")} />
       </Label>
       <div className="grid grid-cols-2 gap-3">
         <Label label="Занятость">
@@ -120,6 +141,9 @@ export function VacancyForm({ ctx, initial, onSave, onCancel }: { ctx: Recruitme
       </Label>
       <Label label="Условия работы" hint="График, место, оформление, что даёт компания." className="sm:col-span-2">
         <textarea className={textarea} value={v.conditions ?? ""} onChange={(e) => set({ conditions: e.target.value || null })} maxLength={4000} />
+      </Label>
+      <Label label="Обучающие материалы стажёру" hint="Ссылка уходит кандидату в Telegram один раз при переводе в «Стажер». Пусто — общая из настроек доски." className="sm:col-span-2">
+        <input className={field} value={v.trainingUrl ?? ""} onChange={(e) => set({ trainingUrl: e.target.value || null })} maxLength={500} inputMode="url" placeholder="https://…" />
       </Label>
       <div className="flex gap-2 sm:col-span-2">
         <button type="submit" className={primary} disabled={!!busy || !v.title.trim() || !v.departmentId}>
@@ -232,13 +256,35 @@ export function VacancyDetail({ ctx, id, initialEdit = false }: { ctx: Recruitme
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
             <dt className="text-ink-3">{t("Отдел")}</dt>
             <dd>{t(v.department)}</dd>
-            <dt className="text-ink-3">{t("Зарплата")}</dt>
+            <dt className="text-ink-3">{t("Итоговый заработок")}</dt>
             <dd>{salaryText(v.salaryFrom, v.salaryTo)}</dd>
+            {(v.salaryFixed != null || v.salaryVariableMax != null || v.salaryVariableNote) && (
+              <>
+                <dt className="text-ink-3">{t("Структура дохода")}</dt>
+                <dd>
+                  {[
+                    v.salaryFixed != null ? `${t("оклад")} ${v.salaryFixed.toLocaleString("ru-RU")} ${t("сум")}` : t("оклад не указан"),
+                    v.salaryVariableMax != null ? `${t("KPI и бонусы до")} ${v.salaryVariableMax.toLocaleString("ru-RU")} ${t("сум")}` : null,
+                  ].filter(Boolean).join(" + ")}
+                  {v.salaryVariableNote && <span className="block text-xs text-ink-3">{v.salaryVariableNote}</span>}
+                </dd>
+              </>
+            )}
             <dt className="text-ink-3">{t("Город, занятость")}</dt>
             <dd>
               {v.city ?? "—"}
               {v.employmentType && `, ${t(employmentLabel[v.employmentType] ?? v.employmentType)}`}
             </dd>
+            <dt className="text-ink-3">{t("Районы работы")}</dt>
+            <dd>{v.districts && v.districts.length > 0 ? v.districts.join(", ") : t("не указаны")}</dd>
+            {v.trainingUrl && (
+              <>
+                <dt className="text-ink-3">{t("Обучение стажёра")}</dt>
+                <dd className="break-all">
+                  <a href={v.trainingUrl} target="_blank" rel="noreferrer" className="text-accent-strong hover:underline">{v.trainingUrl}</a>
+                </dd>
+              </>
+            )}
             <dt className="text-ink-3">{t("Нужно человек")}</dt>
             <dd>{v.headcount}</dd>
             <dt className="text-ink-3">{t("Рекрутер")}</dt>

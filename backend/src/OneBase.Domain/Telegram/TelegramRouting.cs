@@ -95,4 +95,76 @@ public class TelegramConversation : Entity
     /// <summary>Кто последним менял хозяина или режим вручную.</summary>
     public Guid? UpdatedById { get; set; }
 
+    /// <summary>
+    /// Почему сейчас такой режим (<see cref="TelegramConversationModeReasons"/>): написал сотрудник (из OneBase или с телефона), взял диалог,
+    /// AI передал вопрос человеку, запрет связи, «Передать AI»… null — режим не менялся с появления причины (старые диалоги).
+    /// </summary>
+    public string? ModeReason { get; set; }
+
+    public DateTimeOffset? ModeChangedAt { get; set; }
+
+    /// <summary>Кто переключил режим (null — система или сотрудник с телефона аккаунта).</summary>
+    public Guid? ModeChangedById { get; set; }
+}
+
+/// <summary>Причины режима диалога: кто и почему остановил AI или вернул его.</summary>
+public static class TelegramConversationModeReasons
+{
+    /// <summary>Сотрудник ответил кандидату из OneBase.</summary>
+    public const string HrMessage = "hr_message";
+
+    /// <summary>Сотрудник написал с телефона (из приложения Telegram того же аккаунта).</summary>
+    public const string PhoneMessage = "phone_message";
+
+    /// <summary>Сотрудник взял диалог кнопкой («Веду я», «Взять под ручное управление»).</summary>
+    public const string Takeover = "takeover";
+
+    /// <summary>AI сам передал вопрос человеку (нужен HR, сбой, отказ модели).</summary>
+    public const string Handoff = "handoff";
+
+    /// <summary>Кандидат попросил больше не писать.</summary>
+    public const string DoNotContact = "do_not_contact";
+
+    /// <summary>Сотрудник нажал «Передать AI».</summary>
+    public const string HandBack = "hand_back";
+
+    /// <summary>AI передал вопрос, а человек за час не ответил и ничего не сделал — диалог снова у AI.</summary>
+    public const string HrTimeout = "hr_timeout";
+
+    /// <summary>Сообщение агента не ушло — диалог у человека.</summary>
+    public const string Failed = "failed";
+
+    /// <summary>Режим, выставленный до появления причин (старые диалоги).</summary>
+    public const string Legacy = "manual";
+
+    /// <summary>
+    /// Пауза держится до кнопки «Передать AI»: сотрудник вмешался сам (написал, взял диалог), запрет связи, старый режим. Сам по себе AI
+    /// возвращается только после собственной передачи, на которую человек не отреагировал (<see cref="Handoff"/>).
+    /// </summary>
+    public static bool Holds(string? reason) => reason is not (Handoff or HandBack or HrTimeout);
+
+    /// <summary>Вмешался человек: «Рекрутер ведёт диалог».</summary>
+    public static bool ByHuman(string? reason) => reason is HrMessage or PhoneMessage or Takeover;
+}
+
+/// <summary>Переключение режима диалога (AI ↔ человек): кто, когда, почему. Журнал не правится и не чистится вместе с режимом.</summary>
+public class TelegramConversationModeChange
+{
+    public long Id { get; set; }
+
+    public Guid ConversationId { get; set; }
+
+    public TelegramConversationMode FromMode { get; set; }
+
+    public TelegramConversationMode ToMode { get; set; }
+
+    /// <summary>Причина (<see cref="TelegramConversationModeReasons"/>).</summary>
+    public required string Reason { get; set; }
+
+    /// <summary>Сотрудник OneBase (null — система, AI или сотрудник с телефона).</summary>
+    public Guid? ActorId { get; set; }
+
+    public DateTimeOffset At { get; set; }
+
+    public string? Note { get; set; }
 }

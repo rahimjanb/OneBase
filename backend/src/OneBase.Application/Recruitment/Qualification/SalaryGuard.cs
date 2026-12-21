@@ -4,17 +4,30 @@ using OneBase.Domain.Recruitment;
 
 namespace OneBase.Application.Recruitment.Qualification;
 
-/// <summary>Что можно говорить о деньгах по вакансии: вилка (сум), текст вакансии (есть ли в нём бонусы, KPI), можно ли агенту называть суммы.</summary>
-public sealed record SalaryCeiling(decimal? Min, decimal? Max, string VacancyText, bool CanDiscuss, string? VacancyTitle = null)
+/// <summary>
+/// Что можно говорить о деньгах по вакансии: итоговая вилка (сум), фиксированная часть (оклад), переменная часть (KPI, бонусы — до суммы и как
+/// считается), текст вакансии (есть ли в нём бонусы, KPI), можно ли агенту называть суммы.
+/// </summary>
+public sealed record SalaryCeiling(decimal? Min, decimal? Max, string VacancyText, bool CanDiscuss, string? VacancyTitle = null, decimal? Fixed = null,
+    decimal? VariableMax = null, string? VariableNote = null)
 {
     public static SalaryCeiling Of(Vacancy v, bool canDiscuss) =>
-        new(v.SalaryFrom, v.SalaryTo, $"{v.Title}\n{v.Description}\n{v.Requirements}\n{v.Conditions}", canDiscuss, v.Title);
+        new(v.SalaryFrom, v.SalaryTo, $"{v.Title}\n{v.Description}\n{v.Requirements}\n{v.Conditions}\n{v.SalaryVariableNote}", canDiscuss, v.Title, v.SalaryFixed,
+            v.SalaryVariableMax, string.IsNullOrWhiteSpace(v.SalaryVariableNote) ? null : v.SalaryVariableNote.Trim());
+
+    /// <summary>Есть ли переменная часть: итог зависит от KPI и бонусов.</summary>
+    public bool HasVariable => VariableMax > 0 || VariableNote is not null;
+
+    /// <summary>Больше этой суммы не называем: верх итоговой вилки; без вилки — оклад плюс переменная часть или оклад.</summary>
+    public decimal? Cap => Max ?? (Fixed is { } f ? f + (VariableMax ?? 0) : (decimal?)null) ?? Min;
 }
 
 /// <summary>
 /// Нарушение: above_max — сумма выше вакансии, no_salary — у вакансии нет зарплаты, foreign — валюта, bonus — выплата не из вакансии,
 /// not_allowed — суммы называть нельзя, promise_max — максимум вилки обещан сразу или как гарантированный, raise — обещано повышение или
-/// пересмотр зарплаты, agree_above — согласие на ожидания кандидата выше вакансии.
+/// пересмотр зарплаты, agree_above — согласие на ожидания кандидата выше вакансии, fixed_unknown — сумма названа фиксированной (окладом), а
+/// фиксированной части в вакансии нет, fixed_above — фиксированной названа сумма выше оклада вакансии, kpi_hidden — сумма выше оклада обещана
+/// без оговорки, что она зависит от KPI.
 /// </summary>
 public sealed record SalaryViolation(string Kind, string Detail);
 
@@ -60,6 +73,20 @@ public static partial class SalaryGuard
     [
         "договоримся", "согласуем", "без проблем", "реально", "сможем предложить", "сможем платить", "kelishamiz", "kelishib olamiz", "muammo yo'q",
         "келишамиз", "келишиб оламиз", "муаммо йўқ",
+    ];
+
+    /// <summary>Сумма названа фиксированной: «фиксированная», «оклад», «ставка», «твёрдая», «базовая», «постоянная».</summary>
+    private static readonly string[] FixedStems =
+    [
+        "фикс", "оклад", "ставк", "твердая", "твердую", "твердой", "базов", "постоянн", "fiks", "oklad", "stavka", "qat'iy", "doimiy", "asosiy",
+        "қатъий", "доимий", "асосий",
+    ];
+
+    /// <summary>Оговорка, что сумма зависит от результата: KPI, бонус, премия, план, «зависит», «до».</summary>
+    private static readonly string[] VariableStems =
+    [
+        "kpi", "кпи", "бонус", "преми", "зависит", "зависят", "выполнен", "план", "результат", "переменн", "bonus", "mukofot", "мукофот", "bog'liq",
+        "боғлиқ", "reja", "режа", "natija", "натижа",
     ];
 
     private static readonly string[] Negations =
@@ -135,8 +162,9 @@ public static partial class SalaryGuard
     /// </summary>
     public static SalaryViolation? Check(IReadOnlyList<string> messages, SalaryCeiling ceiling, string? candidateText = null)
     {
-        var allowedText = Fold(ceiling.VacancyText);
-        var cap0 = ceiling.Max ?? ceiling.Min;
+        // Переменная часть есть — KPI, бонусы и премии в условиях; гарантий всё равно нет.
+        var allowedText = Fold(ceiling.VacancyText + (ceiling.HasVariable ? "\nkpi кпи бонус премия mukofot мукофот переменн" : string.Empty));
+        var cap0 = ceiling.Cap;
         var candidateAbove = cap0 is { } c0 && Amounts(candidateText).Any(a => a > c0);
         foreach (var message in messages)
         {
@@ -153,12 +181,12 @@ public static partial class SalaryGuard
                     return new SalaryViolation("foreign", "Сумма в другой валюте — в вакансии зарплата в сумах.");
                 }
 
-                if (amounts.Count > 0 && ceiling.Max is null && ceiling.Min is null)
+                if (amounts.Count > 0 && ceiling.Cap is null)
                 {
                     return new SalaryViolation("no_salary", "В вакансии зарплата не указана — сумму назвать нельзя.");
                 }
 
-                var cap = ceiling.Max ?? ceiling.Min;
+                var cap = ceiling.Cap;
                 if (amounts.FirstOrDefault(a => a > cap) is var over and > 0)
                 {
                     return new SalaryViolation("above_max", $"Сумма {Format(over)} выше максимума вакансии {Format(cap!.Value)} сум.");
@@ -167,6 +195,29 @@ public static partial class SalaryGuard
                 var question = sentence.TrimEnd().EndsWith('?');
                 var folded = Fold(sentence);
                 var negated = Negations.Any(n => folded.Contains(n, StringComparison.Ordinal));
+
+                // Фиксированная часть — только из вакансии: «фиксированная зарплата 10 млн» без оклада в вакансии или выше оклада — не уходит.
+                if (!question && amounts.Count > 0 && FixedStems.Any(f => folded.Contains(f, StringComparison.Ordinal)))
+                {
+                    if (ceiling.Fixed is not { } fixedPart)
+                    {
+                        return new SalaryViolation("fixed_unknown", "Фиксированная часть (оклад) в вакансии не указана — называть сумму фиксированной нельзя.");
+                    }
+
+                    if (amounts.FirstOrDefault(a => a > fixedPart) is var aboveFixed and > 0)
+                    {
+                        return new SalaryViolation("fixed_above",
+                            $"Фиксированная часть вакансии — {Format(fixedPart)} сум; {Format(aboveFixed)} — не оклад, а заработок с переменной частью (KPI).");
+                    }
+                }
+
+                // Сумма выше оклада — только с оговоркой про KPI или бонусы: «будете получать 8 млн» при окладе 4 млн — обещание чужого результата.
+                if (!question && !negated && ceiling is { Fixed: { } fixedBase, HasVariable: true } && amounts.Any(a => a > fixedBase)
+                    && PromiseStems.Any(p => folded.Contains(p, StringComparison.Ordinal)) && !VariableStems.Any(v => folded.Contains(v, StringComparison.Ordinal)))
+                {
+                    return new SalaryViolation("kpi_hidden", $"Сумма выше оклада ({Format(fixedBase)} сум) обещана без оговорки, что она зависит от KPI и бонусов.");
+                }
+
                 if (!question && BonusStems.FirstOrDefault(b => folded.Contains(b, StringComparison.Ordinal) && !allowedText.Contains(b, StringComparison.Ordinal)) is { } bonus
                     && !negated)
                 {
@@ -198,6 +249,48 @@ public static partial class SalaryGuard
         return null;
     }
 
+    /// <summary>
+    /// Оплата вакансии для промпта и проверки: итоговый заработок, фиксированная часть (или «не указана — сумму оклада не называй»), переменная
+    /// часть (KPI, бонусы — до суммы и как считается). Ничего нет — «не указана (обсуждает HR)».
+    /// </summary>
+    public static string Describe(SalaryCeiling c)
+    {
+        if (c.Min is null && c.Max is null && c.Fixed is null && !c.HasVariable)
+        {
+            return "не указана (обсуждает HR) — суммы не называй";
+        }
+
+        var parts = new List<string>();
+        if (Range(CandidateLang.Ru, c.Min, c.Max) is { } range)
+        {
+            parts.Add($"итоговый заработок {range}{(c.HasVariable ? " (с переменной частью — зависит от KPI)" : string.Empty)}");
+        }
+
+        parts.Add(c.Fixed is { } f ? $"фиксированная часть (оклад) — {Format(f)} сум"
+            : "фиксированная часть (оклад) в вакансии не указана — сумму оклада не называй, её уточнит рекрутер");
+        if (c.HasVariable)
+        {
+            parts.Add("переменная часть (KPI, бонусы)" + (c.VariableMax is { } vm ? $" — до {Format(vm)} сум" : string.Empty)
+                      + (c.VariableNote is { } note ? $"; как считается: {note}" : string.Empty));
+        }
+        else
+        {
+            parts.Add("переменной части (KPI, бонусов) в вакансии нет");
+        }
+
+        return string.Join("; ", parts);
+    }
+
+    /// <summary>Коротко для списков: «от 6 000 000 до 9 000 000 сум (оклад 4 000 000 + KPI до 5 000 000)», «… (оклад не указан)».</summary>
+    public static string Short(SalaryCeiling c)
+    {
+        var range = Range(CandidateLang.Ru, c.Min, c.Max);
+        var pay = c.Fixed is { } f
+            ? $"оклад {Format(f)}" + (c.HasVariable ? " + KPI" + (c.VariableMax is { } vm ? $" до {Format(vm)}" : string.Empty) : string.Empty)
+            : c.HasVariable ? "оклад не указан, есть KPI" : "оклад не указан";
+        return range is null && c.Fixed is null && !c.HasVariable ? "не указана" : $"{range ?? "вилки нет"} ({pay})";
+    }
+
     /// <summary>Сумма для кандидата: «5 000 000».</summary>
     public static string Format(decimal amount) => amount.ToString("#,0", CultureInfo.InvariantCulture).Replace(',', ' ');
 
@@ -226,19 +319,56 @@ public static partial class SalaryGuard
     /// </summary>
     public static string? SafeAnswer(CandidateLang lang, SalaryCeiling ceiling, bool askToConsider)
     {
-        if (!ceiling.CanDiscuss || Range(lang, ceiling.Min, ceiling.Max) is not { } range)
+        if (!ceiling.CanDiscuss)
         {
             return null;
         }
 
         string P(string ru, string uzLatn, string uzCyrl) => CandidateLanguages.Pick(lang, ru, uzLatn, uzCyrl);
-        var head = P($"Сейчас по этой вакансии предусмотрена зарплата {range}.", $"Hozircha bu vakansiya bo'yicha ish haqi {range} qilib belgilangan.",
-            $"Ҳозирча бу вакансия бўйича иш ҳақи {range} қилиб белгиланган.");
-        var final = P("Итоговая сумма зависит от опыта и результатов собеседования.", "Yakuniy summa tajriba va suhbat natijalariga bog'liq.",
-            "Якуний сумма тажриба ва суҳбат натижаларига боғлиқ.");
+        var range = Range(lang, ceiling.Min, ceiling.Max);
+        if (range is null && ceiling.Fixed is null)
+        {
+            return null; // ни вилки, ни оклада — условия уточнит рекрутер (передача HR)
+        }
+
+        var parts = new List<string>();
+        if (ceiling.Fixed is { } f)
+        {
+            parts.Add(P($"Фиксированная часть (оклад) — {Format(f)} сум.", $"Belgilangan qism (oklad) — {Format(f)} so'm.", $"Белгиланган қисм (оклад) — {Format(f)} сўм."));
+        }
+
+        if (ceiling.HasVariable)
+        {
+            var upTo = ceiling.VariableMax is { } vm ? P($" — до {Format(vm)} сум", $" — {Format(vm)} so'mgacha", $" — {Format(vm)} сўмгача") : string.Empty;
+            var how = ceiling.VariableNote is { } note ? $" ({note.TrimEnd('.')})" : string.Empty;
+            parts.Add(P($"Плюс переменная часть за выполнение KPI{upTo}{how}.", $"Qo'shimcha ravishda KPI bajarilishi uchun o'zgaruvchan qism{upTo}{how}.",
+                $"Қўшимча равишда KPI бажарилиши учун ўзгарувчан қисм{upTo}{how}."));
+        }
+
+        if (range is not null)
+        {
+            parts.Add(ceiling.HasVariable
+                ? P($"Итоговый заработок — {range} и зависит от выполнения KPI.", $"Umumiy daromad — {range}, KPI bajarilishiga bog'liq.",
+                    $"Умумий даромад — {range}, KPI бажарилишига боғлиқ.")
+                : P($"Сейчас по этой вакансии предусмотрена зарплата {range}.", $"Hozircha bu vakansiya bo'yicha ish haqi {range} qilib belgilangan.",
+                    $"Ҳозирча бу вакансия бўйича иш ҳақи {range} қилиб белгиланган."));
+        }
+        else if (ceiling.HasVariable)
+        {
+            parts.Add(P("Итоговая сумма зависит от выполнения KPI; точные условия уточнит рекрутер.", "Yakuniy summa KPI bajarilishiga bog'liq; aniq shartlarni rekruter aytadi.",
+                "Якуний сумма KPI бажарилишига боғлиқ; аниқ шартларни рекрутер айтади."));
+        }
+
+        var head = string.Join(' ', parts);
+        var final = ceiling.HasVariable
+            ? (ceiling.Fixed is null ? P("Точный размер фиксированной части уточнит рекрутер.", "Belgilangan qism miqdorini rekruter aniqlashtiradi.",
+                "Белгиланган қисм миқдорини рекрутер аниқлаштиради.") : string.Empty)
+            : P("Итоговая сумма зависит от опыта и результатов собеседования.", "Yakuniy summa tajriba va suhbat natijalariga bog'liq.",
+                "Якуний сумма тажриба ва суҳбат натижаларига боғлиқ.");
         return askToConsider
-            ? P("Понимаю Ваши ожидания.", "Kutishlaringizni tushunaman.", "Кутишларингизни тушунаман.") + $" {head} {final} " +
+            ? P("Понимаю Ваши ожидания.", "Kutishlaringizni tushunaman.", "Кутишларингизни тушунаман.") + $" {head} {final} ".Replace("  ", " ") +
               P("Рассматриваете такие условия?", "Bunday shartlarni ko'rib chiqasizmi?", "Бундай шартларни кўриб чиқасизми?")
+            : ceiling.HasVariable ? $"{head} {final}".TrimEnd()
             : $"{head} {final} " + P("Других выплат в условиях вакансии не указано.", "Vakansiya shartlarida boshqa to'lovlar ko'rsatilmagan.",
                 "Вакансия шартларида бошқа тўловлар кўрсатилмаган.");
     }

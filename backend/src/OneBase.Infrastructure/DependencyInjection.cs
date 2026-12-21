@@ -347,6 +347,7 @@ public static class DependencyInjection
         // Собеседования (календарь OneBase) и автоматика подбора: напоминания, касания, проверка номеров HR, автооценка — раз в 5 минут.
         services.AddScoped<OneBase.Application.Recruitment.InterviewService>();
         services.AddScoped<OneBase.Application.Recruitment.Telegram.HrWaiting>();
+        services.AddScoped<OneBase.Application.Recruitment.Kanban.TrainingMaterials>();
         services.AddScoped<OneBase.Application.Recruitment.RecruitmentAutomation>();
         if (isolation.AllowOutbound<Recruitment.RecruitmentJobWorker>("Подбор: скачивание и разбор резюме, приглашения на собеседования"))
         {
@@ -374,6 +375,7 @@ public static class DependencyInjection
         services.AddScoped<Recruitment.HhMatchEvaluator>();
         services.AddScoped<Recruitment.HhProspects>();
         services.AddScoped<Recruitment.HhContacts>();
+        services.AddScoped<Recruitment.OpenResumesService>();
         services.AddScoped<OneBase.Application.Recruitment.Jobs.IRecruitmentJobHandler, Recruitment.HhMatchAnalysisJob>();
         if (isolation.AllowOutbound<Recruitment.HhSyncWorker>("HH.uz: отклики и резюме"))
         {
@@ -480,6 +482,7 @@ public static class DependencyInjection
         services.AddSingleton<Hr.HrSyncCoordinator>();
         services.AddScoped<OneBase.Application.Hr.HrService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgService>();
+        services.AddScoped<OneBase.Application.Hr.HrOrgHeadcountService>();
         services.AddScoped<OneBase.Application.Hr.HrReplacementService>();
         services.AddScoped<OneBase.Application.Hr.MyDepartmentService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgVacancyService>();

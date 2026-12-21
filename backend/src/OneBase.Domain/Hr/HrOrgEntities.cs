@@ -58,6 +58,19 @@ public class HrOrgNode
     public int Filled { get; set; }
     public int Vacancies { get; set; }
 
+    /// <summary>
+    /// СВР региона по штатному расписанию: сколько положено (план, задаёт HR) и сколько работает (факт, вводят РМ региона и HR). Только у
+    /// региона; у остальных узлов — 0. У региона Positions / Filled / Vacancies — ставки ТП (план, факт, открытые вакансии).
+    /// </summary>
+    public int SvrPlan { get; set; }
+
+    public int SvrFilled { get; set; }
+
+    /// <summary>Когда и кто последним менял фактическую численность региона (факт ТП — Filled, факт СВР — SvrFilled).</summary>
+    public DateTimeOffset? FactUpdatedAt { get; set; }
+
+    public Guid? FactUpdatedById { get; set; }
+
     public int SortOrder { get; set; }
 
     /// <summary>Отдел OneBase, которым руководит директор (для директоров управляющей команды).</summary>

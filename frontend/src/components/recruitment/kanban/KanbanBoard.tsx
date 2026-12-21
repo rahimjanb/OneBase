@@ -5,12 +5,14 @@ import { Avatar } from "../dialogs/parts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CalendarClock, ChartColumn, Filter, Hourglass, Inbox, MessageCircle, Plus, Search, Settings2, UserRound, X } from "lucide-react";
+import { Bot, CalendarClock, ChartColumn, Filter, Hourglass, Inbox, MapPin, MessageCircle, Plus, Search, Settings2, UserRound, X } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { Badge, ErrorText, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import {
+  ACTIVE_COLUMNS,
   ago,
+  aiStateLabel,
   authorLabel,
   columnTone,
   intentLabel,
@@ -23,15 +25,18 @@ import {
   type KanbanDetail,
   type KanbanKpi,
   type KanbanQuery,
+  type SectionKey,
   type UnsortedItem,
 } from "@/lib/recruitment-kanban";
 import { InternshipDialog, InternshipResultDialog, InviteDialog, OfferDialog, OfferResponseDialog, RejectDialog, ReopenDialog } from "./KanbanForms";
 import { KanbanPanel, scoreTone, type PanelAction } from "./KanbanPanel";
 
 /*
- * HR → Подбор → Kanban. Сверху — поиск, быстрые представления, фильтры, показатели и «Неразобранные»; ниже — девять колонок (горизонтальная
- * прокрутка). Карточку тянут мышью в другую колонку: сервер проверяет права и правила, а где нужно — сначала форма (причина отказа,
- * приглашение, оффер, стажировка). На телефоне — без перетаскивания: «Действия» в карточке. Доска обновляется сама раз в 20 секунд.
+ * HR → Подбор → Kanban. Сверху — поиск, быстрые представления, фильтры (вакансия, регион, район, источник, статус…), показатели и
+ * «Неразобранные»; ниже — шесть колонок: Кандидаты (разделы Telegram, HeadHunter, другие, «Ожидание ответа»), Собеседование 1, Собеседование 2,
+ * Стажер, Принят, Отказ (горизонтальная прокрутка). Карточку тянут мышью в другую колонку: сервер проверяет права и правила, а где нужно —
+ * сначала форма (причина отказа, приглашение, стажировка). На телефоне — без перетаскивания: «Действия» в карточке. Доска обновляется сама
+ * раз в 20 секунд.
  */
 
 const VIEWS: { key: string; label: string }[] = [
@@ -113,7 +118,6 @@ export function KanbanBoardView() {
     if (need === "reopen") return setPending({ kind: "reopen", card });
     if (need === "reason") return setPending({ kind: "reject", card });
     if (need === "interview") return setPending({ kind: "invite", card });
-    if (need === "offer") return setPending({ kind: "offer", card });
     if (need === "internship") return setPending({ kind: "internship", card });
     if (need === "offer_accepted") return setNotice(t("Сначала отметьте в карточке, что кандидат принял оффер."));
     if (need === "internship_result") {
@@ -152,7 +156,9 @@ export function KanbanBoardView() {
     }
   };
 
-  const filtersOn = [query.vacancyId, query.source, query.assignedTo, query.from, query.to, query.minScore, query.unread, query.reason, query.departmentId].filter(Boolean).length;
+  const filtersOn = [query.vacancyId, query.source, query.assignedTo, query.from, query.to, query.minScore, query.unread, query.reason, query.departmentId,
+    query.region, query.district, query.status].filter(Boolean).length;
+  const columns = board ? board.columns.filter((c) => !query.status || c.key === query.status) : [];
 
   return (
     <div className="space-y-3">
@@ -209,7 +215,7 @@ export function KanbanBoardView() {
       ) : (
         <div className="-mx-4 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0">
           <div className="flex min-w-max gap-3">
-            {board.columns.map((col) => {
+            {columns.map((col) => {
               const cards = [...col.cards, ...(extra[col.key] ?? [])];
               const allowed = drag ? drag.moves.includes(col.key) && drag.column !== col.key : false;
               return (
@@ -235,7 +241,22 @@ export function KanbanBoardView() {
                     <h2 className="flex-1 truncate text-sm font-semibold text-ink">{t(col.title)}</h2>
                     <span className="rounded-full bg-surface px-2 text-xs font-medium text-ink-2">{col.total}</span>
                   </header>
-                  {col.key === "waiting" && <p className="px-3 pb-2 text-[11px] text-ink-3">{t("Сюда попадают сами: последнее сообщение наше, кандидат не ответил.")}</p>}
+                  {col.key === "candidates" && board.sections && board.sections.length > 0 && (
+                    <div className="flex flex-wrap gap-1 px-2 pb-2">
+                      {board.sections.map((s) => {
+                        const active = (query.section ?? "all") === s.key;
+                        return (
+                          <button key={s.key} type="button" onClick={() => setQuery((q) => ({ ...q, section: s.key === "all" ? undefined : (s.key as SectionKey) }))}
+                            className={`rounded-full border px-2 py-0.5 text-[11px] ${active ? "border-accent bg-accent-soft font-medium text-accent-strong" : "border-line bg-surface text-ink-2 hover:bg-muted"}`}>
+                            {t(s.title)} {s.total}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {col.key === "candidates" && query.section === "waiting" && (
+                    <p className="px-3 pb-2 text-[11px] text-ink-3">{t("Сюда попадают сами: последнее сообщение наше, кандидат не ответил.")}</p>
+                  )}
                   <div className="flex max-h-[calc(100vh-330px)] min-h-[120px] flex-col gap-2 overflow-y-auto px-2 pb-2">
                     {cards.map((card) => (
                       <CardView key={card.applicationId} card={card} draggable={board.canManage && card.moves.length > 0}
@@ -311,7 +332,7 @@ function CardView({ card, draggable, onOpen, onDragStart, onDragEnd }: { card: K
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {card.score !== null && <Badge className={scoreTone(card.score)}>AI {card.score}%</Badge>}
-        {card.interview && card.column === "interview" && (
+        {card.interview && (card.column === "interview1" || card.column === "interview2") && !card.decisionPending && (
           <Badge className={card.interview.confirmation === "Pending" ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok"}>
             <CalendarClock className="mr-1 size-3" />
             {interviewAt ?? t("варианты")}{card.interview.confirmation === "Pending" ? ` · ${t("не подтв.")}` : ""}
@@ -323,16 +344,35 @@ function CardView({ card, draggable, onOpen, onDragStart, onDragEnd }: { card: K
             {t(authorLabel[card.waiting.author] ?? card.waiting.author)} · {t(ago(card.waiting.since).key, ago(card.waiting.since).vars)}
           </Badge>
         )}
-        {card.offerStatus && card.column === "offer" && <Badge className="bg-accent-soft text-accent-strong">{t(offerStatusLabel[card.offerStatus] ?? card.offerStatus)}</Badge>}
+        {card.decisionPending && <Badge className="bg-warn-soft text-warn">{t("Ждёт решения")}</Badge>}
+        {card.offerStatus && card.stage === "Offer" && <Badge className="bg-accent-soft text-accent-strong">{t("Оффер")}: {t(offerStatusLabel[card.offerStatus] ?? card.offerStatus)}</Badge>}
         {card.internshipEnd && card.column === "internship" && <Badge>{t("до {date}", { date: card.internshipEnd.split("-").reverse().join(".") })}</Badge>}
         {card.reason && <Badge className="bg-bad-soft text-bad">{t(card.reason)}{card.reasonSource === "ai" ? " · AI" : ""}</Badge>}
+        {card.column === "rejected" && (card.rejectedFrom || card.closedAt) && (
+          <span className="text-[11px] text-ink-3">
+            {card.rejectedFrom ? t("с этапа «{stage}»", { stage: t(card.rejectedFrom) }) : ""}
+            {card.closedAt ? ` · ${new Date(card.closedAt).toLocaleDateString("ru-RU", { timeZone: "Asia/Tashkent" })}` : ""}
+          </span>
+        )}
         {card.needsHr && <Badge className="bg-bad-soft text-bad">{t("Нужен HR")}</Badge>}
         {card.autoMovesOff && <Badge>{t("вручную")}</Badge>}
       </div>
+      {card.districts && card.districts.length > 0 && (
+        <div className="mt-1.5 flex items-center gap-1 truncate text-[11px] text-ink-3" title={card.districts.join(", ")}>
+          <MapPin className="size-3 shrink-0" />
+          <span className="truncate">{card.districts.join(", ")}</span>
+        </div>
+      )}
       <div className="mt-2 flex items-center gap-2 text-[11px] text-ink-3">
         <span>{t(last.key, last.vars)}</span>
         {card.messages > 0 && <span className="inline-flex items-center gap-0.5"><MessageCircle className="size-3" />{card.messages}</span>}
-        {card.aiActive && <span className="rounded bg-violet-soft px-1 text-violet">AI</span>}
+        {card.aiState ? (
+          <span title={t(aiStateLabel[card.aiState])}
+            className={`inline-flex items-center gap-0.5 rounded px-1 ${card.aiState === "ai" ? "bg-violet-soft text-violet" : card.aiState === "recruiter" ? "bg-accent-soft text-accent-strong" : "bg-warn-soft text-warn"}`}>
+            <Bot className="size-3" />
+            {card.aiState === "ai" ? "AI" : card.aiState === "recruiter" ? t("HR") : t("пауза")}
+          </span>
+        ) : card.aiActive && <span className="rounded bg-violet-soft px-1 text-violet">AI</span>}
         {card.assignedTo && <span className="ml-auto inline-flex max-w-[110px] items-center gap-0.5 truncate"><UserRound className="size-3 shrink-0" />{card.assignedTo}</span>}
       </div>
     </article>
@@ -380,13 +420,25 @@ function Filters({ board, query, onChange, onSettings }: { board: Board; query: 
           <option value="">{t("Причина отказа — любая")}</option>
           {board.reasons.map((r) => <option key={r.code} value={r.code}>{t(r.label)}</option>)}
         </select>
+        <select className={field} value={query.region ?? ""} onChange={(e) => set({ region: e.target.value || undefined })}>
+          <option value="">{t("Все регионы")}</option>
+          {(board.regions ?? []).map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+        <select className={field} value={query.district ?? ""} onChange={(e) => set({ district: e.target.value || undefined })}>
+          <option value="">{t("Все районы")}</option>
+          {(board.districts ?? []).map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
+        <select className={field} value={query.status ?? ""} onChange={(e) => set({ status: (e.target.value || undefined) as KanbanQuery["status"] })}>
+          <option value="">{t("Все статусы")}</option>
+          {board.columns.map((c) => <option key={c.key} value={c.key}>{t(c.title)}</option>)}
+        </select>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
         <label className="flex items-center gap-2 text-ink-2">
           <input type="checkbox" checked={!!query.unread} onChange={(e) => set({ unread: e.target.checked || undefined })} />
           {t("Только с новыми сообщениями")}
         </label>
-        <button type="button" className="text-accent-strong hover:underline" onClick={() => onChange({ view: query.view, search: query.search })}>{t("Сбросить фильтры")}</button>
+        <button type="button" className="text-accent-strong hover:underline" onClick={() => onChange({ view: query.view, search: query.search, section: query.section })}>{t("Сбросить фильтры")}</button>
         {board.canManage && (
           <span className="ml-auto flex flex-wrap items-center gap-3 text-ink-2">
             <Settings2 className="size-4" />
@@ -403,6 +455,48 @@ function Filters({ board, query, onChange, onSettings }: { board: Board; query: 
           </span>
         )}
       </div>
+      {board.canManage && <TrainingSettings board={board} />}
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
+/**
+ * Обучающие материалы стажёрам: общая ссылка (у вакансии может быть своя — она главнее) и текст сообщения. Стажёр получает ссылку в Telegram
+ * один раз — при переводе в «Стажер».
+ */
+function TrainingSettings({ board }: { board: Board }) {
+  const t = useT();
+  const [url, setUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [saved, setSaved] = useState(false);
+  const { busy, error, setError, run } = useAction();
+
+  useEffect(() => {
+    kanbanApi.getSettings().then((s) => { setUrl(s.trainingUrl ?? ""); setMessage(s.trainingMessage ?? ""); }, (e: Error) => setError(e.message));
+  }, [setError]);
+
+  if (url === null) return null;
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <h3 className="text-sm font-semibold text-ink">{t("Обучающие материалы стажёрам")}</h3>
+      <p className="mb-2 text-xs text-ink-3">
+        {t("При переводе в «Стажер» кандидат один раз получает ссылку в Telegram. Ссылка вакансии главнее общей. В тексте можно использовать {имя}, {вакансия}, {ссылка}.")}
+      </p>
+      <div className="grid gap-2 lg:grid-cols-[1fr_1.5fr_auto]">
+        <input className={field} value={url} onChange={(e) => { setUrl(e.target.value); setSaved(false); }} placeholder="https://…" inputMode="url" />
+        <input className={field} value={message} onChange={(e) => { setMessage(e.target.value); setSaved(false); }}
+          placeholder={t("Текст сообщения (необязательно)")} />
+        <button type="button" className={button} disabled={busy !== null}
+          onClick={() => run("t", async () => {
+            const s = await kanbanApi.settings(board.automation, board.internshipAfterOffer, url.trim(), message.trim());
+            setUrl(s.trainingUrl ?? "");
+            setMessage(s.trainingMessage ?? "");
+            setSaved(true);
+          })}>
+          {saved ? t("Сохранено") : t("Сохранить")}
+        </button>
+      </div>
       <ErrorText error={error} />
     </div>
   );
@@ -411,17 +505,16 @@ function Filters({ board, query, onChange, onSettings }: { board: Board; query: 
 function KpiStrip({ kpi, board, expanded }: { kpi: KanbanKpi; board: Board | null; expanded: boolean }) {
   const t = useT();
   const pct = (v: number | null) => (v === null ? "—" : `${v.toLocaleString("ru-RU")}%`);
+  const active = kpi.active ?? ACTIVE_COLUMNS.reduce((sum, k) => sum + (kpi.columns[k] ?? 0), 0);
   const tiles: [string, string | number][] = [
+    ["В работе", active],
+    ["Кандидаты", kpi.columns.candidates ?? 0],
+    ["Собеседование 1", kpi.columns.interview1 ?? 0],
+    ["Собеседование 2", kpi.columns.interview2 ?? 0],
+    ["Стажер", kpi.columns.internship ?? 0],
+    ["Принят", kpi.columns.hired ?? 0],
+    ["Отказ", kpi.columns.rejected ?? 0],
     ["Всего", kpi.total],
-    ["Новые отклики", kpi.columns.applications],
-    ["Первичный отбор", kpi.columns.candidates],
-    ["Ожидают ответа", kpi.columns.waiting],
-    ["Собеседования", kpi.columns.interview],
-    ["Ожидают решения", kpi.columns.decision],
-    ["Офферы", kpi.columns.offer],
-    ["На стажировке", kpi.columns.internship],
-    ["Приняты", kpi.columns.closed],
-    ["Отказы", kpi.columns.rejected],
   ];
   const sourceLabel = (s: string) => board?.sources.find((x) => x.key === s)?.label ?? s;
   return (

@@ -179,8 +179,8 @@ public sealed class AssistantAgent(
     /// <summary>Диалог — сотруднику: AI в нём молчит, пока его не вернут; тем, кто управляет агентом, — уведомление.</summary>
     private async Task ManualAsync(DialogAgent agent, AssistantTurn turn, string reason, CancellationToken ct, bool notify = true)
     {
-        await db.TelegramConversations.Where(c => c.Id == turn.ConversationId)
-            .ExecuteUpdateAsync(u => u.SetProperty(c => c.Mode, TelegramConversationMode.Manual).SetProperty(c => c.UpdatedAt, clock.GetUtcNow()), ct);
+        await OneBase.Application.Telegram.Routing.ConversationModes.SetAsync(db, turn.ConversationId, TelegramConversationMode.Manual,
+            TelegramConversationModeReasons.Handoff, null, clock.GetUtcNow(), ct, note: reason);
         if (notify)
         {
             await delivery.NotifyAsync(agent, $"{agent.Name}: нужен сотрудник", $"{turn.PeerName}: {reason}", ct, "dialogs");

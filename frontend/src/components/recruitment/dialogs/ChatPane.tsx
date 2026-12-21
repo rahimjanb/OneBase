@@ -37,7 +37,10 @@ export type ChatActions = {
   refresh: () => void;
 };
 
-/** Переключатель «Ведёт AI / Веду я» (radiogroup «Кто ведёт диалог»). «Нужен HR» — уже у человека. */
+/**
+ * Переключатель «AI / Веду я» (radiogroup «Кто ведёт диалог»). Пока диалог у человека, AI молчит даже на новые сообщения кандидата —
+ * вернуть его можно только кнопкой «Передать AI». «Нужен HR» — уже у человека.
+ */
 export function ModeSwitch({ mode, onChange, disabled, wide = false }: { mode: DialogMode; onChange: (m: "Ai" | "Manual") => void; disabled: boolean; wide?: boolean }) {
   const t = useT();
   const ai = mode === "ai";
@@ -50,7 +53,7 @@ export function ModeSwitch({ mode, onChange, disabled, wide = false }: { mode: D
     <div role="radiogroup" aria-label={t("Кто ведёт диалог")} className={`flex gap-1 border border-line p-[3px] ${wide ? "w-full rounded-xl bg-surface" : "rounded-[10px] bg-page @max-[600px]:order-last @max-[600px]:w-full"}`}>
       <button type="button" role="radio" aria-checked={ai} disabled={disabled || ai} onClick={() => onChange("Ai")} className={segment(ai)}>
         <Sparkles className="size-3.5" aria-hidden />
-        {t("Ведёт AI")}
+        {ai ? t("AI активен") : t("Передать AI")}
       </button>
       <button type="button" role="radio" aria-checked={!ai} disabled={disabled || !ai} onClick={() => onChange("Manual")} className={segment(!ai)}>
         <UserRound className="size-3.5" aria-hidden />
@@ -347,12 +350,14 @@ export function Composer({ dialog, actions, mobile = false }: { dialog: Dialog; 
     });
   };
   const draft = () => run("draft", async () => setText(await actions.draft()));
+  const control = dialog.control;
+  const who = control ? [control.by, control.since ? clock(control.since) : null].filter(Boolean).join(", ") : "";
   const hint =
     dialog.mode === "hr"
-      ? t("Вы ведёте диалог — AI не отвечает. Час без ваших сообщений — диалог сам вернётся к AI; вернуть сразу — «Ведёт AI».")
+      ? `${control ? `${t(control.title)}${control.detail ? ` — ${t(control.detail)}` : ""}${who ? ` (${who})` : ""}. ` : ""}${t("AI молчит, даже если кандидат напишет снова. Вернуть — кнопка «Передать AI».")}`
       : dialog.mode === "need_hr"
-        ? t("AI передал диалог вам ({reason}). Ответьте в течение часа — иначе диалог вернётся к AI.", { reason: t(dialog.handoffReason ?? "нужен человек") })
-        : t("Сейчас отвечает AI. Если напишете сами, диалог перейдёт к вам и AI замолчит.");
+        ? t("AI передал диалог вам ({reason}). Если никто не ответит в течение часа — AI продолжит сам; ответите — AI будет молчать до «Передать AI».", { reason: t(dialog.handoffReason ?? "нужен человек") })
+        : t("AI активен. Если напишете сами (здесь или с телефона), AI встанет на паузу до «Передать AI».");
 
   return (
     <div className={`border-t border-line ${mobile ? "bg-surface px-3 pb-[calc(12px+env(safe-area-inset-bottom))] pt-2.5" : "px-4 pb-4 pt-3"}`}>

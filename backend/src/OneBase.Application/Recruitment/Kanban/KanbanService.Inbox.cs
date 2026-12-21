@@ -80,7 +80,7 @@ public sealed partial class KanbanService
         return t.Contains('?') ? ("question", null) : ("unknown", null);
     }
 
-    /// <summary>Назначить вакансию: у человека появляется заявка («Заявки на вакансию»), обращение уходит из «Неразобранных».</summary>
+    /// <summary>Назначить вакансию: у человека появляется заявка (колонка «Кандидаты»), обращение уходит из «Неразобранных».</summary>
     public async Task<IReadOnlyList<KanbanUnsortedItem>> UnsortedVacancyAsync(RecruitmentContext ctx, Guid conversationId, KanbanUnsortedVacancyInput input, CancellationToken ct)
     {
         Manage(ctx);
@@ -175,7 +175,8 @@ public sealed partial class KanbanService
         // Дошёл до собеседования — был на этапе «Собеседование» или дальше по воронке (решение, оффер, стажировка, найм), или у заявки есть
         // собеседование; до оффера — был на «Оффере» или «Стажировке», или у заявки есть оффер. Так конверсии не больше 100%, даже если HR
         // переносил этап через ступень.
-        ApplicationStage[] afterInterview = [ApplicationStage.Interview, ApplicationStage.Decision, ApplicationStage.Offer, ApplicationStage.Internship, ApplicationStage.Hired];
+        ApplicationStage[] afterInterview = [ApplicationStage.Interview, ApplicationStage.Interview2, ApplicationStage.Decision, ApplicationStage.Offer, ApplicationStage.Internship,
+            ApplicationStage.Hired];
         var interviewed = reached.Where(e => afterInterview.Contains(e.ToStage)).Select(e => e.ApplicationId)
             .Concat(apps.Where(a => afterInterview.Contains(a.Stage)).Select(a => a.Id))
             .Concat(await db.Interviews.AsNoTracking().Where(i => ids.Contains(i.ApplicationId)).Select(i => i.ApplicationId).ToListAsync(ct)).ToHashSet();
@@ -187,7 +188,7 @@ public sealed partial class KanbanService
         var scored = await db.CandidateScores.AsNoTracking().Where(s => ids.Contains(s.ApplicationId)).GroupBy(s => s.ApplicationId)
             .Select(g => new { g.Key, Overall = g.OrderByDescending(s => s.CreatedAt).Select(s => s.Overall).First() }).ToListAsync(ct);
         var aiMoved = reached.Where(e => e.Source == StageSources.Ai).Select(e => e.ApplicationId).ToHashSet();
-        var aiInvited = reached.Where(e => e.Source == StageSources.Ai && e.ToStage == ApplicationStage.Interview).Select(e => e.ApplicationId).ToHashSet();
+        var aiInvited = reached.Where(e => e.Source == StageSources.Ai && (e.ToStage == ApplicationStage.Interview || e.ToStage == ApplicationStage.Interview2)).Select(e => e.ApplicationId).ToHashSet();
 
         var vacancyDays = await db.Vacancies.AsNoTracking().Where(v => v.OpenedAt != null && v.ClosedAt != null)
             .Where(v => query.VacancyId == null || v.Id == query.VacancyId).Where(v => query.DepartmentId == null || v.DepartmentId == query.DepartmentId)
@@ -204,7 +205,8 @@ public sealed partial class KanbanService
                 .Select(g => new KanbanRecruiterKpi(g.Key, g.Key is { } u ? names.GetValueOrDefault(u) ?? "—" : "Не назначен", g.Count(),
                     g.Count(a => interviewed.Contains(a.Id)), g.Count(a => offered.Contains(a.Id)), g.Count(a => a.Stage == ApplicationStage.Hired))).ToList(),
             new KanbanAiKpi(scored.Count, scored.Count(s => s.Overall >= Screening.ScreeningService.Suitable), aiMoved.Count, aiInvited.Count,
-                hired.Count(h => aiMoved.Contains(h.Id))));
+                hired.Count(h => aiMoved.Contains(h.Id))),
+            KanbanRules.Active.Sum(k => columns.GetValueOrDefault(k)));
     }
 
     private static decimal? Share(int part, int whole) => whole == 0 ? null : Math.Round(part * 100m / whole, 1);

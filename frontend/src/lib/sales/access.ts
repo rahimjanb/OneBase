@@ -13,10 +13,10 @@ export type SalesScopeInfo = { level: SalesScopeLevel; home: string; team?: bool
  * Вкладки, открытые своей части оргструктуры: вторичка (своя страница), агенты, ассортимент (не ТП), планы, KPI, проблемные агенты, рабочее
  * время (ТП — «Мой рабочий график»). РМ — ещё
  * «Выполнение плана», «Рек. остаток», аутсток, акции, ДМП и «Система» по своим регионам (как сборка РМ «Полевого контроля»; сервер отдаёт
- * только его регионы).
+ * только его регионы) и «Численность по регионам» (страница HR: факт ТП и СВР своих регионов; кнопка — ещё и по признаку hr.headcount).
  */
 const LIMITED: Record<Exclude<SalesScopeLevel, "Organization">, readonly string[]> = {
-  Rm: ["analytics", "planExecution", "agents", "assortment", "plans", "kpi", "problems", "worktime", "stock", "outstock", "promo", "dmp", "system"],
+  Rm: ["analytics", "planExecution", "agents", "assortment", "plans", "kpi", "problems", "worktime", "stock", "outstock", "promo", "dmp", "system", "headcount"],
   Supervisor: ["analytics", "agents", "assortment", "plans", "kpi", "problems", "worktime"],
   Agent: ["analytics", "agents", "plans", "kpi", "problems", "worktime"],
 };

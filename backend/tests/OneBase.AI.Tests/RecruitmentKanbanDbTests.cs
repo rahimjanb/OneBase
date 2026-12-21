@@ -76,30 +76,35 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         var sp = scope.ServiceProvider;
         var number = (await db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == vacancy)).Number;
 
-        // 3. Кандидат написал в Telegram по вакансии — заявка в «Заявках на вакансию», сообщение не прочитано.
+        // 3. Кандидат написал в Telegram по вакансии — заявка в «Кандидатах» (раздел Telegram), сообщение не прочитано.
         var a = _hr.NewChat();
         await _hr.SayAsync(a, $"Здравствуйте, я по вакансии #V{number}");
         var aCandidate = await HrHarness.CandidateAsync(db, a);
         var aApp = await db.CandidateApplications.AsNoTracking().Where(x => x.CandidateId == aCandidate.Id).Select(x => x.Id).SingleAsync();
-        var card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(), default), aApp, out var column);
-        Assert.Equal(KanbanRules.Applications, column);
+        var board = await kanban.BoardAsync(Hr, new KanbanQuery(), default);
+        var card = Find(board, aApp, out var column);
+        Assert.Equal(KanbanRules.Candidates, column);
         Assert.Equal(("telegram", 1, 1), (card!.Source, card.Unread, card.Messages));
+        Assert.Equal(1, board.Sections!.Single(x => x.Key == KanbanRules.SectionTelegram).Total);
+        Assert.Equal(0, board.Sections!.Single(x => x.Key == KanbanRules.SectionHh).Total);
+        Assert.Null(Find(await kanban.BoardAsync(Hr, new KanbanQuery(Section: KanbanRules.SectionHh), default), aApp, out _));
 
-        // 8. HR задал вопрос — ждём ответа: карточка в «Ожидании отклика» (кто написал, когда напомнить).
+        // 8. HR задал вопрос — ждём ответа: карточка в разделе «Ожидание ответа» (кто написал, когда напомнить).
         Tick();
         var dialog = await db.TelegramConversations.AsNoTracking().Where(c => c.RelatedId == aCandidate.Id).Select(c => c.Id).SingleAsync();
         await sp.GetRequiredService<RecruitmentTelegramService>().SendAsync(_hr.Hr, dialog, new SendInput("Сколько лет у вас опыта?", Guid.NewGuid()), default);
         await _hr.SendQueuedAsync();
-        card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(), default), aApp, out column);
-        Assert.Equal(KanbanRules.Waiting, column);
+        card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(Section: KanbanRules.SectionWaiting), default), aApp, out column);
+        Assert.Equal(KanbanRules.Candidates, column);
         Assert.Equal("user", card!.Waiting!.Author);
         Assert.Equal(card.Waiting.Since.AddHours(24), card.Waiting.FollowUpAt);
         Assert.Contains((await kanban.BoardAsync(Hr, new KanbanQuery(View: "waiting"), default)).Columns.SelectMany(x => x.Cards), x => x.ApplicationId == aApp);
 
-        // 9. Кандидат ответил — карточка снова в своей колонке, этап не менялся.
+        // 9. Кандидат ответил — карточка ушла из «Ожидания ответа», этап не менялся.
         Tick();
         await _hr.SayAsync(a, "5 лет вожу грузовик");
-        Assert.Equal(KanbanRules.Applications, await ColumnAsync(kanban, aApp));
+        Assert.Equal(KanbanRules.Candidates, await ColumnAsync(kanban, aApp));
+        Assert.Null(Find(await kanban.BoardAsync(Hr, new KanbanQuery(Section: KanbanRules.SectionWaiting), default), aApp, out _));
         Assert.Equal(ApplicationStage.New, await db.CandidateApplications.AsNoTracking().Where(x => x.Id == aApp).Select(x => x.Stage).SingleAsync());
 
         // 4. Общий вопрос без вакансии — в «Неразобранных» (подсказка: вопрос), на доске заявки нет.
@@ -110,10 +115,10 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal("question", item.Intent);
         Assert.Equal(1, (await kanban.BoardAsync(Hr, new KanbanQuery(), default)).Unsorted);
 
-        // 5. HR назначил вакансию — заявка в «Заявках на вакансию», обращение ушло из списка.
+        // 5. HR назначил вакансию — заявка в «Кандидатах», обращение ушло из списка.
         Assert.Empty(await kanban.UnsortedVacancyAsync(Hr, item.ConversationId, new KanbanUnsortedVacancyInput(vacancy), default));
         var bApp = await db.CandidateApplications.AsNoTracking().Where(x => x.CandidateId == item.CandidateId).Select(x => x.Id).SingleAsync();
-        Assert.Equal(KanbanRules.Applications, await ColumnAsync(kanban, bApp));
+        Assert.Equal(KanbanRules.Candidates, await ColumnAsync(kanban, bApp));
 
         // Закрыть обращение: уходит, пока человек не напишет снова. Подсказка «работа» — по словам.
         var c = _hr.NewChat();
@@ -144,15 +149,16 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         using var owned = scope;
         var sp = scope.ServiceProvider;
         var app = await ApplicantAsync(sp, db, vacancy, "Иван Иванов");
-        Assert.Equal(KanbanRules.Applications, await ColumnAsync(kanban, app));
+        Assert.Equal(KanbanRules.Candidates, await ColumnAsync(kanban, app));
+        Assert.Equal(1, (await kanban.BoardAsync(Hr, new KanbanQuery(), default)).Sections!.Single(x => x.Key == KanbanRules.SectionOther).Total);
 
-        // Нельзя через этапы, нельзя без собеседования и без причины отказа; в «Ожидание отклика» — только само.
-        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Decision, "New", null, null), default));
+        // Нельзя через этапы, нельзя без собеседования и без причины отказа; в «Ожидание ответа» — только само.
+        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Hired, "New", null, null), default));
         var interview = await Assert.ThrowsAsync<FieldConflictException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Interview, "New", null, null), default));
         Assert.Contains("interview", JsonSerializer.Serialize(interview.Details));
         var reason = await Assert.ThrowsAsync<FieldConflictException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Rejected, "New", null, null), default));
         Assert.Contains("reason", JsonSerializer.Serialize(reason.Details));
-        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Waiting, "New", null, null), default));
+        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.SectionWaiting, "New", null, null), default));
         await Assert.ThrowsAsync<FieldForbiddenException>(() => kanban.MoveAsync(Viewer, app, new KanbanMoveInput(KanbanRules.Candidates, "New", null, null), default));
 
         // 7. HR перевёл в «Кандидаты»; второй сотрудник с устаревшей доской получает 409 и не затирает.
@@ -172,7 +178,11 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal((KanbanRules.Rejected, "Недостаточный опыт", "hr"), (rejected.Column, rejected.Reason, rejected.ReasonSource));
         var row = await db.CandidateApplications.AsNoTracking().SingleAsync(a => a.Id == app);
         Assert.Equal(("LOW_EXPERIENCE", "Недостаточный опыт: Меньше года за рулём"), (row.CloseReason, row.RejectReason));
-        Assert.Equal(KanbanRules.Applications, await ColumnAsync(kanban, secondApp));
+        Assert.NotNull(row.ClosedAt);
+        Assert.Equal(("Кандидаты · отбор", row.ClosedAt), (rejected.RejectedFrom, rejected.ClosedAt));
+        Assert.Equal(KanbanRules.Candidates, await ColumnAsync(kanban, secondApp));
+        var kpi = await kanban.KpiAsync(Hr, new KanbanQuery(), default);
+        Assert.Equal((1, 1), (kpi.Columns[KanbanRules.Rejected], kpi.Active)); // отказ — вне активной воронки
         Assert.Contains((await kanban.BoardAsync(Hr, new KanbanQuery(Reason: "LOW_EXPERIENCE"), default)).Columns.SelectMany(x => x.Cards), x => x.ApplicationId == app);
 
         // 18. Вернуть в работу: причина закрытия снимается, история остаётся.
@@ -217,29 +227,40 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         var card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(), default), app, out var column);
         Assert.Equal(KanbanRules.Candidates, column);
         Assert.True(card!.Score >= 70);
-        Assert.Equal(KanbanRules.Applications, await ColumnAsync(kanban, manual)); // автопереходы у заявки выключены
+        Assert.Equal(ApplicationStage.New, await db.CandidateApplications.AsNoTracking().Where(a => a.Id == manual).Select(a => a.Stage).SingleAsync()); // автопереходы выключены
         Assert.Contains(await db.ApplicationEvents.AsNoTracking().Where(e => e.ApplicationId == app).ToListAsync(),
             e => e.ToStage == ApplicationStage.Screening && e.Source == StageSources.Ai && e.Comment!.Contains("AI"));
         Assert.True(await db.UserNotifications.AnyAsync(n => n.RecipientId == fixture.ViewerId && n.Title.StartsWith("AI проанализировал")));
         Assert.Contains((await kanban.BoardAsync(Hr, new KanbanQuery(MinScore: 70), default)).Columns.SelectMany(c => c.Cards), c => c.ApplicationId == app);
 
-        // 10. Приглашение с вариантами времени — «Собеседование».
+        // 10. Приглашение с вариантами времени — «Собеседование 1».
         var interviews = sp.GetRequiredService<InterviewService>();
         var (_, slots) = await interviews.InviteAsync(app, fixture.AdminId, default);
         Assert.NotEmpty(slots);
         Assert.Equal(KanbanRules.Interview, await ColumnAsync(kanban, app));
 
-        // 11–12. Кандидат выбрал время (подтверждено), собеседование прошло — «Ожидают решения».
+        // 11–12. Кандидат выбрал время (подтверждено), собеседование прошло — «ждёт решения», но в колонке «Собеседование 1».
         var booked = await interviews.BookAsync(app, slots[0].StartsAt, null, null, null, default);
         card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(), default), app, out _);
         Assert.Equal(("Confirmed", "Confirmed"), (card!.Interview!.Status, card.Interview.Confirmation));
         await interviews.SetStatusAsync(_hr.Hr, booked.Id, InterviewStatus.Completed, default);
-        Assert.Equal(KanbanRules.Decision, await ColumnAsync(kanban, app));
+        card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(), default), app, out column);
+        Assert.Equal((KanbanRules.Interview, "Decision", true, 1), (column, card!.Stage, card.DecisionPending, card.Round));
 
         // Повтор события ничего не меняет (переход идемпотентен).
         var events = await db.ApplicationEvents.CountAsync(e => e.ApplicationId == app);
         await Assert.ThrowsAsync<FieldValidationException>(() => interviews.SetStatusAsync(_hr.Hr, booked.Id, InterviewStatus.Completed, default));
         Assert.Equal(events, await db.ApplicationEvents.CountAsync(e => e.ApplicationId == app));
+
+        // Второе приглашение после первого собеседования — «Собеседование 2»; решение после него остаётся во второй колонке.
+        Tick(60 * 24);
+        await interviews.InviteAsync(app, fixture.AdminId, default);
+        Assert.Equal((KanbanRules.Interview2, ApplicationStage.Interview2),
+            (await ColumnAsync(kanban, app), await db.CandidateApplications.AsNoTracking().Where(a => a.Id == app).Select(a => a.Stage).SingleAsync()));
+        await sp.GetRequiredService<RecruitmentService>().ChangeStageAsync(_hr.Hr, app, new StageInput(ApplicationStage.Decision, "После второго собеседования", null), default);
+        card = Find(await kanban.BoardAsync(Hr, new KanbanQuery(Status: KanbanRules.Interview2), default), app, out column);
+        Assert.Equal((KanbanRules.Interview2, 2, true), (column, card!.Round, card.DecisionPending));
+        Assert.Null(Find(await kanban.BoardAsync(Hr, new KanbanQuery(Status: KanbanRules.Interview), default), app, out _));
     }
 
     [PostgresFact]
@@ -256,16 +277,16 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
             return id;
         }
 
-        // 13. Оффер утверждает только человек с правом «офферы»; без формы в «Оффер» не перенести.
+        // 13. Оффер утверждает только человек с правом «офферы»; в «Стажер» без формы стажировки не перенести.
         var app = await DecisionAsync("Алишер Юсупов");
-        var need = await Assert.ThrowsAsync<FieldConflictException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Offer, "Decision", null, null), default));
-        Assert.Contains("offer", JsonSerializer.Serialize(need.Details));
+        var need = await Assert.ThrowsAsync<FieldConflictException>(() => kanban.MoveAsync(Hr, app, new KanbanMoveInput(KanbanRules.Internship, "Decision", null, null), default));
+        Assert.Contains("internship", JsonSerializer.Serialize(need.Details));
         var offerInput = new KanbanOfferInput("Водитель-экспедитор", 7_500_000, "UZS", "Пятидневка, обед за счёт компании", new DateOnly(2026, 11, 20), false, null);
         await Assert.ThrowsAsync<FieldForbiddenException>(() => kanban.SendOfferAsync(_hr.Hr, app, offerInput, default));
         var detail = await kanban.SendOfferAsync(Hr, app, offerInput, default);
-        Assert.Equal((KanbanRules.Offer, "Pending"), (detail.Card.Column, detail.Card.OfferStatus));
+        Assert.Equal((KanbanRules.Internship, "Offer", "Pending"), (detail.Card.Column, detail.Card.Stage, detail.Card.OfferStatus));
 
-        // 14. Кандидат принял оффер — стажировка (даты, руководитель), 15. прошёл — «Закрыто».
+        // 14. Кандидат принял оффер — стажировка (даты, руководитель), 15. прошёл — «Принят».
         detail = await kanban.RespondOfferAsync(Hr, detail.Offers[0].Id,
             new KanbanOfferResponseInput("Accepted", "Готов выйти в понедельник", new DateOnly(2026, 11, 23), new DateOnly(2026, 12, 4), fixture.ViewerId), default);
         Assert.Equal((KanbanRules.Internship, new DateOnly(2026, 12, 4)), (detail.Card.Column, detail.Card.InternshipEnd));
@@ -273,7 +294,7 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal(("Active", fixture.ViewerId), (internship.Status, internship.SupervisorId!.Value));
         Assert.True(await db.UserNotifications.AnyAsync(n => n.RecipientId == fixture.ViewerId && n.Title == "Вы — руководитель стажировки"));
         detail = await kanban.CompleteInternshipAsync(Hr, internship.Id, new KanbanInternshipResultInput(true, 5, "Все маршруты без опозданий", "Берём"), default);
-        Assert.Equal((KanbanRules.Closed, "Hired"), (detail.Card.Column, detail.Card.Stage));
+        Assert.Equal((KanbanRules.Hired, "Hired"), (detail.Card.Column, detail.Card.Stage));
 
         // Отклонил оффер — «Отказ» (кандидат), оффер — «отклонён».
         var declined = await DecisionAsync("Тимур Рахимов");
@@ -282,12 +303,12 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal((KanbanRules.Rejected, "Withdrawn", "Кандидат отклонил оффер"), (detail.Card.Column, detail.Card.Stage, detail.Card.Reason));
         Assert.Equal("Declined", detail.Offers[0].Status);
 
-        // Без стажировки по настройке: принятый оффер — сразу «Закрыто».
+        // Без стажировки по настройке: принятый оффер — сразу «Принят».
         await kanban.SaveSettingsAsync(Hr, new KanbanSettingsInput(true, false), default);
         var direct = await DecisionAsync("Нодир Ахмедов");
         detail = await kanban.SendOfferAsync(Hr, direct, offerInput, default);
         detail = await kanban.RespondOfferAsync(Hr, detail.Offers[0].Id, new KanbanOfferResponseInput("Accepted", null, null, null, null), default);
-        Assert.Equal(KanbanRules.Closed, detail.Card.Column);
+        Assert.Equal(KanbanRules.Hired, detail.Card.Column);
 
         // Отказ компании из «Оффера» отзывает оффер; стажировка не пройдена — «Отказ» с причиной.
         await kanban.SaveSettingsAsync(Hr, new KanbanSettingsInput(true, true), default);
@@ -300,7 +321,7 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         // Показатели: по реальным заявкам — дошли до оффера 4, наняты 2, отказы 2.
         var kpi = await kanban.KpiAsync(Hr, new KanbanQuery(), default);
         Assert.Equal((4, 4, 2, 2), (kpi.Received, kpi.ReachedOffer, kpi.Hired, kpi.Rejected));
-        Assert.Equal(2, kpi.Columns[KanbanRules.Closed]);
+        Assert.Equal((2, 0), (kpi.Columns[KanbanRules.Hired], kpi.Active));
         Assert.Equal(50m, kpi.OfferToHire);
     }
 
@@ -370,6 +391,127 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal(2, history.Count(h => h.Text == "Комментарий HR добавлен"));
         Assert.Contains(history, h => h.Text == "Комментарий HR удалён");
         Assert.False(await db.TelegramOutgoingMessages.AnyAsync()); // комментарии кандидату не уходят
+    }
+
+    [PostgresFact]
+    public async Task Interns_get_the_training_link_once_and_hr_can_send_it_again()
+    {
+        var (scope, db, vacancy, kanban) = await StartAsync();
+        using var owned = scope;
+        var sp = scope.ServiceProvider;
+        var number = (await db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == vacancy)).Number;
+        var settings = await kanban.SaveSettingsAsync(Hr, new KanbanSettingsInput(true, true, "https://learn.example.uz/start", "{имя}, добро пожаловать! Материалы: {ссылка}"),
+            default);
+        Assert.Equal("https://learn.example.uz/start", settings.TrainingUrl);
+        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.SaveSettingsAsync(Hr, new KanbanSettingsInput(true, true, "javascript:alert(1)", null), default));
+
+        var chat = _hr.NewChat();
+        await _hr.SayAsync(chat, $"Здравствуйте, я по вакансии #V{number}");
+        var candidate = await HrHarness.CandidateAsync(db, chat);
+        var app = await db.CandidateApplications.AsNoTracking().Where(a => a.CandidateId == candidate.Id).Select(a => a.Id).SingleAsync();
+
+        // Перевод в «Стажер» (форма стажировки) — ссылка уходит сразу.
+        var detail = await kanban.StartInternshipAsync(Hr, app, new KanbanInternshipInput(new DateOnly(2026, 11, 17), null, null, null), default);
+        Assert.Equal((KanbanRules.Internship, "queued"), (detail.Card.Column, detail.Training!.Status));
+        await _hr.SendQueuedAsync();
+        var training = sp.GetRequiredService<TrainingMaterials>();
+        await training.SweepAsync(default);
+        detail = await kanban.CardAsync(Hr, app, default);
+        Assert.Equal(("sent", 1), (detail.Training!.Status, detail.Training.Attempts));
+        Assert.Single(await HrHarness.SentAsync(db, chat), t => t.Contains("https://learn.example.uz/start"));
+
+        // Повторно не уходит: обновление карточки, круг автоматики, повторный вызов.
+        await kanban.AssignAsync(Hr, app, new KanbanAssignInput(fixture.ViewerId), default);
+        Tick(10);
+        await training.SweepAsync(default);
+        await training.SendAsync(app, null, false, default);
+        Assert.Equal(1, await db.TelegramOutgoingMessages.CountAsync(m => m.Kind == "training"));
+
+        // «Отправить ещё раз» — вторая попытка, в истории — обе.
+        detail = await kanban.SendTrainingAsync(Hr, app, default);
+        Assert.Equal(2, detail.Training!.Attempts);
+        Assert.Equal(2, await db.TelegramOutgoingMessages.CountAsync(m => m.Kind == "training"));
+        Assert.Equal(2, (await kanban.HistoryAsync(Hr, app, default)).Count(h => h.Text.Contains("обучающие материалы")));
+
+        // Нет Telegram-диалога — «нет канала» (HR видит в карточке); ссылка вакансии главнее общей.
+        await db.Vacancies.Where(v => v.Id == vacancy).ExecuteUpdateAsync(u => u.SetProperty(v => v.TrainingUrl, "https://learn.example.uz/drivers"));
+        var manual = await ApplicantAsync(sp, db, vacancy, "Шерзод Холматов");
+        detail = await kanban.StartInternshipAsync(Hr, manual, new KanbanInternshipInput(new DateOnly(2026, 11, 17), null, null, null), default);
+        Assert.Equal(("no_channel", "https://learn.example.uz/drivers"), (detail.Training!.Status, detail.Training.Url));
+
+        // Стажёр, ставший стажёром в обход доски, — ссылку отправит круг автоматики.
+        var other = await ApplicantAsync(sp, db, vacancy, "Улугбек Саидов");
+        Tick();
+        await sp.GetRequiredService<RecruitmentService>().ChangeStageAsync(_hr.Hr, other, new StageInput(ApplicationStage.Internship, "Стажировка", null), default);
+        await training.SweepAsync(default);
+        Assert.True(await db.CandidateTrainingDeliveries.AnyAsync(d => d.ApplicationId == other));
+    }
+
+    [PostgresFact]
+    public async Task Recruiter_message_pauses_the_ai_until_handed_back_and_switches_are_logged()
+    {
+        var (scope, db, vacancy, kanban) = await StartAsync(recruiter: true);
+        using var owned = scope;
+        var sp = scope.ServiceProvider;
+        var number = (await db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == vacancy)).Number;
+        var chat = _hr.NewChat();
+        fixture.Gateway.Script.Enqueue(_ => "{\"action\":\"reply\",\"messages\":[\"Спасибо! Сколько лет вы водите грузовик?\"]}");
+        await _hr.SayAsync(chat, $"Здравствуйте, я по вакансии #V{number}");
+        await _hr.SendQueuedAsync();
+        var candidate = await HrHarness.CandidateAsync(db, chat);
+        var app = await db.CandidateApplications.AsNoTracking().Where(a => a.CandidateId == candidate.Id).Select(a => a.Id).SingleAsync();
+        var dialog = await db.TelegramConversations.AsNoTracking().Where(c => c.RelatedId == candidate.Id).Select(c => c.Id).SingleAsync();
+        Assert.Equal("ai", (await kanban.CardAsync(Hr, app, default)).Card.AiState);
+        async Task<(TelegramConversationMode, string?)> ModeAsync()
+        {
+            var row = await db.TelegramConversations.AsNoTracking().Where(c => c.Id == dialog).Select(c => new { c.Mode, c.ModeReason }).SingleAsync();
+            return (row.Mode, row.ModeReason);
+        }
+
+        // Рекрутер написал из OneBase — «Рекрутер ведёт диалог»: AI молчит даже на новые сообщения кандидата и сам не возвращается.
+        Tick();
+        await sp.GetRequiredService<RecruitmentTelegramService>().SendAsync(_hr.Hr, dialog, new SendInput("Добрый день, это HR. Удобно поговорить?", Guid.NewGuid()), default);
+        await _hr.SendQueuedAsync();
+        var detail = await kanban.CardAsync(Hr, app, default);
+        Assert.Equal(("recruiter", "Рекрутер ведёт диалог", "recruiter"), (detail.Dialogs[0].Control!.State, detail.Dialogs[0].Control!.Title, detail.Card.AiState));
+        var calls = fixture.Gateway.Calls.Count;
+        Tick();
+        await _hr.SayAsync(chat, "Да, 7 лет вожу");
+        Tick(30);
+        await _hr.SayAsync(chat, "Вы тут?");
+        await _hr.SendQueuedAsync();
+        fixture.Clock.Now = fixture.Clock.GetUtcNow().AddHours(3);
+        await sp.GetRequiredService<HrWaiting>().HandBackAsync(default);
+        Assert.Equal(calls, fixture.Gateway.Calls.Count);
+        Assert.Equal((TelegramConversationMode.Manual, TelegramConversationModeReasons.HrMessage), await ModeAsync());
+
+        // «Передать AI» — снова «AI активен».
+        detail = await kanban.SetAiAsync(Hr, app, new KanbanAiInput("ai"), default);
+        Assert.Equal("ai", detail.Dialogs[0].Control!.State);
+
+        // Рекрутер ответил с телефона — тоже пауза до «Передать AI».
+        Tick(5);
+        await _hr.PhoneAsync(chat, "Перезвоню вам через 10 минут");
+        Assert.Equal((TelegramConversationMode.Manual, TelegramConversationModeReasons.PhoneMessage), await ModeAsync());
+
+        // AI сам передал вопрос (никто из людей не вмешался) — через час AI продолжает сам.
+        Tick();
+        await kanban.SetAiAsync(Hr, app, new KanbanAiInput("ai"), default);
+        Tick(5);
+        await Application.Telegram.Routing.ConversationModes.SetAsync(db, dialog, TelegramConversationMode.Manual, TelegramConversationModeReasons.Handoff, null,
+            fixture.Clock.GetUtcNow(), default);
+        Assert.Equal("paused", (await kanban.CardAsync(Hr, app, default)).Card.AiState);
+        // Строки очереди исходящих (сообщение HR) получают время создания по настоящим часам, а доска в тестах живёт 16.11.2026 —
+        // переводим часы на 2 часа позже обоих, иначе сообщение HR выглядело бы «свежим».
+        var later = fixture.Clock.GetUtcNow() > DateTimeOffset.UtcNow ? fixture.Clock.GetUtcNow() : DateTimeOffset.UtcNow;
+        fixture.Clock.Now = later.AddHours(2);
+        await sp.GetRequiredService<HrWaiting>().HandBackAsync(default);
+        Assert.Equal((TelegramConversationMode.Ai, TelegramConversationModeReasons.HrTimeout), await ModeAsync());
+
+        // История переключений: что, почему, кто.
+        var modes = (await sp.GetRequiredService<HrDialogService>().ModesAsync(Hr, dialog, default)).OrderBy(m => m.At).Select(m => m.Reason).ToList();
+        Assert.Equal([TelegramConversationModeReasons.HrMessage, TelegramConversationModeReasons.HandBack, TelegramConversationModeReasons.PhoneMessage,
+            TelegramConversationModeReasons.HandBack, TelegramConversationModeReasons.Handoff, TelegramConversationModeReasons.HrTimeout], modes);
     }
 
     /// <summary>Ответ модели AI-скрининга: опыт и навыки подтверждены цитатами из заметок кандидата — оценка выше порога 70.</summary>

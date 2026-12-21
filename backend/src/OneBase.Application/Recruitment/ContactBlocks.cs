@@ -237,8 +237,12 @@ public sealed class ContactBlocks(
                     .SetProperty(m => m.UpdatedAt, now), ct);
 
             // Диалог — на человека: AI не отвечает, «час без ответа HR» его не вернёт (HrWaiting пропускает запрет).
-            await db.TelegramConversations.Where(c => c.Department == TelegramDepartments.Hr && c.RelatedType == RecruitmentService.CandidateRelation && c.RelatedId == candidateId)
-                .ExecuteUpdateAsync(u => u.SetProperty(c => c.Mode, TelegramConversationMode.Manual).SetProperty(c => c.UpdatedAt, now), ct);
+            foreach (var dialog in await db.TelegramConversations.AsNoTracking()
+                         .Where(c => c.Department == TelegramDepartments.Hr && c.RelatedType == RecruitmentService.CandidateRelation && c.RelatedId == candidateId)
+                         .Select(c => c.Id).ToListAsync(ct))
+            {
+                await ConversationModes.SetAsync(db, dialog, TelegramConversationMode.Manual, TelegramConversationModeReasons.DoNotContact, actorId, now, ct);
+            }
             await db.SaveChangesAsync(ct);
             applicationId = await db.CandidateApplications.AsNoTracking().Where(a => a.CandidateId == candidateId && a.ClosedAt == null)
                 .OrderByDescending(a => a.StageChangedAt).Select(a => (Guid?)a.Id).FirstOrDefaultAsync(ct);

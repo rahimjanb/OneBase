@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Abstractions;
+using OneBase.Application.Telegram.Routing;
 using OneBase.Application.Field;
 using OneBase.Application.Security;
 using OneBase.Application.Work;
@@ -63,9 +64,10 @@ public sealed class RecruitmentExceptions(IAppDbContext db, UserNotifier notifie
         var (title, body, link) = ($"Подбор: {Kinds.GetValueOrDefault(row.Kind, row.Kind)}", row.Message, "/hr/recruitment/exceptions");
         if (conversationId is { } c)
         {
-            // Диалог — на человека; с этой минуты идёт час: HR не ответит — диалог вернётся к AI (HrWaiting).
-            await db.TelegramConversations.Where(x => x.Id == c)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Mode, TelegramConversationMode.Manual).SetProperty(x => x.UpdatedAt, now), ct);
+            // Диалог — на человека; с этой минуты идёт час: HR не ответит и ничего не сделает — диалог вернётся к AI (HrWaiting). Если диалог уже
+            // ведёт сам рекрутер, передача его паузу не меняет — AI вернётся только по «Передать AI».
+            await ConversationModes.SetAsync(db, c, TelegramConversationMode.Manual, TelegramConversationModeReasons.Handoff, null, now, ct,
+                note: Kinds.GetValueOrDefault(row.Kind, row.Kind));
             var name = candidateId is { } cid ? await db.Candidates.AsNoTracking().Where(x => x.Id == cid).Select(x => x.FullName).FirstOrDefaultAsync(ct) : null;
             var waiting = await Telegram.HrWaiting.CountAsync(db, c, ct) + 1;
             (title, body, link) = ($"{name ?? "Кандидат"} ждёт ответа HR · {Telegram.HrDialogService.Reason(row.Kind)}",
@@ -159,8 +161,8 @@ public sealed class RecruitmentExceptions(IAppDbContext db, UserNotifier notifie
         row.Resolution = input.Resolution?.Trim() is { Length: > 0 } r ? (r.Length <= 1000 ? r : r[..1000]) : null;
         if (input.ReturnToAi && row.ConversationId is { } c)
         {
-            await db.TelegramConversations.Where(x => x.Id == c)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Mode, TelegramConversationMode.Ai).SetProperty(x => x.UpdatedAt, row.ResolvedAt), ct);
+            await ConversationModes.SetAsync(db, c, TelegramConversationMode.Ai, TelegramConversationModeReasons.HandBack, ctx.UserId, row.ResolvedAt.Value, ct,
+                clearAssignee: true);
         }
 
         await db.SaveChangesAsync(ct);

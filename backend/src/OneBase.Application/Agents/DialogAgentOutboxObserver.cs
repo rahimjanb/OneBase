@@ -27,8 +27,8 @@ public sealed class DialogAgentOutboxObserver(IAppDbContext db, DialogAgentDeliv
             return;
         }
 
-        await db.TelegramConversations.Where(c => c.Id == conversationId)
-            .ExecuteUpdateAsync(u => u.SetProperty(c => c.Mode, TelegramConversationMode.Manual).SetProperty(c => c.UpdatedAt, clock.GetUtcNow()), ct);
+        await ConversationModes.SetAsync(db, conversationId, TelegramConversationMode.Manual, TelegramConversationModeReasons.Failed, null, clock.GetUtcNow(), ct,
+            note: row.Error);
         await delivery.NotifyAsync(agent, $"{agent.Name}: сообщение {(row.Status == TelegramOutboxStatus.Unknown ? "могло не дойти" : "не отправлено")}", row.Error, ct, "dialogs");
     }
 }

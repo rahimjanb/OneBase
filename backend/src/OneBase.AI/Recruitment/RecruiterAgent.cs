@@ -561,9 +561,11 @@ public sealed partial class RecruiterAgent(
                 parts.Add($"регион {region.Ru} ({RegionSource(region.Source)})");
             }
 
-            parts.Add(v.SalaryFrom is null && v.SalaryTo is null
-                ? "зарплата в вакансии не указана"
-                : $"зарплата {v.SalaryFrom?.ToString("N0", CultureInfo.InvariantCulture) ?? "…"}–{v.SalaryTo?.ToString("N0", CultureInfo.InvariantCulture) ?? "…"}");
+            parts.Add(SalaryGuard.Short(SalaryCeiling.Of(v, true)) is var pay && pay == "не указана" ? "зарплата в вакансии не указана" : $"зарплата {pay}");
+            if (v.Districts.Count > 0)
+            {
+                parts.Add("районы " + string.Join(", ", v.Districts));
+            }
         }
 
         return string.Join("; ", parts);
@@ -1119,7 +1121,7 @@ public sealed partial class RecruiterAgent(
         }
 
         var region = await vacancyRegions.ForAsync(turn.Vacancy, ct);
-        await SendAsync(turn, "reply", [RecruiterTexts.QualificationAsk(turn.Lang, next.Key, region?.Name(turn.Lang) ?? turn.Vacancy?.City, next.Label)], template: true,
+        await SendAsync(turn, "reply", [RecruiterTexts.QualificationAsk(turn.Lang, next.Key, region?.Name(turn.Lang) ?? turn.Vacancy?.City, next.Label, region?.Source == "districts")], template: true,
             ct: ct);
     }
 
@@ -1140,8 +1142,10 @@ public sealed partial class RecruiterAgent(
             return SalaryCeiling.Of(vacancy, turn.Agent.CanDiscussSalary);
         }
 
-        var max = open.Select(v => v.SalaryTo ?? v.SalaryFrom).Where(x => x is not null).DefaultIfEmpty(null).Max();
-        return new SalaryCeiling(null, max, string.Join('\n', open.Select(v => $"{v.Title}\n{v.Description}\n{v.Requirements}\n{v.Conditions}")), turn.Agent.CanDiscussSalary);
+        // Вакансия не ясна — потолок самый высокий среди открытых, а фиксированной части нет: сумму окладом не назвать никакую.
+        var max = open.Select(v => SalaryCeiling.Of(v, true).Cap).Where(x => x is not null).DefaultIfEmpty(null).Max();
+        return new SalaryCeiling(null, max, string.Join('\n', open.Select(v => $"{v.Title}\n{v.Description}\n{v.Requirements}\n{v.Conditions}\n{v.SalaryVariableNote}")),
+            turn.Agent.CanDiscussSalary);
     }
 
     /// <summary>
@@ -1161,12 +1165,14 @@ public sealed partial class RecruiterAgent(
         try
         {
             prompt.Add(new LlmMessage(LlmRole.Assistant, result.Text ?? string.Empty));
-            var limit = SalaryGuard.Range(CandidateLang.Ru, ceiling.Min, ceiling.Max) is { } range ? $"По вакансии — {range}." : "Сумм зарплаты в вакансии нет.";
+            var limit = $"Оплата по вакансии: {SalaryGuard.Describe(ceiling)}.";
             prompt.Add(new LlmMessage(LlmRole.User, $"[Проверка системы, не сообщение кандидата] Ответ не отправлен: {violation.Detail} {limit} Перепиши ответ: " +
                                                     "называй только суммы в пределах вакансии (не выше максимума, даже повторяя ожидания кандидата — скажи, " +
                                                     "что ожидания выше), максимум не обещай сразу и как гарантированный (итоговая сумма — по опыту и итогам " +
                                                     "собеседования), не обещай повышения и пересмотра, не соглашайся на сумму выше вакансии, не обещай бонусов, " +
-                                                    "премий, KPI и гарантий, которых нет в условиях вакансии. Тот же JSON."));
+                                                    "премий, KPI и гарантий, которых нет в условиях вакансии. Фиксированной (окладом) называй только сумму " +
+                                                    "фиксированной части вакансии; её нет — не называй никакую сумму фиксированной. Сумма выше оклада — только с " +
+                                                    "оговоркой, что она зависит от KPI. Тот же JSON."));
             var again = await ai.CompleteAsync(prompt, [], options with { Context = options.Context with { Purpose = "hr.recruiter.salary" } }, ct);
             if (Parse(again.Text) is { } fixedDecision && (fixedDecision.Messages.Count == 0 || SalaryGuard.Check(fixedDecision.Messages, Ceiling(turn, fixedDecision, open), turn.Raw.Text) is null))
             {
@@ -1694,7 +1700,11 @@ public sealed partial class RecruiterAgent(
               "условиях вакансии. Ожидания кандидата выше максимума — не соглашайся, запиши их (facts salary_expectation) и скажи: «Понимаю Ваши " +
               "ожидания. Сейчас по этой вакансии предусмотрена зарплата от … до … сум. Итоговая сумма зависит от опыта и результатов собеседования. " +
               "Рассматриваете такие условия?» Не согласен и торгуется дальше — action handoff, handoff_kind salary. Зарплаты в вакансии нет — сумму не " +
-              "придумывай: скажи, что уточнишь у рекрутера (handoff salary). Система проверяет суммы до отправки."
+              "придумывай: скажи, что условия уточнит рекрутер (handoff salary). Различай фиксированную часть (оклад), переменную часть (KPI, бонусы, " +
+              "премии) и итоговый заработок — они даны отдельно в «Зарплата». Фиксированной называй только сумму из «фиксированная часть»; её нет — " +
+              "не называй никакую сумму фиксированной или окладом и не говори «фиксированная зарплата» о вилке или её максимуме. Зарплата зависит от " +
+              "KPI — объясни это: сколько фиксированно, за что и до скольки переменная часть, что итог зависит от выполнения KPI. Чего нет в вакансии " +
+              "(размер оклада, бонусов, как считается KPI) — скажи, что это уточнит рекрутер. Система проверяет суммы до отправки."
             : "- Суммы зарплаты не называй: на вопросы о деньгах скажи, что их обсудит сотрудник HR (action handoff, handoff_kind salary).");
         sb.AppendLine("- Квалификация пройдена (раздел «Квалификация»: «можно приглашать») и кандидат соответствует обязательным требованиям — пригласи на " +
                       "собеседование (action propose_interview) и спроси: «Когда Вам было бы удобно прийти?». Время и варианты сам не называй — когда кандидат " +
@@ -2018,6 +2028,7 @@ public sealed partial class RecruiterAgent(
         ApplicationStage.New => "новый",
         ApplicationStage.Screening => "отбор",
         ApplicationStage.Interview => "собеседование",
+        ApplicationStage.Interview2 => "второе собеседование (с руководителем)",
         ApplicationStage.Decision => "собеседование прошло, ждём решения компании",
         ApplicationStage.Offer => "оффер",
         ApplicationStage.Internship => "стажировка",
@@ -2045,6 +2056,16 @@ public sealed partial class RecruiterAgent(
         {
             var local = region.Name(lang);
             sb.AppendLine($"Регион работы: {region.Ru}{(local != region.Ru ? $" (на языке кандидата: {local})" : string.Empty)} — {RegionSource(region.Source)}.");
+        }
+
+        if (v.Districts.Count > 0)
+        {
+            sb.AppendLine($"Районы работы: {string.Join(", ", v.Districts)} — называй кандидату именно эти районы (описывая вакансию торгового агента или " +
+                          "супервайзера — обязательно), других районов не называй и не придумывай.");
+        }
+        else if (Application.Recruitment.Qualification.QualificationRules.FieldWork(Application.Recruitment.Qualification.QualificationRules.Role(v)))
+        {
+            sb.AppendLine("Районы работы в вакансии не указаны — конкретные районы не называй и не придумывай; спросит — скажи, что территорию уточнит рекрутер.");
         }
 
         if (Employment(v.EmploymentType) is { } employment)
@@ -2093,7 +2114,7 @@ public sealed partial class RecruiterAgent(
 
             if (salary)
             {
-                facts.Add("зарплата" + Salary(v));
+                facts.Add("зарплата " + SalaryGuard.Short(SalaryCeiling.Of(v, true)));
             }
 
             var line = $"- {v.Code} «{v.Title}»{(facts.Count > 0 ? " — " + string.Join(", ", facts) : string.Empty)}";
@@ -2118,6 +2139,7 @@ public sealed partial class RecruiterAgent(
 
     private static string RegionSource(string source) => source switch
     {
+        "districts" => "районы работы, указанные в вакансии",
         "title" => "из названия вакансии",
         "request" => "регион ставки в оргструктуре, по которой открыта вакансия",
         "city" => "из поля «Город» вакансии",
@@ -2140,9 +2162,7 @@ public sealed partial class RecruiterAgent(
         _ => null,
     };
 
-    private static string Salary(Vacancy v) =>
-        v.SalaryFrom is null && v.SalaryTo is null ? " не указана (обсуждает HR)"
-        : $" {(v.SalaryFrom is { } f ? $"от {f:0}" : string.Empty)} {(v.SalaryTo is { } t ? $"до {t:0}" : string.Empty)} сум".Replace("  ", " ");
+    private static string Salary(Vacancy v) => " " + SalaryGuard.Describe(SalaryCeiling.Of(v, true));
 
     /// <summary>Оценка под вакансию: последняя; нет — оценить сейчас (платный вызов); не вышло — null.</summary>
     private async Task<int?> ScoreAsync(Guid applicationId, CancellationToken ct)

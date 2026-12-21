@@ -119,6 +119,19 @@ internal static class TelegramModel
             e.HasIndex(x => new { x.AccountId, x.PeerId }).IsUnique();
             e.HasIndex(x => new { x.AccountId, x.Department, x.LastMessageAt });
             e.HasIndex(x => new { x.RelatedType, x.RelatedId });
+            e.Property(x => x.ModeReason).HasMaxLength(32);
+        });
+
+        b.Entity<TelegramConversationModeChange>(e =>
+        {
+            e.ToTable("ConversationModeChanges", Schema);
+            e.Property(x => x.Id).UseIdentityAlwaysColumn();
+            e.Property(x => x.FromMode).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.ToMode).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Reason).HasMaxLength(32);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasOne<TelegramConversation>().WithMany().HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ConversationId, x.At });
         });
 
         b.Entity<TelegramConversationMessage>(e =>

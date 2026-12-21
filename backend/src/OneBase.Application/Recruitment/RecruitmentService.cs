@@ -103,6 +103,48 @@ public sealed partial class RecruitmentService(
         return (from, to);
     }
 
+    /// <summary>Фиксированная часть не больше верха итоговой вилки; суммы не отрицательные.</summary>
+    private static (decimal? Fixed, decimal? VariableMax) Pay(decimal? fixedPart, decimal? variableMax, decimal? from, decimal? to)
+    {
+        if (fixedPart is < 0 || variableMax is < 0)
+        {
+            throw new FieldValidationException("Фиксированная и переменная части не могут быть отрицательными.");
+        }
+
+        if (fixedPart is { } f && (to ?? from) is { } top && f > top)
+        {
+            throw new FieldValidationException("Фиксированная часть (оклад) больше итогового заработка «до» — проверьте суммы.");
+        }
+
+        return (fixedPart is 0 ? null : fixedPart, variableMax is 0 ? null : variableMax);
+    }
+
+    /// <summary>Районы работы: без пустых и повторов, до 30 штук, каждый до 100 символов.</summary>
+    public static List<string> Districts(IEnumerable<string> input)
+    {
+        var list = input.Select(d => (d ?? string.Empty).Trim()).Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (list.Count > 30)
+        {
+            throw new FieldValidationException("Районов работы — не больше 30.");
+        }
+
+        return list.Select(d => d.Length <= 100 ? d : throw new FieldValidationException("Название района — до 100 символов.")).ToList();
+    }
+
+    /// <summary>Ссылка на обучение: http(s), до 500 символов; пусто — null.</summary>
+    public static string? TrainingLink(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var u = url.Trim();
+        return u.Length <= 500 && Uri.TryCreate(u, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https"
+            ? u
+            : throw new FieldValidationException("Ссылка на обучающие материалы — адрес вида https://…, до 500 символов.");
+    }
+
     private static int Headcount(int value) =>
         value is >= 1 and <= 100 ? value : throw new FieldValidationException("Количество — от 1 до 100 человек.");
 
@@ -419,6 +461,7 @@ public sealed partial class RecruitmentService(
             Headcount = request.Headcount,
             RecruiterId = ctx.UserId,
             CreatedById = ctx.UserId,
+            Districts = await VacancyRegions.OrgDistrictsAsync(db, request.OrgNodeId, ct), // районы — из региона ставки, HR поправит
         };
         db.Vacancies.Add(vacancy);
         request.Status = HiringRequestStatus.Approved;
@@ -448,6 +491,11 @@ public sealed partial class RecruitmentService(
         var vacancy = new Vacancy { Title = "—", DepartmentId = input.Vacancy.DepartmentId, CreatedById = ctx.UserId, HiringRequestId = request.Id };
         await ApplyAsync(vacancy, input.Vacancy, ct);
         vacancy.RecruiterId ??= ctx.UserId;
+        if (vacancy.Districts.Count == 0)
+        {
+            vacancy.Districts = await VacancyRegions.OrgDistrictsAsync(db, request.OrgNodeId, ct);
+        }
+
         db.Vacancies.Add(vacancy);
         request.Status = HiringRequestStatus.Approved;
         request.DecidedById = ctx.UserId;
@@ -569,7 +617,8 @@ public sealed partial class RecruitmentService(
             Enum.GetValues<ApplicationStage>().ToDictionary(s => s.ToString(), s => applications.Count(a => a.Stage == s)),
             applications.Select(a => new VacancyApplicationRow(a.Id, a.CandidateId, a.Candidate?.FullName ?? "—", a.Stage.ToString(), a.Source, a.StageChangedAt,
                 phones.GetValueOrDefault(a.CandidateId))).ToList(), v.AiRecruiter, v.Criteria, v.HhVacancyId, v.AgentId,
-            v.ScreeningQuestions, v.Source.ToString(), v.HhState, v.HhSyncedAt, v.HhSyncError, v.ArchivedAt);
+            v.ScreeningQuestions, v.Source.ToString(), v.HhState, v.HhSyncedAt, v.HhSyncError, v.ArchivedAt, v.SalaryFixed, v.SalaryVariableMax,
+            v.SalaryVariableNote, v.Districts, v.TrainingUrl);
     }
 
     public async Task<VacancyView> CreateVacancyAsync(RecruitmentContext ctx, VacancyInput input, CancellationToken ct)
@@ -626,6 +675,14 @@ public sealed partial class RecruitmentService(
         vacancy.Conditions = Clean(input.Conditions, 4000);
         vacancy.SalaryFrom = from;
         vacancy.SalaryTo = to;
+        (vacancy.SalaryFixed, vacancy.SalaryVariableMax) = Pay(input.SalaryFixed, input.SalaryVariableMax, from, to);
+        vacancy.SalaryVariableNote = Clean(input.SalaryVariableNote, 1000);
+        if (input.Districts is { } districts)
+        {
+            vacancy.Districts = Districts(districts);
+        }
+
+        vacancy.TrainingUrl = TrainingLink(input.TrainingUrl);
         vacancy.City = Clean(input.City, 100);
         vacancy.EmploymentType = employment;
         vacancy.Headcount = Headcount(input.Headcount);

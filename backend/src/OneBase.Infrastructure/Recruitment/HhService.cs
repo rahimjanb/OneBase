@@ -508,9 +508,9 @@ public sealed partial class HhService(
         await db.SaveChangesAsync(ct);
         if (negotiation.ApplicationId is { } applicationId)
         {
-            // Доска подбора: новый отклик HH — в «Заявки на вакансию»; ответственному (HR заявки или рекрутеру вакансии) — уведомление, одно на отклик.
+            // Доска подбора: новый отклик HH — в «Кандидаты» (раздел HeadHunter); ответственному (HR заявки или рекрутеру вакансии) — уведомление, одно на отклик.
             await OneBase.Application.Recruitment.Kanban.KanbanAutomation.NotifyOwnerAsync(db, applicationId, $"Новый отклик HeadHunter: {Cut(name, 120)}",
-                $"Вакансия «{vacancy.Title}». Карточка — в «Заявках на вакансию».", DateTimeOffset.UtcNow, ct);
+                $"Вакансия «{vacancy.Title}». Карточка — в «Кандидатах», раздел HeadHunter.", DateTimeOffset.UtcNow, ct);
             await db.SaveChangesAsync(ct);
         }
 

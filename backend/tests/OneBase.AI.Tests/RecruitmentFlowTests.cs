@@ -665,7 +665,7 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
             Assert.Contains("Есть ли у вас опыт", context);
             Assert.Contains($"V{numbers[driver]} «Водитель-экспедитор» — отдел «Продажи», Ташкент, полная занятость", context);
             Assert.Contains("Права категории C, опыт от 2 лет", context);
-            Assert.Contains($"V{numbers[operatorVacancy.Id]} «Оператор call-центра» — отдел «HR», Ташкент, сменный график, зарплата от 4500000 сум", context);
+            Assert.Contains($"V{numbers[operatorVacancy.Id]} «Оператор call-центра» — отдел «HR», Ташкент, сменный график, зарплата от 4 500 000 сум (оклад не указан)", context);
             Assert.Contains("Грамотная речь, русский и узбекский", context);
             Assert.Contains("График 2/2", context);
             Assert.DoesNotContain("Главный бухгалтер", context);

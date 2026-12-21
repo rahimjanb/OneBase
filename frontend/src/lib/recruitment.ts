@@ -70,7 +70,7 @@ export type HiringRequestInput = {
 };
 
 export type VacancyStatus = "Draft" | "Open" | "Paused" | "Closed";
-export type Stage = "New" | "Screening" | "Interview" | "Decision" | "Offer" | "Internship" | "Hired" | "Rejected" | "Withdrawn";
+export type Stage = "New" | "Screening" | "Interview" | "Interview2" | "Decision" | "Offer" | "Internship" | "Hired" | "Rejected" | "Withdrawn";
 
 export type VacancyRow = {
   id: string;
@@ -140,6 +140,14 @@ export type VacancyInput = {
   employmentType: string | null;
   headcount: number;
   recruiterId: string | null;
+  /** Структура дохода: «Зарплата от/до» — итоговый заработок; фиксированная часть (оклад), переменная до (KPI, бонусы) и как считается. */
+  salaryFixed?: number | null;
+  salaryVariableMax?: number | null;
+  salaryVariableNote?: string | null;
+  /** Районы работы — AI называет кандидату именно их (не придумывает). null/undefined — не менять. */
+  districts?: string[] | null;
+  /** Ссылка на обучающие материалы стажёру по этой вакансии (главнее общей из настроек доски). */
+  trainingUrl?: string | null;
 };
 
 export type VacancyApplicationRow = {
@@ -190,6 +198,12 @@ export type CandidateRow = {
   hasConsent: boolean;
   openDuplicates: number;
   resumes: number;
+  /** Район: указанный HR или район Ташкента из поля «Город». */
+  district?: string | null;
+  /** В «Сохранённых» (звёздочка «Открытых резюме»). */
+  saved?: boolean;
+  /** Для показа: «Ташкент · Чиланзарский район». */
+  place?: string | null;
 };
 
 export type CandidatePage = { items: CandidateRow[]; total: number; page: number; pageSize: number };
@@ -198,8 +212,17 @@ export type CandidateCard = {
   id: string;
   fullName: string;
   city: string | null;
+  /** Район (как записал HR; район Ташкента в поле «Город» виден в place). */
+  district?: string | null;
+  /** Для показа: «Ташкент · Чиланзарский район». */
+  place?: string | null;
   language: string | null;
+  /** «Комментарий» рекрутеров. */
   notes: string | null;
+  notesUpdatedAt?: string | null;
+  notesUpdatedBy?: string | null;
+  savedAt?: string | null;
+  savedBy?: string | null;
   createdAt: string;
   lastActivityAt: string;
   deleteAt: string | null;
@@ -396,6 +419,7 @@ export const languageSourceLabel: Record<string, string> = {
 export type CandidateInput = {
   fullName: string;
   city: string | null;
+  district?: string | null;
   language: string | null;
   notes: string | null;
   contacts: { kind: ContactKind; value: string }[];
@@ -409,15 +433,16 @@ export type IntakeResult = { candidateId: string; created: boolean; matchedBy: s
 
 export type RecruitmentSettings = { retentionDays: number; consentVersion: number; consentText: string; updatedAt: string | null };
 
-export const STAGES: Stage[] = ["New", "Screening", "Interview", "Decision", "Offer", "Internship", "Hired", "Rejected", "Withdrawn"];
+export const STAGES: Stage[] = ["New", "Screening", "Interview", "Interview2", "Decision", "Offer", "Internship", "Hired", "Rejected", "Withdrawn"];
 
 export const stageLabel: Record<Stage, string> = {
   New: "Новый",
   Screening: "Отбор",
-  Interview: "Собеседование",
+  Interview: "Собеседование 1",
+  Interview2: "Собеседование 2",
   Decision: "Ожидает решения",
   Offer: "Оффер",
-  Internship: "Стажировка",
+  Internship: "Стажер",
   Hired: "Принят",
   Rejected: "Отказ",
   Withdrawn: "Отказался сам",
@@ -427,6 +452,7 @@ export const stageTone: Record<Stage, string> = {
   New: "bg-accent-soft text-accent-strong",
   Screening: "bg-muted text-ink",
   Interview: "bg-warn-soft text-warn",
+  Interview2: "bg-warn-soft text-warn",
   Decision: "bg-warn-soft text-warn",
   Offer: "bg-warn-soft text-warn",
   Internship: "bg-violet-soft text-violet",
@@ -555,7 +581,10 @@ export const recruitmentApi = {
     bff<CandidatePage>(`${base}/candidates${qs(q)}`),
   candidate: (id: string) => bff<CandidateCard>(`${base}/candidates/${id}`),
   createCandidate: (input: CandidateInput) => bff<IntakeResult>(`${base}/candidates`, post(input)),
-  updateCandidate: (id: string, input: { fullName: string; city: string | null; language: string | null; notes: string | null; languageCode?: string | null }) =>
+  updateCandidate: (
+    id: string,
+    input: { fullName: string; city: string | null; language: string | null; notes: string | null; languageCode?: string | null; district?: string | null },
+  ) =>
     bff<CandidateCard>(`${base}/candidates/${id}`, put(input)),
   deleteCandidate: (id: string) => bff<void>(`${base}/candidates/${id}`, { method: "DELETE" }),
   addContact: (id: string, kind: ContactKind, value: string) => bff<CandidateCard>(`${base}/candidates/${id}/contacts`, post({ kind, value })),

@@ -61,7 +61,7 @@ public sealed record AnalyticsView(IReadOnlyList<FunnelRow> Vacancies, IReadOnly
 /// </summary>
 public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbox, InterviewService interviews, RecruitmentExceptions exceptions,
     IEnumerable<ICandidateScorer> scorers, Agents.DialogAgentService agents, Telegram.HrWaiting waiting, IAuditLogger audit, TimeProvider clock,
-    ILogger<RecruitmentAutomation> logger)
+    ILogger<RecruitmentAutomation> logger, Kanban.TrainingMaterials training)
 {
     private static readonly TimeSpan Tashkent = TimeSpan.FromHours(5);
 
@@ -195,6 +195,7 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
         var reminders = await interviews.RemindAsync(ct);
         var settings = await SettingsAsync(ct);
         await waiting.RunAsync(ct);
+        await training.SweepAsync(ct); // новым стажёрам — ссылка на обучающие материалы (один раз)
         var followUps = await FollowUpsAsync(ct) + await RecontactAsync(ct);
         await MonitorAsync(ct);
         var scored = settings.AutoScore ? await AutoScoreAsync(ct) : 0;
@@ -262,7 +263,8 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
 
     /// <summary>
     /// Пауза по просьбе кандидата закончилась — одно разрешённое повторное обращение (шаблон на его языке, в рабочее время агента-рекрутера):
-    /// есть открытый отклик и диалог HR, запрета связи нет. Пауза снимается; нет отклика или диалога — снимается без сообщения.
+    /// есть открытый отклик и диалог HR, который ведёт AI, запрета связи нет. Пауза снимается; нет отклика или диалога, диалог ведёт рекрутер —
+    /// снимается без сообщения.
     /// </summary>
     private async Task<int> RecontactAsync(CancellationToken ct)
     {
@@ -284,7 +286,8 @@ public sealed class RecruitmentAutomation(IAppDbContext db, TelegramOutbox outbo
             }
 
             var sent = false;
-            if (application?.Vacancy is { } vacancy && conversation is not null && agent is { Enabled: true })
+            // Диалог ведёт рекрутер (или AI на паузе) — AI сам не пишет даже после паузы кандидата: пауза снимается, напоминания нет.
+            if (application?.Vacancy is { } vacancy && conversation is { Mode: TelegramConversationMode.Ai } && agent is { Enabled: true })
             {
                 var text = RecruiterTexts.Recontact(CandidateLanguages.Of(candidate.Language, candidate.PreferredScript) ?? CandidateLang.Ru,
                     CandidateNames.FirstName(candidate.FullName), vacancy.Title);

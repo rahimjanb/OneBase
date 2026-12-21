@@ -156,7 +156,12 @@ public sealed class RecruitmentTelegramHandler(
         if (m.Outgoing)
         {
             var (author, userId) = await OutgoingAuthorAsync(conversationId, m, ct);
-            await SaveMessageAsync(conversationId, m, TelegramMessageDirection.Out, author, (m.File ?? m.Photo)?.FileName, null, ct, userId);
+            var saved = await SaveMessageAsync(conversationId, m, TelegramMessageDirection.Out, author, (m.File ?? m.Photo)?.FileName, null, ct, userId);
+            if (author == "phone" && saved is not null)
+            {
+                await PhoneReplyAsync(conversationId, ct);
+            }
+
             return;
         }
 
@@ -378,6 +383,29 @@ public sealed class RecruitmentTelegramHandler(
             .SetProperty(c => c.Kind, "candidate")
             .SetProperty(c => c.TelegramUserId, m.FromUserId), ct);
         return result.CandidateId;
+    }
+
+    /// <summary>
+    /// Рекрутер написал кандидату с телефона (из приложения Telegram того же аккаунта): AI-рекрутер замолкает в этом диалоге до «Передать AI», как
+    /// при ответе из OneBase, а то, что ждало HR по диалогу, решено. Осторожность: эхо нашей же отправки, не узнанное по тексту, не должно
+    /// останавливать AI — если из очереди по диалогу что-то уходит прямо сейчас или ушло за последние 30 секунд, сообщение только сохраняется.
+    /// </summary>
+    private async Task PhoneReplyAsync(Guid conversationId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var recent = now.AddSeconds(-30);
+        if (await db.TelegramOutgoingMessages.AsNoTracking().AnyAsync(o => o.ConversationId == conversationId
+                && (o.Status == TelegramOutboxStatus.Sending || o.Status == TelegramOutboxStatus.Sent && o.SentAt > recent), ct))
+        {
+            return;
+        }
+
+        if (await ConversationModes.SetAsync(db, conversationId, TelegramConversationMode.Manual, TelegramConversationModeReasons.PhoneMessage, null, now, ct,
+                note: "Рекрутер написал с телефона"))
+        {
+            await exceptions.ResolveConversationAsync(conversationId, null, "HR ответил кандидату с телефона", ct);
+            logger.LogInformation("Подбор: рекрутер написал кандидату с телефона — AI-рекрутер в диалоге {Conversation} на паузе до «Передать AI»", conversationId);
+        }
     }
 
     /// <summary>

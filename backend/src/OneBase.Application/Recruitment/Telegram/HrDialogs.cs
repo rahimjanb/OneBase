@@ -28,7 +28,7 @@ public sealed record HrDialogSummary(HrNumberView? Number, bool CanConfigure, Hr
 /// его написал (candidate, ai, hr); непрочитанные входящие — у этого сотрудника.
 /// </summary>
 public sealed record HrDialogRow(Guid Id, Guid? CandidateId, string Name, string? Username, string? VacancyTitle, string Mode, string? LastText, string? LastAuthor,
-    DateTimeOffset? LastAt, int Unread, string? HandoffReason, DateTimeOffset? AvatarAt = null);
+    DateTimeOffset? LastAt, int Unread, string? HandoffReason, DateTimeOffset? AvatarAt = null, string? Control = null);
 
 /// <summary>Голосовое сообщение в ленте: запись (прослушать), длительность, статус расшифровки (Pending, Done, Empty, Failed) и причина ошибки.</summary>
 public sealed record HrDialogVoice(Guid Id, int? Duration, string Status, bool HasAudio, string? Error);
@@ -56,7 +56,7 @@ public sealed record HrDialogCandidate(Guid Id, string Name, string? City, strin
 public sealed record HrDialogTemplate(string Key, string Label, string Text);
 
 public sealed record HrDialog(Guid Id, Guid AccountId, string Name, string? Username, string Mode, string? HandoffReason, DateTimeOffset? LastInboundAt,
-    IReadOnlyList<HrDialogItem> Items, HrDialogCandidate? Candidate, IReadOnlyList<HrDialogTemplate> Templates, bool CanManage);
+    IReadOnlyList<HrDialogItem> Items, HrDialogCandidate? Candidate, IReadOnlyList<HrDialogTemplate> Templates, bool CanManage, AiControlView? Control = null);
 
 /// <summary>
 /// HR → «Подбор» → «Диалоги Telegram»: номер HR, список диалогов (кто ведёт — AI, человек или «нужен HR»; непрочитанные — свои у каждого
@@ -141,7 +141,7 @@ public sealed class HrDialogService(
                           orderby c.LastMessageAt descending
                           select new
                           {
-                              c.Id, c.Mode, c.LastMessageAt, CandidateId = candidate != null ? (Guid?)candidate.Id : null,
+                              c.Id, c.Mode, c.ModeReason, c.LastMessageAt, CandidateId = candidate != null ? (Guid?)candidate.Id : null,
                               Name = candidate != null ? candidate.FullName : chat != null ? chat.Title : null, Username = chat != null ? chat.Username : null,
                               AvatarAt = candidate != null && candidate.AvatarKey != null ? candidate.AvatarUpdatedAt ?? candidate.CreatedAt : (DateTimeOffset?)null,
                           })
@@ -169,7 +169,7 @@ public sealed class HrDialogService(
             return new HrDialogRow(r.Id, r.CandidateId, r.Name ?? "Кандидат", r.Username, vacancies.FirstOrDefault(v => v.CandidateId == r.CandidateId)?.Title, mode,
                 m is null ? null : m.Text ?? (m.FileName is { } f ? (f.StartsWith("voice_", StringComparison.Ordinal) ? "🎤 Голосовое сообщение" : $"📎 {f}") : null),
                 m is null ? null : AuthorKind(m.Direction, m.Author), m?.SentAt ?? r.LastMessageAt,
-                unread.GetValueOrDefault(r.Id), handoffs.GetValueOrDefault(r.Id), r.AvatarAt);
+                unread.GetValueOrDefault(r.Id), handoffs.GetValueOrDefault(r.Id), r.AvatarAt, AiControls.Of(r.Mode, r.ModeReason, null, null).State);
         });
         return list.OrderByDescending(r => r.Mode == "need_hr").ThenByDescending(r => r.LastAt).ToList();
     }
@@ -217,6 +217,18 @@ public sealed class HrDialogService(
 
     // ---------- Диалог ----------
 
+    /// <summary>История переключений AI ↔ рекрутер (журнал режима), новые сверху.</summary>
+    public async Task<IReadOnlyList<AiModeChangeView>> ModesAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)
+    {
+        Read(ctx);
+        var changes = await db.TelegramConversationModeChanges.AsNoTracking().Where(x => x.ConversationId == id).OrderByDescending(x => x.At).ThenByDescending(x => x.Id)
+            .Take(200).ToListAsync(ct);
+        var ids = changes.Where(x => x.ActorId != null).Select(x => x.ActorId!.Value).Distinct().ToList();
+        var names = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+        return changes.Select(x => AiControls.View(x, x.ActorId is { } a ? names.GetValueOrDefault(a)
+            : x.Reason == TelegramConversationModeReasons.PhoneMessage ? "с телефона" : null)).ToList();
+    }
+
     /// <summary>Диалог: лента, карточка кандидата, шаблоны. Открытие отмечает его прочитанным у этого сотрудника.</summary>
     public async Task<HrDialog> GetAsync(RecruitmentContext ctx, Guid id, CancellationToken ct)
     {
@@ -233,8 +245,12 @@ public sealed class HrDialogService(
             .OrderByDescending(m => m.CreatedAt).Take(50).ToListAsync(ct);
         var exceptions = await db.RecruitmentExceptions.AsNoTracking().Where(e => e.ConversationId == id).OrderBy(e => e.CreatedAt).ToListAsync(ct);
         var idText = id.ToString();
-        var modes = await db.AuditLogs.AsNoTracking().Where(a => a.Action == "telegram.conversation.mode" && a.EntityId == idText).OrderBy(a => a.Timestamp)
-            .Select(a => new { a.Timestamp, a.ActorId, a.Data }).Take(100).ToListAsync(ct);
+        // Переключения режима — из журнала; до появления журнала — из аудита (только записи раньше первой строки журнала, без двойных событий).
+        var changes = await db.TelegramConversationModeChanges.AsNoTracking().Where(x => x.ConversationId == id).OrderBy(x => x.At).ThenBy(x => x.Id).Take(200)
+            .ToListAsync(ct);
+        var journalFrom = changes.Count > 0 ? changes[0].At : DateTimeOffset.MaxValue;
+        var modes = await db.AuditLogs.AsNoTracking().Where(a => a.Action == "telegram.conversation.mode" && a.EntityId == idText && a.Timestamp < journalFrom)
+            .OrderBy(a => a.Timestamp).Select(a => new { a.Timestamp, a.ActorId, a.Data }).Take(100).ToListAsync(ct);
         var interviewRows = candidateId is { } ic
             ? await db.Interviews.AsNoTracking().Where(i => i.CandidateId == ic && i.ConfirmedAt != null && i.StartsAt != null).ToListAsync(ct)
             : [];
@@ -242,7 +258,8 @@ public sealed class HrDialogService(
         var resumes = await db.CandidateResumes.AsNoTracking().Where(r => resumeIds.Contains(r.Id))
             .Select(r => new { r.Id, r.SizeBytes, r.ContentType, r.Sha256 }).ToDictionaryAsync(r => r.Id, ct);
         var userIds = messages.Where(m => m.AuthorUserId != null).Select(m => m.AuthorUserId!.Value).Concat(pending.Where(p => p.CreatedById != null).Select(p => p.CreatedById!.Value))
-            .Concat(modes.Select(m => Guid.TryParse(m.ActorId, out var g) ? g : Guid.Empty)).Distinct().ToList();
+            .Concat(modes.Select(m => Guid.TryParse(m.ActorId, out var g) ? g : Guid.Empty)).Concat(changes.Where(x => x.ActorId != null).Select(x => x.ActorId!.Value))
+            .Concat(c.ModeChangedById is { } changedBy ? [changedBy] : []).Distinct().ToList();
         var names = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
         string? Name(Guid? user) => user is { } u && names.TryGetValue(u, out var n) ? n : null;
 
@@ -292,6 +309,13 @@ public sealed class HrDialogService(
                 : new HrDialogItem("system", "HR взял диалог" + (who is null ? string.Empty : $" · {who}"), m.Timestamp, who, false, "sent", null, null, null, "hr_took_over"));
         }
 
+        foreach (var x in changes.Where(x => x.Reason != TelegramConversationModeReasons.Handoff)) // передачу AI показывает событие исключения выше
+        {
+            var who = Name(x.ActorId);
+            items.Add(new HrDialogItem("system", AiControls.Title(x.ToMode, x.Reason) + (who is null ? string.Empty : $" · {who}"), x.At, who, false, "sent", null, null, null,
+                x.ToMode == TelegramConversationMode.Ai ? "returned_to_ai" : TelegramConversationModeReasons.ByHuman(x.Reason) ? "hr_took_over" : "ai_paused"));
+        }
+
         foreach (var i in interviewRows)
         {
             var at = InterviewService.Local(i.StartsAt!.Value, i.TimeZone).ToString("ddd, d MMMM, HH:mm", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"));
@@ -302,7 +326,8 @@ public sealed class HrDialogService(
         var waiting = exceptions.LastOrDefault(e => e.Status == RecruitmentExceptionStatus.Open);
         return new HrDialog(c.Id, c.AccountId, candidate?.FullName ?? chat?.Title ?? "Кандидат", chat?.Username, Mode(c.Mode, waiting is not null),
             waiting is null ? null : Reason(waiting.Kind), c.LastInboundAt, items.OrderBy(x => x.At).ToList(), candidate is null ? null : await CandidateAsync(candidate, ct),
-            candidate is null ? [] : await TemplatesAsync(candidate, ct), ctx.CanManage);
+            candidate is null ? [] : await TemplatesAsync(candidate, ct), ctx.CanManage,
+            AiControls.Of(c.Mode, c.ModeReason, c.ModeChangedAt, Name(c.ModeChangedById) ?? (c.ModeReason == TelegramConversationModeReasons.PhoneMessage ? "с телефона" : null)));
     }
 
     /// <summary>Куда переключили режим и почему (данные аудита — JSON: {"to": "Ai", "reason": "hr_timeout"}).</summary>

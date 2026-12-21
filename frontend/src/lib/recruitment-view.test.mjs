@@ -15,6 +15,7 @@ test("подписи кнопок: число, ноль — «нет …» цв�
   assert.deepEqual(navCaption("analytics", null), { key: "воронка" });
   assert.deepEqual(navCaption("screening", null), { key: "рейтинг AI" });
   assert.deepEqual(navCaption("settings", null), { key: "этапы" });
+  assert.deepEqual(navCaption("resumes", null), { key: "поиск по резюме" });
   assert.equal(navCaption("telegram", null), null);
 });
 

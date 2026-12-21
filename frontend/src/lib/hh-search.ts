@@ -722,6 +722,7 @@ export const eventLabel: Record<string, string> = {
   restored: "возвращён",
   eligibility: "допуск к контактам",
   eligibility_review: "ручная проверка HR",
+  primary_call: "первичный звонок пройден",
 };
 
 /** «4 г. 2 мес.»; нет — «—». */

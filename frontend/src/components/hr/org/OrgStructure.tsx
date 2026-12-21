@@ -1,6 +1,7 @@
 "use client";
 
-import { ChevronDown, ChevronUp, List, Minus, Network, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, List, Minus, Network, Plus, Search, UsersRound, X } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/i18n/client";
 import { bff } from "@/lib/bff";
@@ -43,11 +44,15 @@ const FILTERS: { key: OrgFilter; label: string }[] = [
   { key: "ops", label: "Сети и операции" },
 ];
 
+/** «Численность по регионам»: план и факт ТП и СВР, нехватка (HR и РМ своих регионов). */
+const HEADCOUNT = "/hr/org/headcount";
+
 /**
  * HR → «Оргструктура»: дерево подчинения со ставками, занятыми и вакансиями. Ноутбук — всё дерево с линиями связей, телефон — вертикальная ветка
  * с аккордеонами PM. Поиск подсвечивает найденное и раскрывает путь, фильтры оставляют руководителей видимыми, «Список» — та же структура таблицей.
+ * headcount — пользователю открыта «Численность по регионам» (признак hrHeadcount из /api/auth/me): кнопка в панели инструментов и у итогов.
  */
-export function OrgStructure({ initial }: { initial: OrgTree }) {
+export function OrgStructure({ initial, headcount = false }: { initial: OrgTree; headcount?: boolean }) {
   const t = useT();
   const [tree, setTree] = useState(initial);
   const [directorId, setDirectorId] = useState<string | null>(() => defaultDirector(initial.root)?.id ?? null);
@@ -299,6 +304,15 @@ export function OrgStructure({ initial }: { initial: OrgTree }) {
             ))}
           </div>
           <ZoomControls zoom={zoom} onZoom={changeZoom} />
+          {headcount && (
+            <Link
+              href={HEADCOUNT}
+              className="flex h-10 items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink-2 hover:text-ink"
+            >
+              <UsersRound aria-hidden className="size-4" strokeWidth={1.8} />
+              {t("Численность по регионам")}
+            </Link>
+          )}
           <OrgExport tree={tree} />
           {tree.canEdit && (
             <button
@@ -346,7 +360,7 @@ export function OrgStructure({ initial }: { initial: OrgTree }) {
       </div>
 
       <div data-org-print>
-      {director && <Kpi node={director} />}
+      {director && <Kpi node={director} headcount={headcount} />}
 
       <OrgReplacements data={replacements} error={replError} onOpen={setAgent} />
       {/* Масштаб: уменьшение даёт дереву больше места (раскладка шире экрана в 1/zoom раз), увеличение растягивает ту же раскладку
@@ -479,16 +493,18 @@ function ZoomControls({ zoom, onZoom, compact = false }: { zoom: number; onZoom:
   );
 }
 
-/** Итоги раскрытой ветки: ставки, занято, вакансии, регионы без СВР, регионы и PM. */
-function Kpi({ node }: { node: OrgNode }) {
+/** Итоги раскрытой ветки: ставки, занято, вакансии, регионы без СВР, регионы и PM; у ветки с регионами — СВР по факту и плану. */
+function Kpi({ node, headcount }: { node: OrgNode; headcount: boolean }) {
   const t = useT();
   const pct = fillPct(node.total);
   const block = node.departmentName ?? node.title;
   const cell = "flex min-w-0 flex-col justify-center gap-1.5 px-6 py-5 first:pl-6 [&:not(:first-child)]:border-l [&:not(:first-child)]:border-line";
   const big = "text-[30px] font-bold leading-none tabular-nums";
+  const svr = node.regions > 0;
+  const svrShort = Math.max(0, node.svrTotal.plan - node.svrTotal.filled);
   return (
     <>
-      <div className="mb-8 hidden grid-cols-5 rounded-2xl border border-line bg-surface @min-[1100px]:grid">
+      <div className={`mb-8 hidden rounded-2xl border border-line bg-surface @min-[1100px]:grid ${svr ? "grid-cols-6" : "grid-cols-5"}`}>
         <div className={cell}>
           <span className="line-clamp-2 text-[13px] text-ink-2">{t("Ставок в блоке «{name}»", { name: block })}</span>
           <span className={`${big} text-ink`}>{node.total.positions}</span>
@@ -522,6 +538,25 @@ function Kpi({ node }: { node: OrgNode }) {
             {node.pms > 0 && <span className="text-[13px] text-ink-2">{t("у {n} PM", { n: node.pms })}</span>}
           </span>
         </div>
+        {svr && (
+          <div className={cell}>
+            <span className="text-[13px] text-ink-2">{t("СВР: факт / план")}</span>
+            <span className="flex items-baseline gap-2.5">
+              <span className={`${big} ${svrShort > 0 ? "text-warn" : "text-ink"}`}>
+                {node.svrTotal.filled}
+                <span className="text-[20px] font-semibold text-ink-3"> / {node.svrTotal.plan}</span>
+              </span>
+            </span>
+            {headcount ? (
+              <Link href={HEADCOUNT} className="inline-flex items-center gap-0.5 text-[13px] font-medium text-accent-strong hover:underline">
+                {svrShort > 0 ? t("не хватает {n}", { n: svrShort }) : t("Численность по регионам")}
+                <ChevronRight aria-hidden className="size-3.5" />
+              </Link>
+            ) : (
+              svrShort > 0 && <span className="text-[13px] text-ink-2">{t("не хватает {n}", { n: svrShort })}</span>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="mx-auto mb-1 max-w-[720px] rounded-2xl border border-line bg-surface p-4 @min-[1100px]:hidden">
@@ -543,7 +578,17 @@ function Kpi({ node }: { node: OrgNode }) {
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-2">
           {node.regionsWithoutSvr > 0 && <span className="text-warn">{t("{regions} без СВР", { regions: regionsLabel(node.regionsWithoutSvr, t) })}</span>}
           {node.regions > 0 && <span>{[regionsLabel(node.regions, t), node.pms > 0 ? t("{n} PM", { n: node.pms }) : null].filter(Boolean).join(" · ")}</span>}
+          {svr && <span className={svrShort > 0 ? "text-warn" : ""}>{t("СВР: {filled} из {plan}", { filled: node.svrTotal.filled, plan: node.svrTotal.plan })}</span>}
         </div>
+        {headcount && (
+          <Link href={HEADCOUNT} className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2.5 text-[13px] font-medium text-ink">
+            <span className="flex items-center gap-2">
+              <UsersRound aria-hidden className="size-4 text-ink-3" strokeWidth={1.8} />
+              {t("Численность по регионам")}
+            </span>
+            <ChevronRight aria-hidden className="size-4 text-ink-3" />
+          </Link>
+        )}
       </div>
     </>
   );

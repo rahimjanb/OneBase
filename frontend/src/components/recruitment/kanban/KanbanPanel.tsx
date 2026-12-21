@@ -3,6 +3,7 @@
 import { avatarUrl } from "@/lib/hr-dialogs";
 import { Avatar } from "../dialogs/parts";
 import { QualificationCard } from "../QualificationCard";
+import { CandidateComment } from "@/components/recruitment/CandidateComment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ExternalLink, History, Info, ListChecks, MessageSquare, MessagesSquare, Pencil, Trash2, UserRound, X } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
@@ -16,6 +17,8 @@ import {
   kanbanApi,
   offerStatusLabel,
   requirementOf,
+  trainingStatusLabel,
+  type AiControl,
   type ColumnKey,
   type KanbanBoard,
   type KanbanComment,
@@ -211,14 +214,22 @@ function InfoTab({ detail, board, onOpen }: { detail: KanbanDetail; board: Kanba
         <Row label="Образование">{detail.education ?? "—"}</Row>
         <Row label="Навыки">{detail.skills.length ? detail.skills.join(", ") : "—"}</Row>
         <Row label="Желаемая зарплата">{detail.salaryExpectation ?? "—"}</Row>
-        {detail.notes && <Row label="Заметки">{detail.notes}</Row>}
+      </Section>
+      {/* «Комментарий» рекрутеров — общее поле кандидата (Candidate.Notes), то же, что в «Кандидатах» и «Открытых резюме». */}
+      <Section title="Комментарий">
+        <CandidateComment key={c.candidateId} candidateId={c.candidateId} canEdit={detail.canManage} compact />
       </Section>
       <Section title="Заявка">
         <Row label="Вакансия">{c.vacancy}</Row>
         <Row label="Источник">{t(board.sources.find((s) => s.key === c.source)?.label ?? c.source)}</Row>
         <Row label="Дата отклика">{dt(c.appliedAt)}</Row>
+        <Row label="Районы работы">{detail.vacancyDistricts && detail.vacancyDistricts.length > 0 ? detail.vacancyDistricts.join(", ") : t("не указаны в вакансии")}</Row>
         <Row label="Ответственный HR">{c.assignedTo ?? t("не назначен")}</Row>
-        <Row label="Статус">{t(board.columns.find((x) => x.key === c.column)?.title ?? c.column)}</Row>
+        <Row label="Статус">
+          {t(board.columns.find((x) => x.key === c.column)?.title ?? c.column)}
+          {c.decisionPending ? ` · ${t("ждёт решения")}` : ""}
+          {c.stage === "Offer" ? ` · ${t("оффер")}` : ""}
+        </Row>
         <Row label="Оценка AI">
           {detail.score ? (
             <span>
@@ -228,6 +239,9 @@ function InfoTab({ detail, board, onOpen }: { detail: KanbanDetail; board: Kanba
           ) : t("анализа ещё не было")}
         </Row>
         {c.reason && <Row label="Причина отказа">{c.reason}{detail.rejectReasonText && detail.rejectReasonText !== c.reason ? ` — ${detail.rejectReasonText}` : ""}{c.reasonSource === "ai" ? ` (${t("AI")})` : ""}</Row>}
+        {c.column === "rejected" && (c.rejectedFrom || c.closedAt) && (
+          <Row label="Отказ">{[c.rejectedFrom ? t("с этапа «{stage}»", { stage: t(c.rejectedFrom) }) : null, c.closedAt ? dt(c.closedAt) : null].filter(Boolean).join(" · ")}</Row>
+        )}
       </Section>
       <Section title="Квалификация AI-рекрутера">
         <QualificationCard candidateId={c.candidateId} applicationId={c.applicationId} />
@@ -371,14 +385,17 @@ function ChatTab({ detail, onChanged }: { detail: KanbanDetail; onChanged: () =>
             ))}
           </select>
         )}
-        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${current?.mode === "Ai" ? "bg-violet-soft text-violet" : "bg-ok-soft text-ok"}`}>
-          {current?.mode === "Ai" ? <Bot className="size-3.5" /> : <UserRound className="size-3.5" />}
-          {current?.mode === "Ai" ? t("Ведёт AI-рекрутер") : current?.held ? t("Ведёт {who}", { who: current.heldBy ?? t("сотрудник") }) : t("Ведёт HR")}
-        </span>
+        {/* Тот же индикатор, что на вкладке «Действия»: «AI активен» / «Рекрутер ведёт диалог» / «AI на паузе» — почему, кем и когда. */}
+        {current?.control ? <AiControlBadge control={current.control} /> : (
+          <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${current?.mode === "Ai" ? "bg-violet-soft text-violet" : "bg-ok-soft text-ok"}`}>
+            {current?.mode === "Ai" ? <Bot className="size-3.5" /> : <UserRound className="size-3.5" />}
+            {current?.mode === "Ai" ? t("AI активен") : t("AI на паузе")}
+          </span>
+        )}
         {detail.canManage && (
-          <button type="button" className={`${button} ml-auto h-8`} disabled={busy !== null}
+          <button type="button" className={`${current?.mode === "Ai" ? button : primary} ml-auto h-8`} disabled={busy !== null}
             onClick={() => run("mode", () => actions.mode(current?.mode === "Ai" ? "Manual" : "Ai"))}>
-            {current?.mode === "Ai" ? t("Взять под ручное управление") : t("Вернуть AI")}
+            {current?.mode === "Ai" ? t("Остановить AI — веду сам") : t("Передать AI")}
           </button>
         )}
       </div>
@@ -405,7 +422,8 @@ function ActionsTab({ detail, board, onChanged, onAction, onMove, onChat }: {
   const c = detail.card;
   const { busy, error, run } = useAction();
   const [vacancy, setVacancy] = useState(c.vacancyId);
-  const closed = c.column === "rejected" || c.column === "closed";
+  const closed = c.column === "rejected" || c.column === "hired";
+  const control = detail.dialogs[0]?.control ?? null;
   const liveInterview = detail.interviews.find((i) => ["Confirmed", "Rescheduled"].includes(i.status));
   const pendingOffer = detail.offers.find((o) => o.status === "Pending" || o.status === "Negotiation");
   const activeInternship = detail.internships.find((i) => i.status === "Active");
@@ -446,25 +464,28 @@ function ActionsTab({ detail, board, onChanged, onAction, onMove, onChat }: {
             {detail.canManage && (c.stage === "New" || c.stage === "Screening") && (
               <button type="button" className={button} onClick={() => onAction("invite", detail)}>{t("Пригласить на собеседование")}</button>
             )}
-            {detail.canManage && liveInterview && c.stage === "Interview" && (
+            {detail.canManage && !liveInterview && (c.stage === "Decision" || (c.stage === "Interview" && detail.interviews.some((i) => i.status === "Completed"))) && (
+              <button type="button" className={button} onClick={() => onAction("invite", detail)}>{t("Пригласить на 2-е собеседование")}</button>
+            )}
+            {detail.canManage && liveInterview && (c.stage === "Interview" || c.stage === "Interview2") && (
               <button type="button" className={button} disabled={busy !== null} onClick={() => act("done", () => flowApi.interviewStatus(liveInterview.id, "Completed"))}>
                 {t("Собеседование прошло")}
               </button>
             )}
-            {detail.canOffer && (c.stage === "Decision" || c.stage === "Offer") && (
+            {detail.canOffer && ["Interview", "Interview2", "Decision", "Offer"].includes(c.stage) && (
               <button type="button" className={primary} onClick={() => onAction("offer", detail)}>{pendingOffer ? t("Новый оффер") : t("Отправить оффер")}</button>
             )}
             {(detail.canOffer || detail.canManage) && pendingOffer && (
               <button type="button" className={button} onClick={() => onAction("offerResponse", detail)}>{t("Ответ на оффер")}</button>
             )}
-            {detail.canManage && c.stage === "Offer" && board.internshipAfterOffer && (
-              <button type="button" className={button} onClick={() => onAction("internship", detail)}>{t("Перевести на стажировку")}</button>
+            {detail.canManage && c.stage !== "Internship" && c.moves.includes("internship") && (
+              <button type="button" className={button} onClick={() => onAction("internship", detail)}>{t("Перевести в «Стажер»")}</button>
             )}
             {detail.canManage && activeInternship && (
               <button type="button" className={primary} onClick={() => onAction("internshipResult", detail)}>{t("Итог стажировки")}</button>
             )}
-            {detail.canManage && requirementOf(c, "closed") === null && c.moves.includes("closed") && (
-              <button type="button" className={button} onClick={() => onMove(detail, "closed")}>{t("Закрыть заявку (принят)")}</button>
+            {detail.canManage && requirementOf(c, "hired") === null && c.moves.includes("hired") && (
+              <button type="button" className={button} onClick={() => onMove(detail, "hired")}>{t("Принят на работу")}</button>
             )}
             {detail.canManage && (
               <button type="button" className={button} disabled={busy !== null || !detail.consent} title={detail.consent ? undefined : t("Нужно согласие кандидата на хранение данных")}
@@ -509,16 +530,59 @@ function ActionsTab({ detail, board, onChanged, onAction, onMove, onChat }: {
           </label>
           {detail.dialogs.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-ink-2">{detail.dialogs[0].mode === "Ai" ? t("Диалог ведёт AI-рекрутер.") : detail.dialogs[0].held ? t("Диалог держит {who} — AI молчит.", { who: detail.dialogs[0].heldBy ?? "HR" }) : t("Диалог у HR (вернётся к AI через час молчания).")}</span>
-              <button type="button" className={button} disabled={busy !== null} onClick={() => act("ai", () => kanbanApi.ai(c.applicationId, detail.dialogs[0].mode === "Ai" ? "manual" : "ai"))}>
-                {detail.dialogs[0].mode === "Ai" ? t("Остановить AI — веду сам") : t("Вернуть AI")}
+              {control ? <AiControlBadge control={control} /> : (
+                <span className="text-ink-2">{detail.dialogs[0].mode === "Ai" ? t("AI активен") : t("AI на паузе")}</span>
+              )}
+              <button type="button" className={detail.dialogs[0].mode === "Ai" ? button : primary} disabled={busy !== null}
+                onClick={() => act("ai", () => kanbanApi.ai(c.applicationId, detail.dialogs[0].mode === "Ai" ? "manual" : "ai"))}>
+                {detail.dialogs[0].mode === "Ai" ? t("Остановить AI — веду сам") : t("Передать AI")}
               </button>
             </div>
           )}
         </Section>
       )}
+      {detail.training && (c.stage === "Internship" || c.stage === "Hired" || detail.training.status !== "none") && (
+        <Section title="Обучающие материалы">
+          <div className="space-y-1 text-sm">
+            <p className="text-ink-2">
+              <Badge className={detail.training.status === "sent" ? "bg-ok-soft text-ok" : detail.training.status === "queued" ? "bg-accent-soft text-accent-strong"
+                : detail.training.status === "none" ? "bg-muted text-ink-2" : "bg-bad-soft text-bad"}>
+                {t(trainingStatusLabel[detail.training.status] ?? detail.training.status)}
+              </Badge>
+              {detail.training.sentAt && <span className="ml-2 text-xs text-ink-3">{dt(detail.training.sentAt)}</span>}
+              {detail.training.attempts > 1 && <span className="ml-2 text-xs text-ink-3">{t("попыток: {n}", { n: detail.training.attempts })}</span>}
+            </p>
+            {detail.training.url ? (
+              <a className="inline-flex items-center gap-1 break-all text-accent-strong hover:underline" href={detail.training.url} target="_blank" rel="noreferrer">
+                {detail.training.url} <ExternalLink className="size-3.5 shrink-0" />
+              </a>
+            ) : (
+              <p className="text-xs text-ink-3">{t("Ссылка не задана — укажите её в вакансии или в настройках доски (Фильтры → Обучающие материалы).")}</p>
+            )}
+            {detail.training.error && <p className="text-xs text-bad">{t(detail.training.error)}</p>}
+            {detail.canManage && (c.stage === "Internship" || c.stage === "Hired") && detail.training.url && (
+              <button type="button" className={button} disabled={busy !== null} onClick={() => act("training", () => kanbanApi.training(c.applicationId))}>
+                {detail.training.status === "none" ? t("Отправить") : t("Отправить ещё раз")}
+              </button>
+            )}
+          </div>
+        </Section>
+      )}
       <ErrorText error={error} />
     </div>
+  );
+}
+
+/** Кто ведёт диалог: «AI активен», «Рекрутер ведёт диалог», «AI на паузе» — почему, кем и когда. */
+export function AiControlBadge({ control }: { control: AiControl }) {
+  const t = useT();
+  const tone = control.state === "ai" ? "bg-violet-soft text-violet" : control.state === "recruiter" ? "bg-accent-soft text-accent-strong" : "bg-warn-soft text-warn";
+  const meta = [control.by, control.since ? dt(control.since) : null].filter(Boolean).join(", ");
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-sm">
+      <Badge className={tone}>{t(control.title)}</Badge>
+      {control.detail && <span className="text-xs text-ink-3">{t(control.detail)}{meta ? ` (${meta})` : ""}</span>}
+    </span>
   );
 }
 

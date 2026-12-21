@@ -122,6 +122,17 @@ public sealed class HrHarness(DataManagerDb fixture, long firstPeer)
         }
     }
 
+    /// <summary>HR написал кандидату сам с телефона (исходящее номера HR, которого нет в очереди OneBase).</summary>
+    public async Task PhoneAsync(Chat chat, string text)
+    {
+        var id = ++chat.Next;
+        var m = new TelegramIncoming(chat.Account, chat.Peer, "Кандидат", id, null, null, null, text, fixture.Clock.GetUtcNow(), true, false);
+        using var scope = fixture.Services.CreateScope();
+        var route = await scope.ServiceProvider.GetRequiredService<TelegramMessageRouter>().RouteAsync(m, default);
+        await scope.ServiceProvider.GetServices<ITelegramDepartmentHandler>().Single(h => h.Department == "hr").HandleAsync(m, route, default);
+        await TurnsAsync(fixture);
+    }
+
     /// <summary>Входящее с любым вложением (голосовое) и форматированием Telegram — как его передаёт клиент Telegram.</summary>
     public async Task IncomingAsync(Chat chat, string text, TelegramIncomingFile? file = null, IReadOnlyList<TelegramTextStyle>? styles = null, byte[]? bytes = null)
     {

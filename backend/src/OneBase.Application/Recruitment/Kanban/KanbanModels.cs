@@ -1,8 +1,11 @@
+using OneBase.Application.Recruitment.Telegram;
+
 namespace OneBase.Application.Recruitment.Kanban;
 
 /// <summary>
 /// Фильтры доски (работают вместе): поиск (ФИО, телефон, email, вакансия, ID HeadHunter), вакансия, источник, ответственный, даты поступления,
-/// оценка AI от, только с непрочитанными, причина отказа, отдел вакансии, быстрое представление.
+/// оценка AI от, только с непрочитанными, причина отказа, отдел вакансии, быстрое представление; раздел «Кандидатов» (Telegram, HeadHunter,
+/// другие, «Ожидание ответа»), регион и район вакансии, статус — одна колонка доски.
 /// </summary>
 public sealed record KanbanQuery(
     string? Search = null,
@@ -15,7 +18,11 @@ public sealed record KanbanQuery(
     bool Unread = false,
     string? Reason = null,
     Guid? DepartmentId = null,
-    string? View = null);
+    string? View = null,
+    string? Section = null,
+    string? Region = null,
+    string? District = null,
+    string? Status = null);
 
 public sealed record KanbanInterviewBadge(DateTimeOffset? StartsAt, string Status, string Confirmation, string? Format);
 
@@ -50,7 +57,16 @@ public sealed record KanbanCard(
     bool NeedsHr,
     IReadOnlyList<string> Moves,
     DateTimeOffset? AvatarAt = null,
-    string? City = null);
+    string? City = null,
+    string? AiState = null,
+    IReadOnlyList<string>? Districts = null,
+    int Round = 1,
+    bool DecisionPending = false,
+    string? RejectedFrom = null,
+    DateTimeOffset? ClosedAt = null);
+
+/// <summary>Раздел колонки «Кандидаты» со счётчиком (с учётом остальных фильтров).</summary>
+public sealed record KanbanSectionView(string Key, string Title, int Total);
 
 public sealed record KanbanColumnView(string Key, string Title, int Total, IReadOnlyList<KanbanCard> Cards);
 
@@ -67,7 +83,10 @@ public sealed record KanbanBoardView(
     IReadOnlyList<RecruitmentOption> Recruiters,
     IReadOnlyList<RecruitmentOption> Departments,
     IReadOnlyList<KanbanOption> Sources,
-    IReadOnlyList<RejectReasonOption> Reasons);
+    IReadOnlyList<RejectReasonOption> Reasons,
+    IReadOnlyList<KanbanSectionView>? Sections = null,
+    IReadOnlyList<string>? Regions = null,
+    IReadOnlyList<string>? Districts = null);
 
 /// <summary>Перенос карточки: колонка, этап, который видел сотрудник (другой — кто-то успел раньше: 409), причина отказа и комментарий.</summary>
 public sealed record KanbanMoveInput(string Column, string? ExpectedStage, string? Reason, string? Comment);
@@ -87,14 +106,18 @@ public sealed record KanbanCommentInput(string Text);
 
 public sealed record KanbanOfferInput(string Position, decimal? Salary, string? Currency, string? Conditions, DateOnly? ExpiresOn, bool SendMessage, string? Message);
 
-/// <summary>Ответ на оффер: Accepted, Declined, Negotiation. Принят — стажировка (даты, руководитель) или сразу «Закрыто» по настройке.</summary>
+/// <summary>Ответ на оффер: Accepted, Declined, Negotiation. Принят — стажировка (даты, руководитель) или сразу «Принят» по настройке.</summary>
 public sealed record KanbanOfferResponseInput(string Status, string? Note, DateOnly? StartOn, DateOnly? EndOn, Guid? SupervisorId);
 
 public sealed record KanbanInternshipInput(DateOnly StartOn, DateOnly? EndOn, Guid? SupervisorId, string? Comment);
 
 public sealed record KanbanInternshipResultInput(bool Passed, int? Score, string? Result, string? SupervisorComment);
 
-public sealed record KanbanSettingsInput(bool Automation, bool InternshipAfterOffer);
+/// <summary>Настройки доски: автопереходы, стажировка после оффера; ссылка на обучающие материалы и текст сообщения стажёру (null — не менять).</summary>
+public sealed record KanbanSettingsInput(bool Automation, bool InternshipAfterOffer, string? TrainingUrl = null, string? TrainingMessage = null);
+
+/// <summary>Настройки доски для формы.</summary>
+public sealed record KanbanSettingsView(bool Automation, bool InternshipAfterOffer, string? TrainingUrl, string? TrainingMessage);
 
 public sealed record KanbanContact(string Kind, string Value, bool Verified);
 
@@ -114,7 +137,7 @@ public sealed record KanbanInternshipView(Guid Id, DateOnly StartOn, DateOnly? E
     string? Result, string? SupervisorComment, DateTimeOffset? CompletedAt);
 
 /// <summary>Диалог кандидата для вкладки «Переписка»: id (переписка — через API диалогов HR), режим, кто держит.</summary>
-public sealed record KanbanDialogView(Guid Id, string Mode, bool Held, string? HeldBy, DateTimeOffset? LastAt, int Unread);
+public sealed record KanbanDialogView(Guid Id, string Mode, bool Held, string? HeldBy, DateTimeOffset? LastAt, int Unread, AiControlView? Control = null);
 
 public sealed record KanbanCardDetail(
     KanbanCard Card,
@@ -139,7 +162,9 @@ public sealed record KanbanCardDetail(
     IReadOnlyList<KanbanInternshipView> Internships,
     bool CanManage,
     bool CanOffer,
-    bool Consent);
+    bool Consent,
+    IReadOnlyList<string>? VacancyDistricts = null,
+    TrainingDeliveryView? Training = null);
 
 public sealed record KanbanCommentView(Guid Id, Guid AuthorId, string Author, string Text, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt, int Edits, bool Deleted,
     bool CanEdit);
@@ -155,7 +180,7 @@ public sealed record KanbanUnsortedVacancyInput(Guid VacancyId);
 
 public sealed record KanbanUnsortedLinkInput(Guid CandidateId);
 
-/// <summary>Показатели: счётчики колонок, конверсии и сроки за период, источники, HR, AI.</summary>
+/// <summary>Показатели: счётчики колонок, конверсии и сроки за период, источники, HR, AI; Active — в работе (без «Принят» и «Отказ»).</summary>
 public sealed record KanbanKpiView(
     IReadOnlyDictionary<string, int> Columns,
     int Total,
@@ -172,7 +197,8 @@ public sealed record KanbanKpiView(
     decimal? DaysToCloseVacancy,
     IReadOnlyList<KanbanSourceKpi> Sources,
     IReadOnlyList<KanbanRecruiterKpi> Recruiters,
-    KanbanAiKpi Ai);
+    KanbanAiKpi Ai,
+    int Active = 0);
 
 public sealed record KanbanSourceKpi(string Source, int Received, int Interviews, int Hired);
 

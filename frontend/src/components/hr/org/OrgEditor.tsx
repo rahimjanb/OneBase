@@ -43,11 +43,14 @@ type Form = {
   positions: string;
   filled: string;
   vacancies: string;
+  svrPlan: string;
+  svrFilled: string;
 };
 
 /**
  * «Добавить ставку» и правка узла (только HR): руководитель, вид, роль, кто на ставке (вручную или сотрудник HR из Verifix), территория,
- * свои ставки / занято / вакансии, цвет роли. Проверяет сервер (занято ≤ ставок, без циклов подчинения); удалить — только без подчинённых.
+ * свои ставки / занято / вакансии, у региона — план и факт СВР, цвет роли. Проверяет сервер (занято ≤ ставок, без циклов подчинения);
+ * удалить — только без подчинённых.
  */
 export function OrgEditor({
   state,
@@ -79,8 +82,24 @@ export function OrgEditor({
           positions: String(node.own.positions),
           filled: String(node.own.filled),
           vacancies: String(node.own.vacancies),
+          svrPlan: String(node.kind === "region" ? node.svr.plan : 1),
+          svrFilled: String(node.kind === "region" ? node.svr.filled : node.personName ? 1 : 0),
         }
-      : { parentId: parent?.id ?? "", kind: childKind(parent), title: "", tag: "", personName: "", employeeId: null, meta: "", tone: "", positions: "1", filled: "0", vacancies: "0" },
+      : {
+          parentId: parent?.id ?? "",
+          kind: childKind(parent),
+          title: "",
+          tag: "",
+          personName: "",
+          employeeId: null,
+          meta: "",
+          tone: "",
+          positions: "1",
+          filled: "0",
+          vacancies: "0",
+          svrPlan: "1",
+          svrFilled: "0",
+        },
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +131,9 @@ export function OrgEditor({
         sortOrder: null,
         departmentId: node?.departmentId ?? null,
         employeeId: form.employeeId,
+        // СВР — только у региона; у остальных видов сервер ставит 0.
+        svrPlan: region ? Number(form.svrPlan || 0) : null,
+        svrFilled: region ? Number(form.svrFilled || 0) : null,
       };
       const saved =
         state.mode === "edit"
@@ -223,7 +245,7 @@ export function OrgEditor({
         </div>
 
         <fieldset className="rounded-xl border border-line p-3">
-          <legend className="px-1 text-[12.5px] font-medium text-ink-2">{t("Свои ставки узла")}</legend>
+          <legend className="px-1 text-[12.5px] font-medium text-ink-2">{region ? t("Ставки ТП региона") : t("Свои ставки узла")}</legend>
           <div className="grid grid-cols-3 gap-2.5">
             {(
               [
@@ -242,6 +264,28 @@ export function OrgEditor({
             {t("Без подчинённых: у PM — его собственная ставка, у региона — ставки региона. Итоги уровней считаются сами. Вакансии — открытые вакансии из HR, не «ставок − занято».")}
           </p>
         </fieldset>
+
+        {region && (
+          <fieldset className="rounded-xl border border-line p-3">
+            <legend className="px-1 text-[12.5px] font-medium text-ink-2">{t("СВР региона")}</legend>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  ["svrPlan", t("СВР по плану")],
+                  ["svrFilled", t("СВР по факту")],
+                ] as const
+              ).map(([k, l]) => (
+                <label key={k}>
+                  <span className={label}>{l}</span>
+                  <input type="number" min={0} max={999} inputMode="numeric" value={form[k]} onChange={(e) => set(k, e.target.value)} className={`${input} tabular-nums`} />
+                </label>
+              ))}
+            </div>
+            <p className="mt-2 text-[12px] leading-snug text-ink-3">
+              {t("Факт ТП и СВР вводят и региональные менеджеры — в «Численности по регионам».")}
+            </p>
+          </fieldset>
+        )}
 
         {error && <p className="rounded-lg bg-bad-soft px-3 py-2 text-[13px] text-bad">{error}</p>}
 

@@ -50,6 +50,11 @@ internal static class RecruitmentModel
             e.Property(x => x.Conditions).HasMaxLength(4000);
             e.Property(x => x.SalaryFrom).HasPrecision(18, 2);
             e.Property(x => x.SalaryTo).HasPrecision(18, 2);
+            e.Property(x => x.SalaryFixed).HasPrecision(18, 2);
+            e.Property(x => x.SalaryVariableMax).HasPrecision(18, 2);
+            e.Property(x => x.SalaryVariableNote).HasMaxLength(1000);
+            e.Property(x => x.Districts).HasDefaultValueSql("'{}'::text[]");
+            e.Property(x => x.TrainingUrl).HasMaxLength(500);
             e.Property(x => x.City).HasMaxLength(100);
             e.Property(x => x.EmploymentType).HasMaxLength(16);
             e.Property(x => x.HhVacancyId).HasMaxLength(50);
@@ -82,6 +87,7 @@ internal static class RecruitmentModel
             e.ToTable("Candidates", Schema);
             e.Property(x => x.FullName).HasMaxLength(200);
             e.Property(x => x.City).HasMaxLength(100);
+            e.Property(x => x.District).HasMaxLength(100);
             e.Property(x => x.Language).HasMaxLength(8);
             e.Property(x => x.PreferredScript).HasMaxLength(4);
             e.Property(x => x.LastDetectedLanguage).HasMaxLength(8);
@@ -99,6 +105,8 @@ internal static class RecruitmentModel
             e.Property(x => x.DialogResume).HasColumnType("jsonb");
             e.HasIndex(x => x.LastActivityAt);
             e.HasIndex(x => x.RetentionFrom);
+            // «Сохранённые» в «Открытых резюме» — только отмеченные (частичный индекс).
+            e.HasIndex(x => x.SavedAt).HasFilter("\"SavedAt\" IS NOT NULL");
         });
 
         b.Entity<CandidateSkill>(e =>
@@ -228,6 +236,18 @@ internal static class RecruitmentModel
             e.Property(x => x.ResponseNote).HasMaxLength(1000);
             e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.ApplicationId, x.SentAt });
+        });
+
+        b.Entity<CandidateTrainingDelivery>(e =>
+        {
+            e.ToTable("TrainingDeliveries", Schema);
+            e.Property(x => x.Url).HasMaxLength(500);
+            e.Property(x => x.Status).HasMaxLength(16);
+            e.Property(x => x.Channel).HasMaxLength(16);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.ApplicationId).IsUnique();
+            e.HasIndex(x => x.Status);
         });
 
         b.Entity<CandidateInternship>(e =>
@@ -742,6 +762,8 @@ internal static class RecruitmentModel
             e.Property(x => x.AssistantName).HasMaxLength(200);
             e.Property(x => x.OfficeAddress).HasMaxLength(300);
             e.Property(x => x.OfficeMapUrl).HasMaxLength(500);
+            e.Property(x => x.TrainingUrl).HasMaxLength(500);
+            e.Property(x => x.TrainingMessage).HasMaxLength(2000);
             e.Property(x => x.InterviewDays).HasMaxLength(20);
             e.Property(x => x.InterviewSlotMinutes).HasDefaultValue(45);
             e.Property(x => x.InterviewDays).HasDefaultValue("1,2,3,4,5,6");

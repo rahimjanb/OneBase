@@ -164,7 +164,7 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
 
     /// <summary>
     /// Ответ сотрудника из OneBase — через очередь исходящих HR (пауза и лимит номера). Сотрудник взял диалог на себя: AI в диалоге
-    /// выключается (вернуть — «Вернуть AI»). Повтор того же нажатия (clientKey) второго сообщения не даёт.
+    /// выключается и сам не возвращается (вернуть — «Передать AI»). Повтор того же нажатия (clientKey) второго сообщения не даёт.
     /// </summary>
     public Task<HrConversation> SendAsync(RecruitmentContext ctx, Guid id, SendInput input, CancellationToken ct) => SendAsync(ctx, id, input, null, ct);
 
@@ -176,10 +176,8 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
         await delivery.SupersedeAsync(c.Id, "Ответил сотрудник HR", ct); // неотправленный ответ AI больше не нужен
         await outbox.EnqueueAsync(new OutboxRequest(c.AccountId, c.PeerId, c.Id, TelegramDepartments.Hr, "manual", input.Text ?? string.Empty,
             $"manual:{input.ClientKey:N}", "user", ctx.UserId, File: file), ct);
-        if (c.Mode == TelegramConversationMode.Ai)
-        {
-            await conversations.SetModeAsync(c.AccountId, c.PeerId, TelegramConversationMode.Manual, ctx.UserId, ct);
-        }
+        // Рекрутер написал сам — AI-рекрутер замолкает в этом диалоге до «Передать AI» (и после передачи AI → HR тоже: час без ответа его уже не вернёт).
+        await conversations.SetModeAsync(c.AccountId, c.PeerId, TelegramConversationMode.Manual, ctx.UserId, ct, TelegramConversationModeReasons.HrMessage);
 
         // «Нужен HR» → «HR ведёт»: человек ответил — то, что ждало его по диалогу, решено.
         await exceptions.ResolveConversationAsync(c.Id, ctx.UserId, "HR ответил кандидату в диалоге", ct);
@@ -263,9 +261,25 @@ public sealed class RecruitmentTelegramService(IAppDbContext db, TelegramOutbox 
             lines.Add($"Зарплата: {(f != null && t != null ? $"{f} – {t}" : f != null ? $"от {f}" : $"до {t}")} сум");
         }
 
+        if (v.SalaryFixed is { } fix)
+        {
+            lines.Add($"Фиксированная часть (оклад): {fix.ToString("#,0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))} сум");
+        }
+
+        if (v.SalaryVariableMax is not null || !string.IsNullOrWhiteSpace(v.SalaryVariableNote))
+        {
+            var upTo = v.SalaryVariableMax is { } vm ? $"до {vm.ToString("#,0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))} сум" : null;
+            lines.Add("Переменная часть (KPI, бонусы): " + string.Join(" — ", new[] { upTo, v.SalaryVariableNote?.Trim() }.Where(x => !string.IsNullOrEmpty(x))));
+        }
+
         if (!string.IsNullOrWhiteSpace(v.City))
         {
             lines.Add($"Город: {v.City}");
+        }
+
+        if (v.Districts.Count > 0)
+        {
+            lines.Add($"Районы работы: {string.Join(", ", v.Districts)}");
         }
 
         if (!string.IsNullOrWhiteSpace(v.Conditions))

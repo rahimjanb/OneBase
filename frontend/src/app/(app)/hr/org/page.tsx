@@ -4,7 +4,8 @@ import { PageBody } from "@/components/shell/PageHeader";
 import { getLang, getT } from "@/i18n/server";
 import { formatDate, localeOf } from "@/i18n/core";
 import type { OrgTree } from "@/lib/hr-org";
-import { apiGet } from "@/lib/server-api";
+import { apiGet, apiSession } from "@/lib/server-api";
+import type { Me } from "@/lib/users";
 
 export async function generateMetadata() {
   const t = await getT();
@@ -17,6 +18,8 @@ export async function generateMetadata() {
  */
 export default async function HrOrgPage() {
   const tree = await apiGet<OrgTree>("/api/hr/org", "/hr/org");
+  // «Численность по регионам» — HR и РМ своих регионов (признак из /api/auth/me; тот же ответ, что у layout, — без второго запроса).
+  const me = await apiSession<Me>("/api/auth/me");
   const t = await getT();
   const locale = localeOf(await getLang());
   const now = new Date();
@@ -25,7 +28,7 @@ export default async function HrOrgPage() {
     <>
       <HrHeader title="Оргструктура" subtitle={t("Управляющая команда и коммерческий блок · штатное расписание на {month}", { month })} />
       <PageBody>
-        <OrgStructure initial={tree} />
+        <OrgStructure initial={tree} headcount={!!me?.hrHeadcount} />
       </PageBody>
     </>
   );

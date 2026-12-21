@@ -323,8 +323,10 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
     /// Принять резюме из выдачи поиска по вакансии: человек (по владельцу резюме HH) — найти или завести; резюме — найти или добавить, обновить
     /// при изменении (полное не заменяется кратким); соответствие вакансии — одно на человека (резюме — последнее найденное по этой вакансии).
     /// Уже в общей базе по тому же резюме HH — ссылка на кандидата; по резюме действует запрет связи — пометка. Всё — в истории.
+    /// vacancyId = null — ручной поиск HR в «Открытых резюме» без вакансии: человек и резюме заводятся, соответствия нет (MatchId = Guid.Empty);
+    /// actorId — кто искал (в истории).
     /// </summary>
-    public async Task<HhUpsertResult> UpsertFoundAsync(HhResumeData data, Guid vacancyId, Guid? runId, int rank, CancellationToken ct)
+    public async Task<HhUpsertResult> UpsertFoundAsync(HhResumeData data, Guid? vacancyId, Guid? runId, int rank, CancellationToken ct, Guid? actorId = null)
     {
         if (string.IsNullOrWhiteSpace(data.Id))
         {
@@ -393,24 +395,29 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         var hashes = resumeIds.Distinct().Select(id => ContactKeys.Hash("source:hh", id)).ToList();
         prospect.DoNotContact = await db.ContactSuppressions.AsNoTracking().AnyAsync(s => s.LiftedAt == null && hashes.Contains(s.ValueHash), ct);
 
-        // Соответствие вакансии.
-        var match = await db.HhMatches.FirstOrDefaultAsync(m => m.ProspectId == prospect.Id && m.VacancyId == vacancyId, ct);
-        var newMatch = match is null;
-        if (match is null)
+        // Соответствие вакансии (ручной поиск без вакансии — без соответствия).
+        HhMatch? match = null;
+        var newMatch = false;
+        if (vacancyId is { } vid)
         {
-            match = new HhMatch { ProspectId = prospect.Id, ResumeRowId = resume.Id, VacancyId = vacancyId, FirstFoundAt = now, FoundInRunId = runId };
-            db.HhMatches.Add(match);
-        }
-        else if (match.ResumeRowId != resume.Id)
-        {
-            match.ResumeRowId = resume.Id;
-            changed = true;
-        }
+            match = await db.HhMatches.FirstOrDefaultAsync(m => m.ProspectId == prospect.Id && m.VacancyId == vid, ct);
+            newMatch = match is null;
+            if (match is null)
+            {
+                match = new HhMatch { ProspectId = prospect.Id, ResumeRowId = resume.Id, VacancyId = vid, FirstFoundAt = now, FoundInRunId = runId };
+                db.HhMatches.Add(match);
+            }
+            else if (match.ResumeRowId != resume.Id)
+            {
+                match.ResumeRowId = resume.Id;
+                changed = true;
+            }
 
-        (match.LastSeenAt, match.SearchRank) = (now, rank);
-        if (changed && match.AnalysisStatus != HhAnalysisStatus.Pending && match.AnalyzedHash is not null)
-        {
-            match.AnalysisStatus = HhAnalysisStatus.Pending; // резюме изменилось — оценку пересчитать
+            (match.LastSeenAt, match.SearchRank) = (now, rank);
+            if (changed && match.AnalysisStatus != HhAnalysisStatus.Pending && match.AnalyzedHash is not null)
+            {
+                match.AnalysisStatus = HhAnalysisStatus.Pending; // резюме изменилось — оценку пересчитать
+            }
         }
 
         await db.SaveChangesAsync(ct);
@@ -418,17 +425,18 @@ public sealed class HhSearchStore(OneBaseDbContext db, IDataProtectionProvider p
         var kind = newProspect ? "found" : newMatch ? "found" : anotherResume ? "resume_added" : changed ? "resume_updated" : null;
         if (kind is not null)
         {
-            Event(prospect.Id, kind, null, vacancyId, match.Id, kind switch
+            Event(prospect.Id, kind, actorId, vacancyId, match?.Id, kind switch
             {
                 "resume_added" => "Найдено ещё одно резюме этого человека — карточка та же.",
                 "resume_updated" => "Резюме на HH обновилось — оценка будет пересчитана.",
+                _ when actorId is not null => "Найден поиском HR в «Открытых резюме».",
                 _ => null,
-            }, new { resumeId = data.Id, rank, runId });
+            }, new { resumeId = data.Id, rank, runId, manual = actorId is not null });
             await db.SaveChangesAsync(ct);
         }
 
-        return new HhUpsertResult(prospect.Id, resume.Id, match.Id, newProspect, newMatch, changed && !newProspect, anotherResume, prospect.CandidateId is not null,
-            prospect.DoNotContact);
+        return new HhUpsertResult(prospect.Id, resume.Id, match?.Id ?? Guid.Empty, newProspect, newMatch, changed && !newProspect, anotherResume,
+            prospect.CandidateId is not null, prospect.DoNotContact);
     }
 
     /// <summary>Модель в истории оценок для пересчёта по новым весам (без вызова AI).</summary>

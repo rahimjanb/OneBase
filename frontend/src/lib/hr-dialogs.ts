@@ -89,7 +89,12 @@ export type Dialog = {
   candidate: DialogCandidate | null;
   templates: { key: string; label: string; text: string }[];
   canManage: boolean;
+  /** Кто ведёт диалог: «AI активен», «Рекрутер ведёт диалог», «AI на паузе» — почему, кто и когда переключил. */
+  control?: { state: "ai" | "recruiter" | "paused"; title: string; detail: string | null; since: string | null; by: string | null; returnsByItself: boolean } | null;
 };
+
+/** Переключение AI ↔ рекрутер в истории диалога. */
+export type DialogModeChange = { at: string; from: string; to: string; reason: string; title: string; by: string | null; note: string | null };
 
 const tg = "hr/recruitment/telegram";
 const post = (body?: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body ?? {}) });
@@ -100,6 +105,7 @@ export const dialogsApi = {
   get: (id: string) => bff<Dialog>(`${tg}/dialogs/${id}`),
   send: (id: string, text: string, clientKey: string) => bff<unknown>(`${tg}/conversations/${id}/messages`, post({ text, clientKey })),
   mode: (id: string, mode: "Ai" | "Manual") => bff<unknown>(`${tg}/conversations/${id}/mode`, { method: "PUT", body: JSON.stringify({ mode }) }),
+  modes: (id: string) => bff<DialogModeChange[]>(`${tg}/dialogs/${id}/modes`),
   retry: (id: string, outgoingId: string) => bff<Dialog>(`${tg}/dialogs/${id}/retry/${outgoingId}`, post()),
   draft: (id: string) => bff<{ text: string }>(`${tg}/dialogs/${id}/draft`, post()),
   askAdmin: () => bff<{ notified: number }>(`${tg}/dialogs/ask-admin`, post()),

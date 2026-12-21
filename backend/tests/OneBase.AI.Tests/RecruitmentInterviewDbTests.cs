@@ -406,7 +406,7 @@ public class RecruitmentInterviewDbTests(DataManagerDb fixture) : IClassFixture<
         // 30. Уведомление о записи «взято и сервер упал» — после аренды задание выполняется, уведомления доходят один раз.
         await interviews.BookAsync(app.Id, Local(16, 10), null, null, null, default);
         var job = Assert.Single(await queue.ClaimAsync(RecruitmentQueues.Notifications, 5, default));
-        await db.RecruitmentJobs.Where(j => j.Id == job.Id).ExecuteUpdateAsync(u => u.SetProperty(j => j.LockedUntil, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        await db.RecruitmentJobs.Where(j => j.Id == job.Id).ExecuteUpdateAsync(u => u.SetProperty(j => j.LockedUntil, fixture.Clock.GetUtcNow().AddMinutes(-1)));
         await _hr.DrainAsync();
         Assert.Equal(1, await db.UserNotifications.CountAsync(n => n.RecipientId == fixture.ViewerId));
         var done = await db.RecruitmentJobs.AsNoTracking().SingleAsync(j => j.Id == job.Id);

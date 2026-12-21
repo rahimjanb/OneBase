@@ -248,6 +248,7 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Telegram.TelegramCampaignAttachment> TelegramCampaignAttachments { get; }
     DbSet<OneBase.Domain.Telegram.TelegramAccountDepartment> TelegramAccountDepartments { get; }
     DbSet<OneBase.Domain.Telegram.TelegramConversation> TelegramConversations { get; }
+    DbSet<OneBase.Domain.Telegram.TelegramConversationModeChange> TelegramConversationModeChanges { get; }
 
     // Автоотчёты в Telegram: настройки, расписания, получатели, журнал отправок.
     DbSet<OneBase.Domain.Telegram.TelegramReportSettings> TelegramReportSettings { get; }
@@ -293,6 +294,7 @@ public interface IAppDbContext
     DbSet<OneBase.Domain.Recruitment.ApplicationComment> ApplicationComments { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateOffer> CandidateOffers { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateInternship> CandidateInternships { get; }
+    DbSet<OneBase.Domain.Recruitment.CandidateTrainingDelivery> CandidateTrainingDeliveries { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateFact> CandidateFacts { get; }
     DbSet<OneBase.Domain.Recruitment.RecruiterDialogState> RecruiterDialogStates { get; }
     DbSet<OneBase.Domain.Recruitment.CandidateVoiceMessage> CandidateVoiceMessages { get; }

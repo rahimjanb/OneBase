@@ -5,8 +5,13 @@ import type { T } from "../i18n/core.ts";
 export type OrgKind = "director" | "head" | "pm" | "region" | "role" | "group";
 export type OrgTone = "accent" | "success" | "warning" | "violet";
 export type OrgStaffing = { positions: number; filled: number; vacancies: number };
+/** СВР регионов: план и факт (факт вводят РМ региона и HR — «Численность по регионам»). */
+export type OrgSvr = { plan: number; filled: number };
 
-/** Узел дерева: own — свои ставки узла, total — свои + все подчинённые (считает сервер). */
+/**
+ * Узел дерева: own — свои ставки узла, total — свои + все подчинённые (считает сервер). У региона ставки — это ТП; svr — план и факт СВР
+ * региона (у остальных — 0), svrTotal — с подчинёнными; factUpdatedAt — когда последний раз вводили факт численности.
+ */
 export type OrgNode = {
   id: string;
   parentId: string | null;
@@ -27,6 +32,9 @@ export type OrgNode = {
   employeeId: string | null;
   updatedAt: string | null;
   children: OrgNode[];
+  svr: OrgSvr;
+  svrTotal: OrgSvr;
+  factUpdatedAt: string | null;
 };
 
 export type OrgTree = {
@@ -36,6 +44,7 @@ export type OrgTree = {
   regionsWithoutSvr: number;
   updatedAt: string | null;
   canEdit: boolean;
+  svrTotals: OrgSvr;
 };
 
 export type OrgFilter = "all" | "vacancies" | "nosvr" | "ops";

@@ -80,6 +80,29 @@ public static class KanbanAutomation
         return true;
     }
 
+    /// <summary>
+    /// Приглашение на собеседование отправлено: из «Кандидатов» — в «Собеседование 1»; первое уже прошло (заявка ждёт решения или стоит в
+    /// «Собеседовании 1» с проведённым собеседованием) — в «Собеседование 2». true — этап сменился.
+    /// </summary>
+    public static async Task<bool> InvitedAsync(IAppDbContext db, CandidateApplication application, string comment, string source, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (application.Stage is ApplicationStage.New or ApplicationStage.Screening)
+        {
+            return await TryMoveAsync(db, application, ApplicationStage.Interview, [ApplicationStage.New, ApplicationStage.Screening], comment, source, now, ct);
+        }
+
+        if (application.Stage is ApplicationStage.Decision
+            || application.Stage is ApplicationStage.Interview
+            && await db.Interviews.AnyAsync(i => i.ApplicationId == application.Id && i.Status == InterviewStatus.Completed, ct))
+        {
+            return await TryMoveAsync(db, application, ApplicationStage.Interview2, [ApplicationStage.Interview, ApplicationStage.Decision],
+                comment + " (второе собеседование)", source, now, ct);
+        }
+
+        return false;
+    }
+
     /// <summary>Ответственный заявки: назначенный HR, иначе рекрутер вакансии.</summary>
     public static async Task<Guid?> OwnerAsync(IAppDbContext db, Guid applicationId, CancellationToken ct) =>
         await db.CandidateApplications.AsNoTracking().Where(a => a.Id == applicationId)

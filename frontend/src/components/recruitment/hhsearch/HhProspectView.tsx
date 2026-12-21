@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  Ban, CheckCircle2, ChevronDown, CircleHelp, Download, EyeOff, FileText, Loader2, Lock, Mail, Phone, RotateCcw, Sparkles, ThumbsUp, UserPlus, UserRound,
-  XCircle,
+  Ban, CheckCircle2, ChevronDown, CircleHelp, Download, EyeOff, FileText, Loader2, Lock, Mail, Phone, PhoneCall, RotateCcw, Sparkles, ThumbsUp, UserPlus,
+  UserRound, XCircle,
 } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { ErrorText, textarea, useAction } from "@/components/recruitment/ui";
@@ -37,6 +37,9 @@ import { experienceLong, languageParts, monthsBetween, monthYearLong, placeLine,
 import { day, when } from "@/lib/recruitment";
 import { IndustryAnalysis, MatchSummary } from "./MatchAnalysis";
 import { jobStatusLabel } from "@/lib/hh-freshness";
+import { primaryCallNotice, primaryCallVacancy } from "@/lib/open-resumes";
+import { openResumesApi } from "@/lib/open-resumes-api";
+import { stageLabel } from "@/lib/recruitment";
 import { Breakdown, Bullets, CategoryPill, Fact, FreshnessPills, MatchRing, Pill, toneSoftOf } from "./parts";
 
 /** Разделы под резюме; старые ссылки «?tab=…» открывают и прокручивают к нужному. */
@@ -58,6 +61,8 @@ export function HhProspectView({ id }: { id: string }) {
   const [confirmFull, setConfirmFull] = useState(false);
   const [quote, setQuote] = useState<ContactQuote | null>(null);
   const [confirmCheck, setConfirmCheck] = useState(false);
+  // «Первичный звонок пройден»: выбранная вакансия (null — окно закрыто).
+  const [primaryCall, setPrimaryCall] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "bad"; text: string } | null>(null);
   const [section] = useState(() => SECTION_OF_TAB[params.get("tab") ?? ""] ?? null);
   const { busy, error, run } = useAction();
@@ -122,6 +127,18 @@ export function HhProspectView({ id }: { id: string }) {
     });
   };
 
+  const recordPrimaryCall = () => {
+    const vacancyId = primaryCall;
+    if (!vacancyId) return;
+    setPrimaryCall(null);
+    run("primary", async () => {
+      const res = await openResumesApi.primaryCall(id, vacancyId);
+      const vars = { vacancy: res.vacancyTitle, stage: t(stageLabel[res.stage] ?? res.stage) };
+      setNotice({ tone: res.alreadyRecorded ? "warn" : "ok", text: primaryCallNotice(res).map((x) => t(x, vars)).join(" ") });
+      setV(await hhSearchApi.prospect(id));
+    });
+  };
+
   return (
     <div className="space-y-4">
       <ResumeHeader v={v} entry={entry}>
@@ -147,6 +164,14 @@ export function HhProspectView({ id }: { id: string }) {
                 })}>
                 {busy === "base" ? <Loader2 className="size-4 animate-spin" /> : <UserPlus className="size-4" />}
                 <span className="truncate">{match ? t("В базу OneBase и к этой вакансии") : t("Добавить в базу OneBase")}</span>
+              </button>
+            )}
+            {v.canManage && (
+              <button type="button" className={`${button} w-full`} disabled={!!busy || v.doNotContact || v.openVacancies.length === 0}
+                title={v.doNotContact ? t("По этому человеку действует запрет связи") : v.openVacancies.length === 0 ? t("Нет открытых вакансий") : undefined}
+                onClick={() => setPrimaryCall(primaryCallVacancy(match?.vacancyId, v.openVacancies))}>
+                {busy === "primary" ? <Loader2 className="size-4 animate-spin" /> : <PhoneCall className="size-4" />}
+                <span className="truncate">{t("Первичный звонок пройден")}</span>
               </button>
             )}
             {v.canManage && match && match.review !== "Added" && (
@@ -293,6 +318,26 @@ export function HhProspectView({ id }: { id: string }) {
             <p className="mt-2 text-[13px] text-warn">{t("Соискатель скрыл часть данных: {x} — их HH не покажет.", { x: quote.partlyHidden.join(", ") })}</p>
           )}
           {!quote.canOpen && quote.blocked && <p className="mt-2 font-medium text-bad">{quote.blocked}</p>}
+        </Confirm>
+      )}
+
+      {primaryCall !== null && (
+        <Confirm title="Первичный звонок пройден?" confirmLabel="Отметить звонок" onCancel={() => setPrimaryCall(null)} onConfirm={recordPrimaryCall}>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-ink-3">{t("Вакансия, по которой был звонок")}</span>
+            <select className={field} value={primaryCall} onChange={(e) => setPrimaryCall(e.target.value)}>
+              <option value="" disabled>{t("Выберите вакансию")}</option>
+              {v.openVacancies.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.code} · {o.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="mt-3">
+            {t("Кандидат попадёт в подбор: если его нет в базе OneBase — добавим; появится отклик на вакансию с источником HeadHunter на этапе «Новые» (Kanban «Кандидаты → HeadHunter»). Открытый отклик не дублируется — звонок запишется в историю.")}
+          </p>
+          {!primaryCall && <p className="mt-2 text-[13px] text-warn">{t("Выберите вакансию, на которую кандидат прошёл первичный звонок.")}</p>}
         </Confirm>
       )}
 

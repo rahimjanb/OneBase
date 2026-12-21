@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Ban, Briefcase, CalendarCheck, ChartColumn, Columns3, Megaphone, ScanSearch, SearchCheck, Send, Settings, Users, type LucideIcon } from "lucide-react";
+import { Ban, Briefcase, CalendarCheck, ChartColumn, Columns3, FileSearch, Megaphone, ScanSearch, SearchCheck, Send, Settings, Users, type LucideIcon } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { recruitmentApi } from "@/lib/recruitment";
 import { navBadge, navCaption, type NavCaption, type NavCounters, type NavKey } from "@/lib/recruitment-view";
@@ -21,6 +21,7 @@ const SECTIONS: { key: NavKey; href: string; label: string; mobile?: string; ico
   { key: "kanban", href: "/hr/recruitment/kanban", label: "Kanban", icon: Columns3, tone: "ok" },
   { key: "vacancies", href: "/hr/recruitment", label: "Вакансии", icon: Briefcase, tone: "accent" },
   { key: "candidates", href: "/hr/recruitment/candidates", label: "Кандидаты", icon: Users, tone: "violet" },
+  { key: "resumes", href: "/hr/recruitment/resumes", label: "Открытые резюме", mobile: "Резюме", icon: FileSearch, tone: "warn" },
   { key: "screening", href: "/hr/recruitment/screening", label: "AI-скрининг", mobile: "Скрининг", icon: ScanSearch, tone: "ok" },
   { key: "hhsearch", href: "/hr/recruitment/hh-search", label: "HeadHunter AI Search", mobile: "Поиск HH", icon: SearchCheck, tone: "violet" },
   { key: "telegram", href: "/hr/recruitment/telegram", label: "Диалоги Telegram", mobile: "Telegram", icon: Send, tone: "accent" },

@@ -6,15 +6,17 @@ import { QualificationCard } from "./QualificationCard";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BadgeCheck, Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
+import { BadgeCheck, Download, Loader2, Plus, Star, Trash2, Upload } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
 import { AiInterviewTab } from "@/components/recruitment/AiInterview";
+import { CandidateComment } from "@/components/recruitment/CandidateComment";
 import { PageTabs } from "@/components/recruitment/AiQuestions";
 import { ContactControlCard } from "@/components/recruitment/ContactControl";
 import { CandidateDocuments } from "@/components/recruitment/Documents";
 import { CandidateExtras } from "@/components/recruitment/Flow";
 import { Badge, Card, ErrorText, Label, textarea, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
+import { openResumesApi, type SavedView } from "@/lib/open-resumes-api";
 import {
   closeReasonLabel,
   consentLabel,
@@ -40,6 +42,25 @@ import {
 } from "@/lib/recruitment";
 
 const KINDS: ContactKind[] = ["Phone", "Email", "TelegramUsername", "Telegram"];
+
+/** «Сохранить» / «Сохранён» в шапке карточки: та же отметка, что звёздочка в «Открытых резюме». */
+function SavedToggle({ card, onChange }: { card: CandidateCard; onChange: (v: SavedView) => void }) {
+  const t = useT();
+  const { busy, error, run } = useAction();
+  const saved = !!card.savedAt;
+  return (
+    <button
+      className={button}
+      disabled={!!busy}
+      aria-pressed={saved}
+      title={error ? t(error) : undefined}
+      onClick={() => run("saved", async () => onChange(await openResumesApi.setSaved(card.id, !saved)))}
+    >
+      {busy ? <Loader2 className="size-4 animate-spin" /> : <Star className={`size-4 ${saved ? "fill-current text-warn" : ""}`} />}
+      {t(saved ? "Сохранён" : "Сохранить")}
+    </button>
+  );
+}
 
 /** Отметка HR в AI-скрининге — в истории отклика. */
 const markLabel: Record<"None" | "Suitable" | "Recommended" | "Reserve", string> = {
@@ -90,6 +111,9 @@ function CandidateForm({ vacancies, vacancyId, onDone, onCancel }: { vacancies: 
       </Label>
       <Label label="Город">
         <input className={field} value={input.city ?? ""} onChange={(e) => set({ city: e.target.value || null })} maxLength={100} />
+      </Label>
+      <Label label="Район">
+        <input className={field} value={input.district ?? ""} onChange={(e) => set({ district: e.target.value || null })} maxLength={100} placeholder={t("Чиланзар, Юнусабад…")} />
       </Label>
       <div className="space-y-2 sm:col-span-2">
         {input.contacts.map((c, i) => (
@@ -156,7 +180,7 @@ function CandidateForm({ vacancies, vacancyId, onDone, onCancel }: { vacancies: 
           <option value="uz">{t("Узбекский")}</option>
         </select>
       </Label>
-      <Label label="Заметка" className="sm:col-span-2">
+      <Label label="Комментарий" hint="Видят все рекрутеры в карточке кандидата" className="sm:col-span-2">
         <textarea className={textarea} value={input.notes ?? ""} onChange={(e) => set({ notes: e.target.value || null })} maxLength={4000} />
       </Label>
       <div className="flex gap-2 sm:col-span-2">
@@ -266,9 +290,10 @@ export function CandidatesView({ ctx }: { ctx: RecruitmentContext }) {
                     <Link href={`/hr/recruitment/candidates/${c.id}`} className="font-medium text-ink hover:text-accent-strong">
                       {c.fullName}
                     </Link>
+                    {c.saved && <Star className="ml-1 inline size-3.5 fill-current align-[-2px] text-warn" aria-label={t("Сохранён")} />}
                     <div className="flex flex-wrap gap-1 text-xs text-ink-3">
                       {c.phone ?? "—"}
-                      {c.city && ` · ${c.city}`}
+                      {(c.place ?? c.city) && ` · ${c.place ?? c.city}`}
                       {c.openDuplicates > 0 && <Badge className="bg-bad-soft text-bad">{t("дубль?")}</Badge>}
                     </div>
                   </td>
@@ -315,7 +340,7 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
   const [c, setC] = useState<CandidateCard | null>(null);
   const [vacancies, setVacancies] = useState<VacancyRow[]>([]);
   const [editing, setEditing] = useState(false);
-  const [info, setInfo] = useState({ fullName: "", city: "", language: "", notes: "" });
+  const [info, setInfo] = useState({ fullName: "", city: "", district: "", language: "" });
   const [contact, setContact] = useState<{ kind: ContactKind; value: string }>({ kind: "Phone", value: "" });
   const [vacancyId, setVacancyId] = useState("");
   const [stageFor, setStageFor] = useState<{ id: string; stage: Stage; reason: string; comment: string } | null>(null);
@@ -355,7 +380,8 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
         title={c.fullName}
         actions={
           manage && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <SavedToggle card={c} onChange={(v) => setC({ ...c, savedAt: v.savedAt, savedBy: v.savedBy })} />
               {!editing && (
                 <button
                   className={button}
@@ -363,8 +389,8 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
                     setInfo({
                       fullName: c.fullName,
                       city: c.city ?? "",
+                      district: c.district ?? "",
                       language: c.languageInfo?.code && c.languageInfo.source !== "auto" ? c.languageInfo.code : "auto",
-                      notes: c.notes ?? "",
                     });
                     setEditing(true);
                   }}
@@ -396,7 +422,10 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
               <input className={field} value={info.fullName} onChange={(e) => setInfo({ ...info, fullName: e.target.value })} />
             </Label>
             <Label label="Город">
-              <input className={field} value={info.city} onChange={(e) => setInfo({ ...info, city: e.target.value })} />
+              <input className={field} value={info.city} onChange={(e) => setInfo({ ...info, city: e.target.value })} maxLength={100} />
+            </Label>
+            <Label label="Район">
+              <input className={field} value={info.district} onChange={(e) => setInfo({ ...info, district: e.target.value })} maxLength={100} placeholder={t("Чиланзар, Юнусабад…")} />
             </Label>
             <Label label="Язык переписки">
               <select className={field} value={info.language} onChange={(e) => setInfo({ ...info, language: e.target.value })}>
@@ -408,9 +437,6 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
                 ))}
               </select>
             </Label>
-            <Label label="Заметка" className="sm:col-span-3">
-              <textarea className={textarea} value={info.notes} onChange={(e) => setInfo({ ...info, notes: e.target.value })} />
-            </Label>
             <div className="flex gap-2 sm:col-span-3">
               <button
                 className={primary}
@@ -420,8 +446,10 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
                     const card = await recruitmentApi.updateCandidate(c.id, {
                       fullName: info.fullName,
                       city: info.city || null,
+                      district: info.district || null,
                       language: c.language,
-                      notes: info.notes || null,
+                      // Комментарий правится отдельно (блок «Комментарий» ниже) — здесь не меняется.
+                      notes: c.notes,
                       languageCode: info.language || "auto",
                     });
                     setEditing(false);
@@ -440,8 +468,8 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
           <div className="flex items-start gap-4">
           <Avatar id={c.id} name={c.fullName} size={56} src={avatarUrl(c.id, c.avatarAt)} />
           <dl className="grid flex-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
-            <dt className="text-ink-3">{t("Город")}</dt>
-            <dd>{c.city ?? "—"}</dd>
+            <dt className="text-ink-3">{t("Город и район")}</dt>
+            <dd>{c.place ?? c.city ?? "—"}</dd>
             <dt className="text-ink-3">{t("Язык переписки")}</dt>
             <dd>
               <CandidateLanguage info={c.languageInfo} />
@@ -454,15 +482,23 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
                 ? t("{date} — через {days} дн. после завершения подбора", { date: day(c.deleteAt), days: c.retentionDays })
                 : t("не удаляются, пока идёт подбор")}
             </dd>
-            {c.notes && (
+            {c.savedAt && (
               <>
-                <dt className="text-ink-3">{t("Заметка")}</dt>
-                <dd className="whitespace-pre-line">{c.notes}</dd>
+                <dt className="text-ink-3">{t("Сохранён")}</dt>
+                <dd>{c.savedBy ? t("{who}, {date}", { who: c.savedBy, date: when(c.savedAt) }) : when(c.savedAt)}</dd>
               </>
             )}
           </dl>
           </div>
         )}
+        <div className="mt-4 border-t border-line pt-3">
+          <CandidateComment
+            candidateId={c.id}
+            canEdit={manage}
+            value={{ text: c.notes, updatedAt: c.notesUpdatedAt ?? null, updatedBy: c.notesUpdatedBy ?? null }}
+            onSaved={(v) => setC({ ...c, notes: v.text, notesUpdatedAt: v.updatedAt, notesUpdatedBy: v.updatedBy })}
+          />
+        </div>
         <ErrorText error={error} />
       </Card>
 

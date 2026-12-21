@@ -174,11 +174,17 @@ public static class VacancyPlaces
     }
 
     /// <summary>
-    /// Регион вакансии: место в названии; иначе регион ставки «Оргструктуры» (заявка на сотрудника); иначе поле «Город» (узнанное место или
-    /// как написано); нет города — место из описания, требований или условий. Ничего — null.
+    /// Регион вакансии: районы, указанные в вакансии; иначе место в названии; иначе регион ставки «Оргструктуры» (заявка на сотрудника); иначе
+    /// поле «Город» (узнанное место или как написано); нет города — место из описания, требований или условий. Ничего — null.
     /// </summary>
     public static VacancyRegion? Resolve(Vacancy v, string? orgRegion, IReadOnlyList<VacancyPlace> places)
     {
+        // Районы, указанные в вакансии, — главнее всего: AI называет именно их (известные — на языке кандидата, остальные как написаны).
+        if (v.Districts.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList() is { Count: > 0 } districts)
+        {
+            return Region(districts.Select(d => Lookup(d) ?? places.FirstOrDefault(x => Fold(x.Ru) == Fold(d)) ?? new VacancyPlace(d, d, d)).ToList(), "districts");
+        }
+
         if (Find(v.Title, places) is { Count: > 0 } inTitle)
         {
             return Region(inTitle, "title");
@@ -302,6 +308,31 @@ public static class VacancyPlaces
 /// <summary>Регионы вакансий — из их данных и заявок на сотрудника (узел-регион «Оргструктуры»), без отдельного справочника территорий.</summary>
 public sealed class VacancyRegions(IAppDbContext db)
 {
+    /// <summary>
+    /// Районы работы по ставке «Оргструктуры» (заявка на сотрудника): части названия ближайшего сверху региона — «Янгиюль · Зангиота · Назарбек»
+    /// → три района. Узла нет или он не в регионе — пусто.
+    /// </summary>
+    public static async Task<List<string>> OrgDistrictsAsync(IAppDbContext db, Guid? nodeId, CancellationToken ct)
+    {
+        for (var depth = 0; nodeId is { } id && depth < 20; depth++)
+        {
+            var node = await db.HrOrgNodes.AsNoTracking().Where(n => n.Id == id).Select(n => new { n.Kind, n.Title, n.ParentId }).FirstOrDefaultAsync(ct);
+            if (node is null)
+            {
+                break;
+            }
+
+            if (node.Kind == HrOrgKinds.Region)
+            {
+                return VacancyPlaces.Parts(node.Title).ToList();
+            }
+
+            nodeId = node.ParentId;
+        }
+
+        return [];
+    }
+
     public async Task<VacancyRegion?> ForAsync(Vacancy? vacancy, CancellationToken ct) =>
         vacancy is null ? null : (await ForAsync([vacancy], ct)).GetValueOrDefault(vacancy.Id);
 

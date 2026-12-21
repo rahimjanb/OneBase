@@ -731,8 +731,8 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         interview.UpdatedAt = clock.GetUtcNow();
         if (slots.Count > 0)
         {
-            // Доска: приглашение с вариантами времени ушло (HR — InviteAsync, AI — в своём ответе) — заявка в «Собеседование».
-            await Kanban.KanbanAutomation.TryMoveAsync(db, application, ApplicationStage.Interview, [ApplicationStage.New, ApplicationStage.Screening],
+            // Доска: приглашение с вариантами времени ушло (HR — InviteAsync, AI — в своём ответе) — заявка в «Собеседование 1» (после проведённого — «Собеседование 2»).
+            await Kanban.KanbanAutomation.InvitedAsync(db, application,
                 $"Приглашение на собеседование: вариантов времени — {slots.Count}", actorId is null ? Kanban.StageSources.Ai : Kanban.StageSources.Hr,
                 clock.GetUtcNow(), ct);
         }
@@ -768,7 +768,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
 
     /// <summary>
     /// AI пригласил и спросил кандидата, когда ему удобно (вариантов не показываем — время называет кандидат, система сверит с календарём):
-    /// предложение без вариантов, заявка — в «Собеседование». Свободного времени у интервьюеров нет вовсе — null и исключение «расписание»
+    /// предложение без вариантов, заявка — в колонку собеседования. Свободного времени у интервьюеров нет вовсе — null и исключение «расписание»
     /// (HR согласует сам). Уже назначенное собеседование — оно и возвращается.
     /// </summary>
     public async Task<Interview?> AskTimeAsync(Guid applicationId, CancellationToken ct)
@@ -796,7 +796,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         var interview = current ?? NewProposal(application, cfg, null);
         interview.ProposedSlotsJson = "[]";
         interview.UpdatedAt = clock.GetUtcNow();
-        await Kanban.KanbanAutomation.TryMoveAsync(db, application, ApplicationStage.Interview, [ApplicationStage.New, ApplicationStage.Screening],
+        await Kanban.KanbanAutomation.InvitedAsync(db, application,
             "Приглашение на собеседование: кандидата спросили, когда ему удобно", Kanban.StageSources.Ai, clock.GetUtcNow(), ct);
         await SaveAsync(ct);
         return interview;
@@ -947,7 +947,7 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
                 interview.CandidateConfirmation = CandidateConfirmation.Pending;
                 interview.HoldUntil = now + Hold;
                 // Доска: приглашение на конкретное время отправлено, ждём подтверждения — заявка уже в «Собеседовании» (с отметкой «не подтвердил»).
-                await Kanban.KanbanAutomation.TryMoveAsync(db, application, ApplicationStage.Interview, [ApplicationStage.New, ApplicationStage.Screening],
+                await Kanban.KanbanAutomation.InvitedAsync(db, application,
                     "Приглашение на собеседование отправлено, ждём подтверждения", actorId is null ? Kanban.StageSources.Ai : Kanban.StageSources.Hr, now, ct);
             }
 
@@ -1136,6 +1136,12 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
         if (application.Stage is ApplicationStage.New or ApplicationStage.Screening)
         {
             Kanban.ApplicationStages.Move(db, application, ApplicationStage.Interview, "Назначено собеседование", null, actorId,
+                actorId is null ? Kanban.StageSources.System : Kanban.StageSources.Hr, now);
+        }
+        else if (application.Stage == ApplicationStage.Decision)
+        {
+            // Первое собеседование прошло, назначено следующее — «Собеседование 2».
+            Kanban.ApplicationStages.Move(db, application, ApplicationStage.Interview2, "Назначено второе собеседование", null, actorId,
                 actorId is null ? Kanban.StageSources.System : Kanban.StageSources.Hr, now);
         }
     }
@@ -1427,8 +1433,8 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
             if (status == InterviewStatus.Completed
                 && await db.CandidateApplications.FirstOrDefaultAsync(a => a.Id == interview.ApplicationId, ct) is { } done)
             {
-                // Доска: собеседование прошло — решение за HR («Ожидают решения»).
-                await Kanban.KanbanAutomation.TryMoveAsync(db, done, ApplicationStage.Decision, [ApplicationStage.Interview], "Собеседование прошло — нужно решение",
+                // Доска: собеседование прошло — решение за HR (отметка «ждёт решения»).
+                await Kanban.KanbanAutomation.TryMoveAsync(db, done, ApplicationStage.Decision, [ApplicationStage.Interview, ApplicationStage.Interview2], "Собеседование прошло — нужно решение",
                     Kanban.StageSources.System, clock.GetUtcNow(), ct);
             }
 
@@ -1498,8 +1504,8 @@ public sealed class InterviewService(IAppDbContext db, RecruitmentExceptions exc
 
         if (input.NextStage is null && await db.CandidateApplications.FirstOrDefaultAsync(a => a.Id == interview.ApplicationId, ct) is { } decided)
         {
-            // Итоги без следующего этапа — решение ещё не принято: «Ожидают решения».
-            await Kanban.KanbanAutomation.TryMoveAsync(db, decided, ApplicationStage.Decision, [ApplicationStage.Interview], "Итоги собеседования внесены — нужно решение",
+            // Итоги без следующего этапа — решение ещё не принято: отметка «ждёт решения».
+            await Kanban.KanbanAutomation.TryMoveAsync(db, decided, ApplicationStage.Decision, [ApplicationStage.Interview, ApplicationStage.Interview2], "Итоги собеседования внесены — нужно решение",
                 Kanban.StageSources.System, clock.GetUtcNow(), ct);
         }
 

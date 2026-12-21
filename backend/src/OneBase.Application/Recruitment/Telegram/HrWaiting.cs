@@ -15,9 +15,10 @@ namespace OneBase.Application.Recruitment.Telegram;
 /// Кандидаты, которые ждут ответа HR: AI-рекрутер передал диалог человеку («передаю коллегам»), а HR ещё не ответил («Нужен HR»). Круг
 /// автоматики подбора (раз в 5 минут):
 /// <list type="bullet">
-/// <item>диалог HR, где человек молчит час (ни сообщения кандидату — из OneBase или с телефона, ни переключения, ни новой передачи), снова ведёт
-///   AI-рекрутер: открытое по диалогу решено системой, в ленте — «Диалог вернулся к AI», а на то, что кандидат написал за это время, AI отвечает
-///   сразу — зная всю переписку, и то, что писал HR. AI-рекрутер диалога выключен — диалог остаётся у HR;</item>
+/// <item>диалог, который AI-рекрутер сам передал HR (причина режима <c>handoff</c>), а человек час ничего не сделал (ни сообщения кандидату — из
+///   OneBase или с телефона, ни переключения), снова ведёт AI-рекрутер: открытое по диалогу решено системой, в ленте — «Диалог вернулся к AI», а
+///   на то, что кандидат написал за это время, AI отвечает сразу. Если рекрутер вмешался сам (написал, взял диалог) — пауза держится до кнопки
+///   «Передать AI», час её не снимает. AI-рекрутер диалога выключен — диалог остаётся у HR;</item>
 /// <item>HR — напоминание «Ждут ответа HR: N кандидатов» (кто ждёт дольше всех), не чаще раза в 15 минут каждому; прежнее непрочитанное
 ///   напоминание отмечается прочитанным, чтобы в колокольчике было одно, свежее.</item>
 /// </list>
@@ -79,6 +80,7 @@ public sealed class HrWaiting(
         var manual = await HrDialogs(db)
             .Where(c => c.Mode == TelegramConversationMode.Manual && c.RelatedType == RecruitmentService.CandidateRelation && c.RelatedId != null
                         && c.AssignedUserId == null // HR взял диалог на доске («под ручное управление») — сам он к AI не возвращается
+                        && c.ModeReason == TelegramConversationModeReasons.Handoff // вмешался человек — только «Передать AI»
                         && (c.UpdatedAt ?? c.CreatedAt) < cutoff)
             .OrderBy(c => c.UpdatedAt ?? c.CreatedAt).Take(100)
             .Select(c => new { c.Id, c.AccountId, c.PeerId, CandidateId = c.RelatedId!.Value, Changed = c.UpdatedAt ?? c.CreatedAt })
@@ -111,9 +113,8 @@ public sealed class HrWaiting(
                 continue; // AI-рекрутер этого диалога выключен — вернуть некому, диалог остаётся у HR
             }
 
-            if (await db.TelegramConversations.Where(x => x.Id == c.Id && x.Mode == TelegramConversationMode.Manual)
-                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.Mode, TelegramConversationMode.Ai).SetProperty(x => x.UpdatedAt, now)
-                        .SetProperty(x => x.UpdatedById, (Guid?)null), ct) == 0)
+            if (!await ConversationModes.SetAsync(db, c.Id, TelegramConversationMode.Ai, TelegramConversationModeReasons.HrTimeout, null, now, ct,
+                    onlyFrom: TelegramConversationMode.Manual, note: $"HR не ответил за {HandBackMinutes} минут"))
             {
                 continue; // HR успел вернуть или ответить сам
             }
@@ -162,7 +163,7 @@ public sealed class HrWaiting(
         var name = waiting[0].Candidate is { } id ? await db.Candidates.AsNoTracking().Where(x => x.Id == id).Select(x => x.FullName).FirstOrDefaultAsync(ct) : null;
         var title = $"Ждут ответа HR в Telegram: {Candidates(waiting.Count)}";
         var body = $"Дольше всех ждёт {name ?? "кандидат"} — {(int)(now - waiting[0].Since).TotalMinutes} мин. Не ответите в течение {HandBackMinutes} минут " +
-                   "после передачи — диалог вернётся к AI-рекрутеру.";
+                   "после передачи — диалог вернётся к AI-рекрутеру (если вы уже писали кандидату — AI молчит, пока не нажмёте «Передать AI»).";
         var recent = now.AddMinutes(-RemindEveryMinutes);
         var sent = 0;
         foreach (var user in await db.ActiveUsersWithAsync(Permissions.HrRecruitmentManage, ct))

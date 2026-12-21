@@ -100,6 +100,7 @@ public sealed class AuthController(
     [Authorize]
     public async Task<IActionResult> Me([FromServices] OneBase.Application.Hr.HrService hr, [FromServices] OneBase.Application.Recruitment.RecruitmentService recruitment,
         [FromServices] OneBase.Application.Hr.HrOrgService org,
+        [FromServices] OneBase.Application.Hr.HrOrgHeadcountService headcount,
         [FromServices] OneBase.Application.Hr.MyDepartmentService myDepartment,
         [FromServices] OneBase.Application.Agents.DialogAgentService agents,
         [FromServices] OneBase.Application.Sales.Access.SalesAccess salesAccess,
@@ -147,6 +148,8 @@ public sealed class AuthController(
             HiringRequests = (await recruitment.ContextAsync(id, permissions.ToHashSet(), ct)).SeesRequests,
             // HR → «Оргструктура»: право «HR» или руководитель отдела.
             HrOrg = await org.CanSeeAsync(id, permissions.ToHashSet(), ct),
+            // «Численность по регионам» (HR → «Оргструктура»; у РМ — кнопка в «Продажах»): право «HR» или РМ хотя бы одного региона оргструктуры.
+            HrHeadcount = await headcount.CanSeeAsync(id, permissions.ToHashSet(), ct),
             // «Мой отдел» (кнопка справа в шапке): отделы, которыми руководит пользователь (work.DepartmentHeads); пусто — кнопки нет.
             MyDepartments = await myDepartment.DepartmentsAsync(await myDepartment.ContextAsync(id, permissions.ToHashSet(), ct), ct),
             // «Производство → План»: начальник производства, мастер цеха (назначен в справочнике цехов или руководит цехом) или доступ к «Производству».

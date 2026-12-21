@@ -106,7 +106,10 @@ internal static class HrModel
         b.Entity<HrOrgNode>(e =>
         {
             e.ToTable("OrgNodes", Schema, t =>
-                t.HasCheckConstraint("CK_HrOrgNodes_Counts", "\"Positions\" >= 0 AND \"Filled\" >= 0 AND \"Vacancies\" >= 0"));
+            {
+                t.HasCheckConstraint("CK_HrOrgNodes_Counts", "\"Positions\" >= 0 AND \"Filled\" >= 0 AND \"Vacancies\" >= 0");
+                t.HasCheckConstraint("CK_HrOrgNodes_SvrCounts", "\"SvrPlan\" >= 0 AND \"SvrFilled\" >= 0");
+            });
             e.HasKey(x => x.Id).HasName("PK_HrOrgNodes");
             e.HasIndex(x => new { x.ParentId, x.SortOrder }).HasDatabaseName("IX_HrOrgNodes_ParentId_SortOrder");
             e.Property(x => x.Kind).HasMaxLength(16);

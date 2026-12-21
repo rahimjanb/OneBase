@@ -147,6 +147,25 @@ public static class RecruiterTexts
         "Javoblaringiz uchun rahmat! Anketangizni hamkasblarimga topshiraman — ular shu yerda siz bilan bog'lanishadi.",
         "Жавобларингиз учун раҳмат! Анкетангизни ҳамкасбларимга топшираман — улар шу ерда сиз билан боғланишади.");
 
+    /// <summary>Стажёру: поздравление и ссылка на обучающие материалы (свой текст HR — с подстановкой {имя}, {вакансия}, {ссылка}).</summary>
+    public static string Training(CandidateLang l, string? name, string vacancy, string url, string? custom)
+    {
+        if (!string.IsNullOrWhiteSpace(custom))
+        {
+            var text = custom.Trim().Replace("{имя}", name ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                .Replace("{вакансия}", vacancy, StringComparison.OrdinalIgnoreCase).Replace("{ссылка}", url, StringComparison.OrdinalIgnoreCase);
+            return text.Contains(url, StringComparison.Ordinal) ? text : $"{text}\n{url}"; // ссылку не забыть, даже если её нет в шаблоне
+        }
+
+        return P(l,
+            $"Здравствуйте{(name is null ? string.Empty : $", {name}")}! Поздравляем с началом стажировки по вакансии «{vacancy}». Обучающие материалы: {url}\n" +
+            "Пожалуйста, изучите их — это поможет быстрее войти в работу.",
+            $"Assalomu alaykum{(name is null ? string.Empty : $", {name}")}! «{vacancy}» vakansiyasi bo'yicha amaliyot boshlangani bilan tabriklaymiz. O'quv materiallari: {url}\n" +
+            "Iltimos, ular bilan tanishib chiqing — bu ishga tezroq kirishishga yordam beradi.",
+            $"Ассалому алайкум{(name is null ? string.Empty : $", {name}")}! «{vacancy}» вакансияси бўйича амалиёт бошлангани билан табриклаймиз. Ўқув материаллари: {url}\n" +
+            "Илтимос, улар билан танишиб чиқинг — бу ишга тезроқ киришишга ёрдам беради.");
+    }
+
     /// <summary>Название карточки места офиса в Telegram (под ним — адрес).</summary>
     public static string OfficeTitle(CandidateLang l) => P(l, "Офис", "Ofis", "Офис");
 
@@ -285,7 +304,7 @@ public static class RecruiterTexts
     /// Следующий вопрос квалификации без модели (когда AI пытался пригласить раньше времени, а переписать ответ не смог): по ключу пункта.
     /// Профильные вопросы агента и супервайзера — по подписи пункта.
     /// </summary>
-    public static string QualificationAsk(CandidateLang l, string key, string? city, string label) => key switch
+    public static string QualificationAsk(CandidateLang l, string key, string? city, string label, bool districts = false) => key switch
     {
         "interest" => P(l, "Подскажите, эта вакансия Вам интересна?", "Ayting-chi, bu vakansiya sizga qiziqmi?", "Айтинг-чи, бу вакансия сизга қизиқми?"),
         "full_name" => P(l, "Подскажите, пожалуйста, как Вас зовут?", "Ismingiz nima?", "Исмингиз нима?"),
@@ -298,6 +317,8 @@ public static class RecruiterTexts
             "Олдинги ишингизда қандай вазифаларни бажаргансиз?"),
         "reason_for_leaving" => P(l, "Почему Вы ушли с прошлого места работы?", "Oldingi ish joyingizdan nima uchun ketgansiz?",
             "Олдинги иш жойингиздан нима учун кетгансиз?"),
+        "region_ok" when districts && city is not null => P(l, $"Работа — в районах: {city}. Вам там удобно работать?",
+            $"Ish — quyidagi tumanlarda: {city}. Sizga u yerda ishlash qulaymi?", $"Иш — қуйидаги туманларда: {city}. Сизга у ерда ишлаш қулайми?"),
         "region_ok" => city is null
             ? P(l, "Работа — в регионе вакансии. Вам там удобно работать?", "Ish — vakansiya hududida. Sizga u yerda ishlash qulaymi?",
                 "Иш — вакансия ҳудудида. Сизга у ерда ишлаш қулайми?")

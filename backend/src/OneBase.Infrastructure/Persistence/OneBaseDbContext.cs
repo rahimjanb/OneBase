@@ -37,6 +37,7 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<OneBase.Domain.Telegram.TelegramCampaignAttachment> TelegramCampaignAttachments => Set<OneBase.Domain.Telegram.TelegramCampaignAttachment>();
     public DbSet<OneBase.Domain.Telegram.TelegramAccountDepartment> TelegramAccountDepartments => Set<OneBase.Domain.Telegram.TelegramAccountDepartment>();
     public DbSet<OneBase.Domain.Telegram.TelegramConversation> TelegramConversations => Set<OneBase.Domain.Telegram.TelegramConversation>();
+    public DbSet<OneBase.Domain.Telegram.TelegramConversationModeChange> TelegramConversationModeChanges => Set<OneBase.Domain.Telegram.TelegramConversationModeChange>();
     public DbSet<OneBase.Domain.Telegram.TelegramReportSettings> TelegramReportSettings => Set<OneBase.Domain.Telegram.TelegramReportSettings>();
     public DbSet<OneBase.Domain.Telegram.TelegramReportSchedule> TelegramReportSchedules => Set<OneBase.Domain.Telegram.TelegramReportSchedule>();
     public DbSet<OneBase.Domain.Telegram.TelegramReportSubscription> TelegramReportSubscriptions => Set<OneBase.Domain.Telegram.TelegramReportSubscription>();
@@ -307,6 +308,7 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<OneBase.Domain.Recruitment.ApplicationComment> ApplicationComments => Set<OneBase.Domain.Recruitment.ApplicationComment>();
     public DbSet<OneBase.Domain.Recruitment.CandidateOffer> CandidateOffers => Set<OneBase.Domain.Recruitment.CandidateOffer>();
     public DbSet<OneBase.Domain.Recruitment.CandidateInternship> CandidateInternships => Set<OneBase.Domain.Recruitment.CandidateInternship>();
+    public DbSet<OneBase.Domain.Recruitment.CandidateTrainingDelivery> CandidateTrainingDeliveries => Set<OneBase.Domain.Recruitment.CandidateTrainingDelivery>();
     public DbSet<OneBase.Domain.Recruitment.CandidateFact> CandidateFacts => Set<OneBase.Domain.Recruitment.CandidateFact>();
     public DbSet<OneBase.Domain.Recruitment.RecruiterDialogState> RecruiterDialogStates => Set<OneBase.Domain.Recruitment.RecruiterDialogState>();
     public DbSet<OneBase.Domain.Recruitment.CandidateVoiceMessage> CandidateVoiceMessages => Set<OneBase.Domain.Recruitment.CandidateVoiceMessage>();

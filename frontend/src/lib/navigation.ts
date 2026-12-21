@@ -29,6 +29,8 @@ export const navPermissions: Record<string, string[]> = {
   // а признак из /api/auth/me; доступ к данным всё равно проверяет backend).
   // Подбор: право «Подбор» или заявки на сотрудника (hr.requests — признак из /api/auth/me для руководителей отделов).
   // «Оргструктура»: право «HR» или руководитель отдела (hr.org — признак из /api/auth/me).
+  // «Численность по регионам» (hr.headcount — признак из /api/auth/me: HR и РМ своих регионов) раздел HR целиком не открывает: у РМ вход —
+  // вкладка в «Продажах» и вкладка самой страницы.
   "/hr": ["hr.read", "integrations.manage", "hr.department", "hr.requests", "hr.org", "hr.recruitment.read", "hr.recruitment.manage"],
   // «Мой отдел» — руководитель подразделения (my.department — признак из /api/auth/me: отделы, которыми он руководит).
   "/my-department": ["my.department"],
@@ -83,6 +85,7 @@ export type MeAccess = {
   hrAccess?: boolean;
   hiringRequests?: boolean;
   hrOrg?: boolean;
+  hrHeadcount?: boolean;
   departments?: readonly string[] | null;
   myDepartments?: readonly unknown[] | null;
   productionPlan?: boolean;
@@ -92,7 +95,8 @@ export type MeAccess = {
 
 /**
  * Права экрана: права пользователя и признаки из /api/auth/me — hr.department (руководитель отдела с подразделениями Verifix видит HR),
- * hr.requests (заявки на сотрудника), hr.org («Оргструктура»: HR и руководители отделов), my.department (руководит подразделением — «Мой отдел»),
+ * hr.requests (заявки на сотрудника), hr.org («Оргструктура»: HR и руководители отделов), hr.headcount («Численность по регионам»: HR и РМ
+ * своих регионов), my.department (руководит подразделением — «Мой отдел»),
  * production.planview («Производство → План»: начальник производства, мастер цеха или доступ к «Производству»),
  * production.shiftview («Производство → Смены»: ещё и назначенный мастер смены),
  * production.settings («Настройки → Отделы → Производство»: начальник производства, нормировщик отходов, администратор пользователей),
@@ -104,6 +108,7 @@ export function screenPermissions(me: MeAccess): string[] {
     ...(me.hrAccess ? ["hr.department"] : []),
     ...(me.hiringRequests ? ["hr.requests"] : []),
     ...(me.hrOrg ? ["hr.org"] : []),
+    ...(me.hrHeadcount ? ["hr.headcount"] : []),
     ...(me.myDepartments?.length ? ["my.department"] : []),
     ...(me.productionPlan ? ["production.planview"] : []),
     ...(me.productionShifts ? ["production.shiftview"] : []),

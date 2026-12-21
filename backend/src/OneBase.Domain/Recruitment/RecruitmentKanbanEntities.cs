@@ -61,6 +61,38 @@ public enum InternshipStatus
     Failed,
 }
 
+/// <summary>
+/// Ссылка на обучающие материалы стажёру — одна запись на заявку (повторно при обновлении карточки не уходит): куда, по какой ссылке, статус
+/// (queued — в очереди Telegram, sent, failed, no_channel — нет Telegram-диалога, blocked — кандидат просил не писать), когда и кто отправил
+/// повторно.
+/// </summary>
+public class CandidateTrainingDelivery : Entity
+{
+    public Guid ApplicationId { get; set; }
+    public Guid CandidateId { get; set; }
+    public required string Url { get; set; }
+    public required string Status { get; set; }
+    public string Channel { get; set; } = "telegram";
+    public Guid? ConversationId { get; set; }
+    public Guid? OutgoingMessageId { get; set; }
+    public string? Error { get; set; }
+    public int Attempts { get; set; } = 1;
+    public DateTimeOffset? SentAt { get; set; }
+
+    /// <summary>Кто отправил вручную («Отправить ещё раз»); null — автоматически.</summary>
+    public Guid? ActorId { get; set; }
+}
+
+/// <summary>Статусы отправки обучающих материалов.</summary>
+public static class TrainingDeliveryStatuses
+{
+    public const string Queued = "queued";
+    public const string Sent = "sent";
+    public const string Failed = "failed";
+    public const string NoChannel = "no_channel";
+    public const string Blocked = "blocked";
+}
+
 /// <summary>Стажировка по заявке после принятого оффера: сроки, руководитель, отдел, итог и оценка 1–5.</summary>
 public class CandidateInternship : Entity
 {

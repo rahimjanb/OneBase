@@ -7,7 +7,8 @@ namespace OneBase.Application.Hr;
 
 /// <summary>
 /// «Экспорт → Excel» оргструктуры: дерево с отступами по уровню (директор → РОП → PM → регион), кто на ставке (у региона — СВР), территория,
-/// ставок / занято / укомплектованность / вакансий — итоги узла с подчинёнными, как на экране. Итоговой строки нет: уровни уже содержат детей.
+/// ставок / занято / укомплектованность / вакансий — итоги узла с подчинёнными, как на экране; план и факт СВР — у узлов с регионами. Итоговой
+/// строки нет: уровни уже содержат детей.
 /// </summary>
 public static class HrOrgExport
 {
@@ -33,6 +34,8 @@ public static class HrOrgExport
                     Json(n.Total.Filled),
                     Json(n.Total.Positions > 0 ? Math.Round(100m * n.Total.Filled / n.Total.Positions, 1) : null),
                     Json(n.Total.Vacancies),
+                    Json(n.Regions > 0 ? n.SvrTotal.Plan : null),
+                    Json(n.Regions > 0 ? n.SvrTotal.Filled : null),
                 ]);
                 Walk(n.Children, depth + 1);
             }
@@ -49,6 +52,8 @@ public static class HrOrgExport
                 new AiReportColumn(L("Занято", "Band"), ReportFormats.Integer, Sum: false),
                 new AiReportColumn(L("Укомплектованность", "Band bo'lish"), ReportFormats.Percent),
                 new AiReportColumn(L("Вакансий", "Vakansiyalar"), ReportFormats.Integer, Sum: false),
+                new AiReportColumn(L("СВР план", "SVR reja"), ReportFormats.Integer, Sum: false),
+                new AiReportColumn(L("СВР факт", "SVR fakt"), ReportFormats.Integer, Sum: false),
             ],
             rows,
             Total: false,

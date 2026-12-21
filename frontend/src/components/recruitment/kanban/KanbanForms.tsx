@@ -120,11 +120,13 @@ export function InviteDialog({ card, onClose, onDone }: { card: KanbanCard; onCl
           className={primary}
           disabled={busy !== null || (mode === "book" && !time)}
           onClick={() => run("invite", async () => {
+            // Первое приглашение — «Собеседование 1»; после проведённого первого — «Собеседование 2».
+            const target: ColumnKey = card.stage === "New" || card.stage === "Screening" ? "interview1" : "interview2";
             if (mode === "propose") await flowApi.propose(card.applicationId);
             else await flowApi.book(card.applicationId, time, null, null, confirmed);
-            // Приглашение само переводит заявку в «Собеседование» (если автопереходы выключены — переносим явно).
+            // Приглашение само переводит заявку в колонку собеседования (если автопереходы выключены — переносим явно).
             const fresh = await kanbanApi.card(card.applicationId);
-            if (fresh.card.column !== "interview" && fresh.card.moves.includes("interview")) await kanbanApi.move(card.applicationId, "interview", fresh.card.stage);
+            if (fresh.card.column !== target && fresh.card.moves.includes(target)) await kanbanApi.move(card.applicationId, target, fresh.card.stage);
             onDone();
           })}
         >
@@ -376,16 +378,16 @@ export function InternshipResultDialog({ detail, onClose, onDone }: { detail: Ka
 
 export function ReopenDialog({ card, onClose, onDone }: { card: KanbanCard; onClose: () => void; onDone: Done }) {
   const t = useT();
-  const [column, setColumn] = useState<ColumnKey>("candidates");
+  const [column, setColumn] = useState<"candidates" | "new">("candidates");
   const [comment, setComment] = useState("");
   const { busy, error, run } = useAction();
   return (
     <Modal title={t("Открыть заявку снова: {name}", { name: card.name })} onClose={onClose}>
       <p className="mb-3 text-sm text-ink-2">{t("Причина закрытия снимается, история остаётся. Кандидат снова в работе по этой вакансии.")}</p>
       <Label label="Куда вернуть">
-        <select className={field} value={column} onChange={(e) => setColumn(e.target.value as ColumnKey)}>
-          <option value="applications">{t("Заявки на вакансию")}</option>
-          <option value="candidates">{t("Кандидаты")}</option>
+        <select className={field} value={column} onChange={(e) => setColumn(e.target.value as "candidates" | "new")}>
+          <option value="candidates">{t("Кандидаты — на отбор")}</option>
+          <option value="new">{t("Кандидаты — как новый отклик")}</option>
         </select>
       </Label>
       <Label label="Комментарий" className="mt-3">

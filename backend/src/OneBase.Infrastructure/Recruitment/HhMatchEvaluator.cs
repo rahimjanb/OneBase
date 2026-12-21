@@ -434,7 +434,7 @@ public sealed class HhMatchEvaluator(OneBaseDbContext db, HhSearchStore store, I
             var xs = rows.Where(r => r.MatchGroup == g).ToList();
             return new HhFeedbackGroup(g, AdvancedMatching.GroupLabel(g), xs.Count, xs.Count(x => x.Review == HhMatchReview.Shortlisted),
                 xs.Count(x => x.Review == HhMatchReview.Rejected), xs.Count(x => x.Review == HhMatchReview.Added),
-                xs.Count(x => x.Stage == ApplicationStage.Interview), xs.Count(x => x.Stage == ApplicationStage.Offer), xs.Count(x => x.Stage == ApplicationStage.Hired));
+                xs.Count(x => x.Stage is ApplicationStage.Interview or ApplicationStage.Interview2), xs.Count(x => x.Stage == ApplicationStage.Offer), xs.Count(x => x.Stage == ApplicationStage.Hired));
         }).ToList();
         var reasons = rows.Where(r => r.Review == HhMatchReview.Rejected).GroupBy(r => r.ReviewReason ?? "none")
             .Select(g => new HhFeedbackCount(g.Key, ReasonLabel(g.Key == "none" ? null : g.Key), g.Count())).OrderByDescending(x => x.Count).ToList();

@@ -33,10 +33,14 @@ public sealed partial class KanbanService
         var score = await db.CandidateScores.AsNoTracking().Where(s => s.ApplicationId == applicationId).OrderByDescending(s => s.CreatedAt)
             .Select(s => new KanbanScoreView(s.Overall, s.Confidence, s.Summary, s.CreatedAt)).FirstOrDefaultAsync(ct);
         var others = await db.CandidateApplications.AsNoTracking().Where(a => a.CandidateId == candidate.Id && a.Id != applicationId)
-            .OrderByDescending(a => a.StageChangedAt).Select(a => new { a.Id, Vacancy = a.Vacancy!.Title, a.Stage }).ToListAsync(ct);
+            .OrderByDescending(a => a.StageChangedAt).Select(a => new
+            {
+                a.Id, Vacancy = a.Vacancy!.Title, a.Stage,
+                Round2 = db.ApplicationEvents.Any(e => e.ApplicationId == a.Id && (e.ToStage == ApplicationStage.Interview2 || e.FromStage == ApplicationStage.Interview2)),
+            }).ToListAsync(ct);
 
         var dialogs = await HrConversations().AsNoTracking().Where(c => c.RelatedId == candidate.Id).OrderByDescending(c => c.LastMessageAt)
-            .Select(c => new { c.Id, c.Mode, c.AssignedUserId, c.LastMessageAt }).ToListAsync(ct);
+            .Select(c => new { c.Id, c.Mode, c.AssignedUserId, c.LastMessageAt, c.ModeReason, c.ModeChangedAt, c.ModeChangedById }).ToListAsync(ct);
         var dialogIds = dialogs.Select(d => d.Id).ToList();
         var unread = await db.TelegramConversationMessages.AsNoTracking()
             .Where(m => dialogIds.Contains(m.ConversationId) && m.Direction == TelegramMessageDirection.In
@@ -51,17 +55,24 @@ public sealed partial class KanbanService
         var offers = await db.CandidateOffers.AsNoTracking().Where(o => o.ApplicationId == applicationId).OrderByDescending(o => o.SentAt).ToListAsync(ct);
         var internships = await db.CandidateInternships.AsNoTracking().Where(i => i.ApplicationId == applicationId).OrderByDescending(i => i.StartOn).ToListAsync(ct);
         var names = await UserNamesAsync(interviews.Select(i => i.InterviewerId).Concat(feedback.Select(f => (Guid?)f.AuthorId)).Concat(offers.Select(o => (Guid?)o.ApprovedById))
-            .Concat(internships.Select(i => i.SupervisorId)).Concat(dialogs.Select(d => d.AssignedUserId)), ct);
+            .Concat(internships.Select(i => i.SupervisorId)).Concat(dialogs.Select(d => d.AssignedUserId)).Concat(dialogs.Select(d => d.ModeChangedById)), ct);
         var departments = await db.Departments.AsNoTracking().ToDictionaryAsync(d => d.Id, d => d.Name, ct);
         var consent = await db.CandidateConsents.AsNoTracking().AnyAsync(c => c.CandidateId == candidate.Id && c.WithdrawnAt == null, ct);
+        var vacancyDistricts = await db.Vacancies.AsNoTracking().Where(v => v.Id == app.VacancyId).Select(v => v.Districts).FirstOrDefaultAsync(ct) ?? [];
+        var trainingView = app.Stage is ApplicationStage.Internship or ApplicationStage.Hired
+                           || await db.CandidateTrainingDeliveries.AnyAsync(d => d.ApplicationId == applicationId, ct)
+            ? await training.ViewAsync(applicationId, app.VacancyId, ct)
+            : null;
 
-        return new KanbanCardDetail(card, candidate.City,
+        return new KanbanCardDetail(card, OpenResumeRules.PlaceLine(candidate.City, candidate.District) ?? candidate.City,
             candidate.Contacts.OrderBy(c => c.Kind).Select(c => new KanbanContact(c.Kind.ToString(), c.Value, c.Verified)).ToList(),
             hhUrl, candidate.DesiredPosition, candidate.ExperienceMonths, candidate.LastJob, candidate.Education, candidate.SalaryExpectation,
             candidate.Skills.Select(s => s.Name).OrderBy(s => s).ToList(), resume?.Summary, resume?.Id, candidate.Notes, score,
-            app.RejectReason, others.Select(o => new KanbanOtherApplication(o.Id, o.Vacancy, o.Stage.ToString(), KanbanRules.ColumnOf(o.Stage))).ToList(),
+            app.RejectReason, others.Select(o => new KanbanOtherApplication(o.Id, o.Vacancy, o.Stage.ToString(), KanbanRules.ColumnOf(o.Stage, o.Round2))).ToList(),
             dialogs.Select(d => new KanbanDialogView(d.Id, d.Mode.ToString(), d.AssignedUserId is not null && d.Mode == TelegramConversationMode.Manual,
-                d.AssignedUserId is { } u ? names.GetValueOrDefault(u) : null, lastAt.TryGetValue(d.Id, out var at) ? at : d.LastMessageAt, unread.GetValueOrDefault(d.Id))).ToList(),
+                d.AssignedUserId is { } u ? names.GetValueOrDefault(u) : null, lastAt.TryGetValue(d.Id, out var at) ? at : d.LastMessageAt, unread.GetValueOrDefault(d.Id),
+                AiControls.Of(d.Mode, d.ModeReason, d.ModeChangedAt, d.ModeChangedById is { } by ? names.GetValueOrDefault(by)
+                    : d.ModeReason == TelegramConversationModeReasons.PhoneMessage ? "с телефона" : null))).ToList(),
             interviews.Select(i => new KanbanInterviewView(i.Id, i.StartsAt, i.Status.ToString(), i.CandidateConfirmation.ToString(), i.Format, i.Location,
                 i.InterviewerId is { } iv ? names.GetValueOrDefault(iv) : null,
                 feedback.Where(f => f.InterviewId == i.Id).Select(f => new KanbanFeedbackView(names.GetValueOrDefault(f.AuthorId) ?? "—", f.Result.ToString(), f.Technical,
@@ -70,14 +81,14 @@ public sealed partial class KanbanService
                 names.GetValueOrDefault(o.ApprovedById) ?? "—", o.MessageSent, o.RespondedAt, o.ResponseNote)).ToList(),
             internships.Select(i => new KanbanInternshipView(i.Id, i.StartOn, i.EndOn, i.SupervisorId is { } s ? names.GetValueOrDefault(s) : null, i.SupervisorId,
                 i.DepartmentId is { } d ? departments.GetValueOrDefault(d) : null, i.Status.ToString(), i.Score, i.Result, i.SupervisorComment, i.CompletedAt)).ToList(),
-            ctx.CanManage, ctx.CanOffer, consent);
+            ctx.CanManage, ctx.CanOffer, consent, vacancyDistricts, trainingView);
     }
 
     // ---------- Перенос ----------
 
     /// <summary>
     /// Перенос карточки HR (доска, меню «Изменить статус»): правила KanbanRules, проверка, что карточку никто не успел передвинуть (ExpectedStage),
-    /// причина отказа, а для «Собеседования», «Оффера» и «Стажировки» — нужна форма (409 с need: interview / offer / internship).
+    /// причина отказа, а для «Собеседования» без назначенного и «Стажера» — нужна форма (409 с need: interview / internship / internship_result).
     /// </summary>
     public async Task<KanbanCard> MoveAsync(RecruitmentContext ctx, Guid applicationId, KanbanMoveInput input, CancellationToken ct)
     {
@@ -86,8 +97,8 @@ public sealed partial class KanbanService
                   ?? throw new FieldNotFoundException("Заявка не найдена.");
         await EnsureExpectedAsync(app, input.ExpectedStage, ct);
         var to = KanbanRules.StageOf(input.Column)
-                 ?? throw new FieldValidationException(input.Column == KanbanRules.Waiting
-                     ? "В «Ожидание отклика» карточка попадает сама: когда последнее сообщение — наше, а кандидат ещё не ответил."
+                 ?? throw new FieldValidationException(input.Column == KanbanRules.SectionWaiting
+                     ? "В «Ожидание ответа» карточка попадает сама: когда последнее сообщение — наше, а кандидат ещё не ответил."
                      : "Такой колонки нет.");
         if (to == app.Stage || (to == ApplicationStage.Rejected && app.Stage == ApplicationStage.Withdrawn))
         {
@@ -122,7 +133,7 @@ public sealed partial class KanbanService
         return await CardOfAsync(ctx, applicationId, ct);
     }
 
-    /// <summary>Повторно открыть закрытую заявку («Отказ», «Закрыто») — в «Заявки» или «Кандидаты»; причина закрытия снимается.</summary>
+    /// <summary>Повторно открыть закрытую заявку («Отказ», «Принят») — в «Кандидаты» (на отбор; new — новой); причина закрытия снимается.</summary>
     public async Task<KanbanCard> ReopenAsync(RecruitmentContext ctx, Guid applicationId, KanbanReopenInput input, CancellationToken ct)
     {
         Manage(ctx);
@@ -133,7 +144,7 @@ public sealed partial class KanbanService
             throw new FieldValidationException("Заявка и так в работе.");
         }
 
-        var to = input.Column == KanbanRules.Candidates ? ApplicationStage.Screening : ApplicationStage.New;
+        var to = input.Column is "new" or "applications" ? ApplicationStage.New : ApplicationStage.Screening;
         await recruitment.ChangeStageAsync(ctx, applicationId, new StageInput(to, Clean(input.Comment, 1000) ?? "Заявка открыта повторно", null), ct);
         return await CardOfAsync(ctx, applicationId, ct);
     }
@@ -320,7 +331,7 @@ public sealed partial class KanbanService
         {
             ApplicationId = applicationId, FromStage = await StageOfAsync(applicationId, ct), ToStage = await StageOfAsync(applicationId, ct), ActorId = ctx.UserId,
             At = clock.GetUtcNow(), Source = StageSources.Hr,
-            Comment = manual ? "Диалог взят под ручное управление — AI не пишет" : "Диалог возвращён AI-рекрутеру",
+            Comment = manual ? "Диалог взят под ручное управление — AI не пишет" : "Диалог передан AI-рекрутеру",
         });
         await db.SaveChangesAsync(ct);
         await AuditAsync(ctx, "recruitment.kanban.ai_mode", applicationId, new { mode = input.Mode }, ct);
@@ -338,7 +349,34 @@ public sealed partial class KanbanService
     private async Task<ApplicationStage> StageOfAsync(Guid applicationId, CancellationToken ct) =>
         await db.CandidateApplications.AsNoTracking().Where(a => a.Id == applicationId).Select(a => a.Stage).FirstAsync(ct);
 
-    public async Task<(bool Automation, bool InternshipAfterOffer)> SaveSettingsAsync(RecruitmentContext ctx, KanbanSettingsInput input, CancellationToken ct)
+    /// <summary>Настройки доски для формы (просмотр подбора).</summary>
+    public async Task<KanbanSettingsView> SettingsAsync(RecruitmentContext ctx, CancellationToken ct)
+    {
+        Read(ctx);
+        var s = await db.RecruitmentSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        return new KanbanSettingsView(s?.KanbanAutomation ?? true, s?.InternshipAfterOffer ?? true, s?.TrainingUrl, s?.TrainingMessage);
+    }
+
+    /// <summary>Отправить стажёру обучающие материалы ещё раз (или впервые, если автоматически не ушли).</summary>
+    public async Task<KanbanCardDetail> SendTrainingAsync(RecruitmentContext ctx, Guid applicationId, CancellationToken ct)
+    {
+        Manage(ctx);
+        var app = await db.CandidateApplications.AsNoTracking().FirstOrDefaultAsync(a => a.Id == applicationId, ct) ?? throw new FieldNotFoundException("Заявка не найдена.");
+        if (app.Stage is not (ApplicationStage.Internship or ApplicationStage.Hired))
+        {
+            throw new FieldValidationException("Обучающие материалы отправляют стажёру: переведите кандидата в «Стажер».");
+        }
+
+        var result = await training.SendAsync(applicationId, ctx.UserId, true, ct);
+        if (result.NoLink)
+        {
+            throw new FieldValidationException("Ссылка на обучающие материалы не задана: укажите её в вакансии или в настройках доски.");
+        }
+
+        return await CardAsync(ctx, applicationId, ct);
+    }
+
+    public async Task<KanbanSettingsView> SaveSettingsAsync(RecruitmentContext ctx, KanbanSettingsInput input, CancellationToken ct)
     {
         Manage(ctx);
         var settings = await db.RecruitmentSettings.FirstOrDefaultAsync(ct);
@@ -350,11 +388,22 @@ public sealed partial class KanbanService
 
         settings.KanbanAutomation = input.Automation;
         settings.InternshipAfterOffer = input.InternshipAfterOffer;
+        if (input.TrainingUrl is not null)
+        {
+            // Пустая строка — убрать общую ссылку; иначе только http(s).
+            settings.TrainingUrl = string.IsNullOrWhiteSpace(input.TrainingUrl) ? null : RecruitmentService.TrainingLink(input.TrainingUrl);
+        }
+
+        if (input.TrainingMessage is not null)
+        {
+            settings.TrainingMessage = Clean(input.TrainingMessage, 2000);
+        }
+
         settings.UpdatedAt = clock.GetUtcNow();
         settings.UpdatedById = ctx.UserId;
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(Domain.Audit.ActorType.User, ctx.UserId.ToString(), "recruitment.kanban.settings", nameof(RecruitmentSettings), "1", input, ct);
-        return (settings.KanbanAutomation, settings.InternshipAfterOffer);
+        return new KanbanSettingsView(settings.KanbanAutomation, settings.InternshipAfterOffer, settings.TrainingUrl, settings.TrainingMessage);
     }
 
     private static string Json(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));

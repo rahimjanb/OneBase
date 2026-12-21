@@ -8,13 +8,14 @@ namespace OneBase.Api.Controllers;
 
 /// <summary>
 /// HR → «Оргструктура»: штатное расписание OneBase — дерево подчинения со ставками, занятыми и открытыми вакансиями. Видят HR и руководители
-/// отделов, правит HR; проверяет HrOrgService, а не интерфейс.
+/// отделов, правит HR; проверяет HrOrgService, а не интерфейс. «Численность по регионам» (headcount) — HR и региональные менеджеры своих
+/// регионов (HrOrgHeadcountService): РМ вводит только факт ТП и СВР.
 /// </summary>
 [ApiController]
 [Authorize]
 [FieldErrors]
 [Route("api/hr/org")]
-public sealed class HrOrgController(HrOrgService org, HrReplacementService replacements) : ControllerBase
+public sealed class HrOrgController(HrOrgService org, HrReplacementService replacements, HrOrgHeadcountService headcount) : ControllerBase
 {
     private Task<HrOrgAccess> AccessAsync(CancellationToken ct) =>
         org.ContextAsync(User.GetUserId(), User.FindAll(OneBaseClaims.Permission).Select(c => c.Value).ToHashSet(), ct);
@@ -79,6 +80,16 @@ public sealed class HrOrgController(HrOrgService org, HrReplacementService repla
         var name = OneBase.AI.Reports.ReportService.FileName(Path.GetFileNameWithoutExtension(fileName));
         return File(writer.Write(HrOrgExport.Build(tree, now), now), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
     }
+
+    /// <summary>«Численность по регионам»: план и факт ТП и СВР, нехватка, итог. HR — все регионы, РМ — свои; остальным — 403.</summary>
+    [HttpGet("headcount")]
+    public async Task<HrHeadcount> Headcount(CancellationToken ct) =>
+        await headcount.ListAsync(await headcount.ContextAsync(User.GetUserId(), Perms, ct), ct);
+
+    /// <summary>Ввод численности региона: факт ТП и СВР (РМ региона и HR), план ТП и СВР — только HR. Ответ — численность целиком с новыми итогами.</summary>
+    [HttpPut("nodes/{id:guid}/fact")]
+    public async Task<HrHeadcount> Fact(Guid id, HrHeadcountInput input, CancellationToken ct) =>
+        await headcount.SaveAsync(await headcount.ContextAsync(User.GetUserId(), Perms, ct), id, input, ct);
 
     [HttpGet("nodes/{id:guid}/history")]
     public async Task<IReadOnlyList<HrOrgHistoryEntry>> History(Guid id, CancellationToken ct) => await org.HistoryAsync(await AccessAsync(ct), id, ct);

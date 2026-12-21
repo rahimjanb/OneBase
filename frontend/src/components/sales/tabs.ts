@@ -1,12 +1,12 @@
-import { Activity, AlarmClock, Archive, Award, BadgePercent, Box, Boxes, CalendarRange, Clock3, Contact, FileCheck, Flag, Gauge, Layers, LayoutGrid, Target, TrendingUp, TriangleAlert, Wallet } from "lucide-react";
+import { Activity, AlarmClock, Archive, Award, BadgePercent, Box, Boxes, CalendarRange, Clock3, Contact, FileCheck, Flag, Gauge, Layers, LayoutGrid, Target, TrendingUp, TriangleAlert, UsersRound, Wallet } from "lucide-react";
 
-export type SalesTab = "analytics" | "planExecution" | "assortment" | "skuSales" | "primary" | "stock" | "outstock" | "plans" | "kpi" | "promo" | "problems" | "pnl" | "akt" | "dso" | "dmp" | "battle" | "system" | "agents" | "worktime" | "method";
+export type SalesTab = "analytics" | "planExecution" | "assortment" | "skuSales" | "primary" | "stock" | "outstock" | "plans" | "kpi" | "promo" | "problems" | "pnl" | "akt" | "dso" | "dmp" | "battle" | "system" | "agents" | "worktime" | "method" | "headcount";
 
 /**
  * Разделы продаж — кнопки в верхней панели, каждая открывает свою страницу. Настройки продаж — в «Настройки».
  * permission — кнопка видна только с этим правом (право на сами «Продажи» проверяет layout раздела).
  */
-export const salesTabs: { key: SalesTab; label: string; description: string; href: string; icon: typeof TrendingUp; permission?: string }[] = [
+export const salesTabs: { key: SalesTab; label: string; short?: string; description: string; href: string; icon: typeof TrendingUp; permission?: string }[] = [
   { key: "analytics", label: "Вторичка", description: "план, факт и работа ТП", href: "/sales", icon: TrendingUp },
   { key: "planExecution", label: "Выполнение плана", description: "отставание по регионам и ТП", href: "/sales/plan-execution", icon: Target },
   { key: "agents", label: "Агенты", description: "карточки и прогресс ТП", href: "/sales/agents", icon: Contact },
@@ -22,6 +22,16 @@ export const salesTabs: { key: SalesTab; label: string; description: string; hre
   { key: "kpi", label: "KPI", description: "показатели агентов", href: "/sales/kpi", icon: Award },
   { key: "problems", label: "Проблемные агенты", description: "отклонения от плана", href: "/sales/problems", icon: TriangleAlert },
   { key: "worktime", label: "Рабочее время", description: "графики и опоздания ТП", href: "/sales/worktime", icon: AlarmClock },
+  // Страница HR → «Оргструктура»: РМ вводит фактическую численность своих регионов (hr.headcount — признак из /api/auth/me, у HR тоже).
+  {
+    key: "headcount",
+    label: "Численность по регионам",
+    short: "Численность",
+    description: "план и факт ТП и СВР, нехватка",
+    href: "/hr/org/headcount",
+    icon: UsersRound,
+    permission: "hr.headcount",
+  },
   { key: "system", label: "Система", description: "маршрут, дистрибуция и деньги", href: "/sales/system", icon: Gauge },
   { key: "pnl", label: "P&L дилеров", description: "прибыль и убытки", href: "/sales/pnl", icon: Wallet, permission: "finance.read" },
   { key: "akt", label: "Акт сверки", description: "взаиморасчёты", href: "/sales/akt", icon: FileCheck, permission: "finance.read" },

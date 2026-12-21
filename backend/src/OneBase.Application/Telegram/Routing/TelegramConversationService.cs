@@ -79,15 +79,34 @@ public sealed class TelegramConversationService(IAppDbContext db, IAuditLogger a
     }
 
     /// <summary>Остановить автоответы AI в диалоге (ведёт человек) или вернуть их.</summary>
-    public async Task<TelegramConversationView> SetModeAsync(Guid accountId, long peerId, TelegramConversationMode mode, Guid userId, CancellationToken ct = default)
+    public async Task<TelegramConversationView> SetModeAsync(Guid accountId, long peerId, TelegramConversationMode mode, Guid userId, CancellationToken ct = default,
+        string? reason = null)
     {
         var conversation = await db.TelegramConversations.FirstOrDefaultAsync(c => c.AccountId == accountId && c.PeerId == peerId, ct)
                            ?? throw new KeyNotFoundException("Диалог не найден.");
+        if (db.TelegramConversations.Entry(conversation).State == EntityState.Unchanged)
+        {
+            // Режим меняют и мимо отслеживания (ConversationModes.SetAsync — ExecuteUpdate): строка, загруженная раньше в этом же контексте,
+            // могла устареть — без перечитывания «Передать AI» решил бы, что AI уже ведёт диалог.
+            await db.TelegramConversations.Entry(conversation).ReloadAsync(ct);
+        }
+
         var from = conversation.Mode;
-        conversation.Mode = mode;
+        // Кнопка человека: «Веду я» — пауза до «Передать AI»; «Передать AI» — AI снова отвечает, диалог ни за кем не закреплён.
+        reason ??= mode == TelegramConversationMode.Ai ? TelegramConversationModeReasons.HandBack : TelegramConversationModeReasons.Takeover;
+        if (!ConversationModes.Apply(db, conversation, mode, reason, userId, clock.GetUtcNow()))
+        {
+            return await ViewAsync(conversation, ct); // уже так (рекрутер пишет не первое сообщение) — ни записи, ни журнала
+        }
+
+        if (mode == TelegramConversationMode.Ai)
+        {
+            conversation.AssignedUserId = null;
+        }
+
         await SaveAsync(conversation, userId, ct);
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.conversation.mode", nameof(TelegramConversation), conversation.Id.ToString(),
-            new { accountId, peerId, from = from.ToString(), to = mode.ToString() }, ct);
+            new { accountId, peerId, from = from.ToString(), to = mode.ToString(), reason }, ct);
         return await ViewAsync(conversation, ct);
     }
 

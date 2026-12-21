@@ -18,6 +18,7 @@ import home from "./home";
 import hr from "./hr";
 import hrOrg from "./hrOrg";
 import hrOrgPanel from "./hrOrgPanel";
+import hrOrgHeadcount from "./hrOrgHeadcount";
 import hrVacancies from "./hrVacancies";
 import lib from "./lib";
 import myDay from "./myDay";
@@ -27,6 +28,7 @@ import recruitment from "./recruitment";
 import screening from "./screening";
 import hhSearch from "./hhSearch";
 import vacancyHh from "./vacancyHh";
+import openResumes from "./openResumes";
 import requests from "./requests";
 import rights from "./rights";
 import sales from "./sales";
@@ -133,6 +135,8 @@ export const uz: Dict = {
   ...hr,
   ...hrOrg,
   ...hrOrgPanel,
+  // «Численность по регионам»: план и факт ТП и СВР, ввод факта РМ.
+  ...hrOrgHeadcount,
   ...hrVacancies,
   // «Мой отдел» и заявки на увольнение.
   ...myDepartment,
@@ -155,6 +159,8 @@ export const uz: Dict = {
   ...screening,
   ...hhSearch,
   ...vacancyHh,
+  // «Открытые резюме»: поиск по резюме, «Сохранённые», «Комментарий», первичный звонок HH.
+  ...openResumes,
   ...agents,
   ...lib,
   ...common,

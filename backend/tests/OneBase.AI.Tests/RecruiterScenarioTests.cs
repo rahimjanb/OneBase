@@ -95,7 +95,7 @@ public class RecruiterScenarioDbTests(DataManagerDb fixture) : IClassFixture<Dat
         Assert.Equal("Понимаю Ваши ожидания. Сейчас по этой вакансии предусмотрена зарплата от 4 000 000 до 6 000 000 сум. Итоговая сумма зависит от опыта " +
                      "и результатов собеседования. Рассматриваете такие условия?", await LastAsync(db, chat));
         Assert.DoesNotContain(await HrHarness.SentAsync(db, chat), t => t.Contains("договоримся") || t.Contains("Сразу") || t.Contains("8 млн"));
-        Assert.Contains("зарплата 4,000,000–6,000,000", (await JournalAsync(db, chat))[^1].Basis);
+        Assert.Contains("зарплата от 4 000 000 до 6 000 000 сум (оклад не указан)", (await JournalAsync(db, chat))[^1].Basis);
     }
 
     // ---------- 2. Три сообщения подряд — один ответ ----------

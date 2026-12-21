@@ -13,8 +13,9 @@ using OneBase.Domain.Telegram;
 namespace OneBase.Application.Recruitment.Kanban;
 
 /// <summary>
-/// Доска подбора (HR → Подбор → Kanban): девять колонок поверх заявок (CandidateApplication), карточка кандидата по заявке, переносы с
-/// проверкой правил (KanbanRules), ответственный, комментарии, офферы, стажировки, «Неразобранные» и показатели. Этапы меняет
+/// Доска подбора (HR → Подбор → Kanban): шесть колонок поверх заявок (CandidateApplication) — Кандидаты (разделы Telegram, HeadHunter, другие,
+/// «Ожидание ответа»), Собеседование 1, Собеседование 2, Стажер, Принят, Отказ; карточка кандидата по заявке, переносы с проверкой правил
+/// (KanbanRules), ответственный, комментарии, офферы, стажировки и обучающие материалы, «Неразобранные» и показатели. Этапы меняет
 /// RecruitmentService.ChangeStageAsync (история, срок хранения, аудит) — у доски нет своей смены этапа. Права — как у подбора: смотреть —
 /// «Подбор: просмотр», менять — «Подбор: управление», офферы — «Подбор: офферы».
 /// </summary>
@@ -24,7 +25,8 @@ public sealed partial class KanbanService(
     ScreeningService screening,
     RecruitmentTelegramService telegram,
     IAuditLogger audit,
-    TimeProvider clock)
+    TimeProvider clock,
+    TrainingMaterials training)
 {
     private static readonly InterviewStatus[] LiveInterviews =
         [InterviewStatus.Proposed, InterviewStatus.Awaiting, InterviewStatus.Confirmed, InterviewStatus.Rescheduled];
@@ -40,11 +42,28 @@ public sealed partial class KanbanService(
         var filtered = Filtered(ctx, query);
         var columns = new List<KanbanColumnView>();
         var ids = new List<(string Column, int Total, List<Guid> Ids)>();
+        var status = KanbanRules.Column(query.Status)?.Key;
         foreach (var column in KanbanRules.Columns)
         {
-            var q = InColumn(filtered, column.Key);
+            if (status is not null && column.Key != status)
+            {
+                ids.Add((column.Key, 0, [])); // фильтр «Статус» — показываем одну колонку
+                continue;
+            }
+
+            var q = InColumn(filtered, column.Key, query.Section);
             ids.Add((column.Key, await q.CountAsync(ct), await Page(q, 0, KanbanRules.PageSize).ToListAsync(ct)));
         }
+
+        var sections = new List<KanbanSectionView>();
+        foreach (var section in KanbanRules.Sections)
+        {
+            sections.Add(new KanbanSectionView(section.Key, section.Title, await InColumn(filtered, KanbanRules.Candidates, section.Key).CountAsync(ct)));
+        }
+
+        var places = await db.Vacancies.AsNoTracking().Where(v => v.ArchivedAt == null).Select(v => new { v.City, v.Districts }).ToListAsync(ct);
+        var candidateDistricts = await db.CandidateApplications.AsNoTracking().Where(a => a.Candidate!.District != null)
+            .Select(a => a.Candidate!.District!).Distinct().ToListAsync(ct);
 
         var cards = await CardsAsync(ctx, ids.SelectMany(x => x.Ids).ToList(), settings?.FollowUpHours ?? 24, ct);
         foreach (var column in KanbanRules.Columns)
@@ -59,7 +78,10 @@ public sealed partial class KanbanService(
             await RecruitersAsync(ct),
             await db.Departments.AsNoTracking().OrderBy(d => d.Name).Select(d => new RecruitmentOption(d.Id, d.Name, null)).ToListAsync(ct),
             RecruitmentRules.Sources.Select(s => new KanbanOption(s, SourceLabel(s))).ToList(),
-            KanbanRules.RejectReasons);
+            KanbanRules.RejectReasons, sections,
+            places.Select(p => p.City?.Trim()).Where(c => !string.IsNullOrEmpty(c)).Select(c => c!).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList(),
+            places.SelectMany(p => p.Districts).Concat(candidateDistricts).Select(d => d.Trim()).Where(d => d.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList());
     }
 
     /// <summary>Следующая страница колонки («Показать ещё»).</summary>
@@ -67,7 +89,7 @@ public sealed partial class KanbanService(
     {
         Read(ctx);
         var column = KanbanRules.Column(key) ?? throw new FieldNotFoundException("Колонки нет.");
-        var q = InColumn(Filtered(ctx, query), key);
+        var q = InColumn(Filtered(ctx, query), key, query.Section);
         var list = await Page(q, Math.Max(0, offset), Math.Clamp(size, 1, KanbanRules.MaxPageSize)).ToListAsync(ct);
         var follow = await db.RecruitmentSettings.AsNoTracking().Select(s => (int?)s.FollowUpHours).FirstOrDefaultAsync(ct) ?? 24;
         var cards = await CardsAsync(ctx, list, follow, ct);
@@ -89,16 +111,36 @@ public sealed partial class KanbanService(
                 && db.TelegramConversationMessages.Any(m => m.ConversationId == c.Id))
             .Select(c => c.RelatedId!.Value);
 
-    private IQueryable<CandidateApplication> InColumn(IQueryable<CandidateApplication> q, string column)
+    /// <summary>
+    /// Заявки колонки. «Кандидаты» — новые и на отборе, с разделом: по источнику (telegram, hh, другие) или «Ожидание ответа» (последнее сообщение
+    /// наше, кандидат молчит). «Ждут решения» — в колонке своего собеседования: было второе собеседование — «Собеседование 2», иначе «1».
+    /// </summary>
+    private IQueryable<CandidateApplication> InColumn(IQueryable<CandidateApplication> q, string column, string? section = null)
     {
-        var waiting = WaitingCandidates();
-        return column switch
+        switch (column)
         {
-            KanbanRules.Applications => q.Where(a => a.Stage == ApplicationStage.New && !waiting.Contains(a.CandidateId)),
-            KanbanRules.Candidates => q.Where(a => a.Stage == ApplicationStage.Screening && !waiting.Contains(a.CandidateId)),
-            KanbanRules.Waiting => q.Where(a => (a.Stage == ApplicationStage.New || a.Stage == ApplicationStage.Screening) && waiting.Contains(a.CandidateId)),
-            _ => KanbanRules.Column(column) is { } c ? q.Where(StageIn(c.Stages)) : q.Where(_ => false),
-        };
+            case KanbanRules.Candidates:
+                q = q.Where(a => a.Stage == ApplicationStage.New || a.Stage == ApplicationStage.Screening);
+                var waiting = WaitingCandidates();
+                return section switch
+                {
+                    KanbanRules.SectionTelegram => q.Where(a => a.Source == "telegram"),
+                    KanbanRules.SectionHh => q.Where(a => a.Source == "hh"),
+                    KanbanRules.SectionOther => q.Where(a => a.Source != "telegram" && a.Source != "hh"),
+                    KanbanRules.SectionWaiting => q.Where(a => waiting.Contains(a.CandidateId)),
+                    _ => q,
+                };
+            case KanbanRules.Interview:
+                return q.Where(a => a.Stage == ApplicationStage.Interview
+                                    || a.Stage == ApplicationStage.Decision && !db.ApplicationEvents.Any(e => e.ApplicationId == a.Id
+                                        && (e.ToStage == ApplicationStage.Interview2 || e.FromStage == ApplicationStage.Interview2)));
+            case KanbanRules.Interview2:
+                return q.Where(a => a.Stage == ApplicationStage.Interview2
+                                    || a.Stage == ApplicationStage.Decision && db.ApplicationEvents.Any(e => e.ApplicationId == a.Id
+                                        && (e.ToStage == ApplicationStage.Interview2 || e.FromStage == ApplicationStage.Interview2)));
+            default:
+                return KanbanRules.Column(column) is { } c ? q.Where(StageIn(c.Stages)) : q.Where(_ => false);
+        }
     }
 
     private static Expression<Func<CandidateApplication, bool>> StageIn(IReadOnlyList<ApplicationStage> stages)
@@ -141,6 +183,20 @@ public sealed partial class KanbanService(
         if (query.DepartmentId is { } department)
         {
             q = q.Where(a => a.Vacancy!.DepartmentId == department);
+        }
+
+        if (Clean(query.Region, 200) is { } region)
+        {
+            var lowerRegion = region.ToLower();
+            q = q.Where(a => a.Vacancy!.City != null && a.Vacancy.City.ToLower() == lowerRegion);
+        }
+
+        if (Clean(query.District, 100) is { } district)
+        {
+            // Район вакансии или район кандидата (поле «Район» в карточке кандидата, «Открытые резюме»).
+            var lowerDistrict = district.ToLower();
+            q = q.Where(a => a.Vacancy!.Districts.Contains(district)
+                             || (a.Candidate!.District != null && a.Candidate.District.ToLower() == lowerDistrict));
         }
 
         if (query.From is { } from)
@@ -238,6 +294,7 @@ public sealed partial class KanbanService(
                 a.Id, a.CandidateId, Name = a.Candidate!.FullName, a.VacancyId, Vacancy = a.Vacancy!.Title, a.Source, a.Stage, a.CreatedAt, a.StageChangedAt,
                 LastActivity = a.Candidate.LastActivityAt, Owner = a.AssignedToId ?? a.Vacancy.RecruiterId, a.AutoMovesOff, a.CloseReason, a.RejectReason,
                 AvatarAt = a.Candidate.AvatarKey != null ? a.Candidate.AvatarUpdatedAt ?? a.Candidate.CreatedAt : (DateTimeOffset?)null, a.Candidate.City,
+                a.Vacancy.Districts, a.ClosedAt,
             })
             .ToListAsync(ct);
         var candidateIds = rows.Select(r => r.CandidateId).Distinct().ToList();
@@ -246,7 +303,7 @@ public sealed partial class KanbanService(
             .ToDictionaryAsync(x => x.Key, x => x.Overall, ct);
         var names = await UserNamesAsync(rows.Select(r => r.Owner), ct);
         var conversations = await HrConversations().AsNoTracking().Where(c => candidateIds.Contains(c.RelatedId!.Value))
-            .Select(c => new { c.Id, Candidate = c.RelatedId!.Value, c.Mode, c.Status }).ToListAsync(ct);
+            .Select(c => new { c.Id, Candidate = c.RelatedId!.Value, c.Mode, c.Status, c.ModeReason }).ToListAsync(ct);
         var conversationIds = conversations.Select(c => c.Id).ToList();
         var stats = await db.TelegramConversationMessages.AsNoTracking().Where(m => conversationIds.Contains(m.ConversationId))
             .GroupBy(m => m.ConversationId)
@@ -274,10 +331,15 @@ public sealed partial class KanbanService(
         var needHr = await db.RecruitmentExceptions.AsNoTracking()
             .Where(e => e.Status == RecruitmentExceptionStatus.Open && e.CandidateId != null && candidateIds.Contains(e.CandidateId!.Value))
             .Select(e => e.CandidateId!.Value).Distinct().ToListAsync(ct);
-        var sources = await db.ApplicationEvents.AsNoTracking()
+        // Последний отказ: кто отказал (HR, AI, правило, кандидат) и с какого этапа.
+        var rejections = await db.ApplicationEvents.AsNoTracking()
             .Where(e => ids.Contains(e.ApplicationId) && (e.ToStage == ApplicationStage.Rejected || e.ToStage == ApplicationStage.Withdrawn))
-            .GroupBy(e => e.ApplicationId).Select(g => g.OrderByDescending(e => e.At).Select(e => new { e.ApplicationId, e.Source }).First())
-            .ToDictionaryAsync(x => x.ApplicationId, x => x.Source, ct);
+            .GroupBy(e => e.ApplicationId).Select(g => g.OrderByDescending(e => e.At).Select(e => new { e.ApplicationId, e.Source, e.FromStage }).First())
+            .ToDictionaryAsync(x => x.ApplicationId, ct);
+        // Было второе собеседование — «ждёт решения» стоит в «Собеседовании 2».
+        var secondRound = (await db.ApplicationEvents.AsNoTracking()
+            .Where(e => ids.Contains(e.ApplicationId) && (e.ToStage == ApplicationStage.Interview2 || e.FromStage == ApplicationStage.Interview2))
+            .Select(e => e.ApplicationId).Distinct().ToListAsync(ct)).ToHashSet();
 
         var result = new Dictionary<Guid, KanbanCard>();
         foreach (var r in rows)
@@ -299,17 +361,22 @@ public sealed partial class KanbanService(
             var interview = interviews.FirstOrDefault(i => i.ApplicationId == r.Id && LiveInterviews.Contains(i.Status))
                             ?? interviews.FirstOrDefault(i => i.ApplicationId == r.Id);
             var lastIn = dialogs.Select(d => stats.TryGetValue(d.Id, out var s) ? s.LastIn : null).Max();
+            var round2 = r.Stage == ApplicationStage.Interview2 || r.Stage == ApplicationStage.Decision && secondRound.Contains(r.Id);
+            var closedNotHired = RecruitmentRules.IsClosed(r.Stage) && r.Stage != ApplicationStage.Hired;
+            var rejection = closedNotHired ? rejections.GetValueOrDefault(r.Id) : null;
             result[r.Id] = new KanbanCard(r.Id, r.CandidateId, r.Name, r.VacancyId, r.Vacancy, r.Source, r.Stage.ToString(),
-                KanbanRules.ColumnOf(r.Stage, waiting is not null), scores.TryGetValue(r.Id, out var score) ? score : null, r.CreatedAt, r.StageChangedAt,
+                KanbanRules.ColumnOf(r.Stage, round2), scores.TryGetValue(r.Id, out var score) ? score : null, r.CreatedAt, r.StageChangedAt,
                 new[] { r.LastActivity, r.StageChangedAt, lastIn ?? DateTimeOffset.MinValue }.Max(), r.Owner, r.Owner is { } o2 ? names.GetValueOrDefault(o2) : null,
                 dialogs.Sum(d => unread.GetValueOrDefault(d.Id)), messages,
                 dialogs.Any(d => d.Mode == TelegramConversationMode.Ai && d.Status == TelegramConversationStatus.Active), r.AutoMovesOff,
                 interview is null ? null : new KanbanInterviewBadge(interview.StartsAt, interview.Status.ToString(), interview.CandidateConfirmation.ToString(), interview.Format),
                 waiting, offers.FirstOrDefault(o => o.ApplicationId == r.Id)?.Status.ToString(),
                 internships.FirstOrDefault(i => i.ApplicationId == r.Id)?.EndOn,
-                RecruitmentRules.IsClosed(r.Stage) && r.Stage != ApplicationStage.Hired ? KanbanRules.ReasonLabel(r.CloseReason) ?? r.RejectReason : null,
-                RecruitmentRules.IsClosed(r.Stage) && r.Stage != ApplicationStage.Hired ? sources.GetValueOrDefault(r.Id) : null,
-                needHr.Contains(r.CandidateId), ctx.CanManage ? Moves(r.Stage) : [], r.AvatarAt, r.City);
+                closedNotHired ? KanbanRules.ReasonLabel(r.CloseReason) ?? r.RejectReason : null,
+                rejection?.Source,
+                needHr.Contains(r.CandidateId), ctx.CanManage ? Moves(r.Stage) : [], r.AvatarAt, r.City,
+                AiState(dialogs.Select(d => (d.Mode, d.Status, d.ModeReason))), r.Districts, round2 ? 2 : 1, r.Stage == ApplicationStage.Decision,
+                rejection?.FromStage is { } from ? KanbanRules.StageTitle(from) : null, r.ClosedAt);
         }
 
         return result;
@@ -317,7 +384,27 @@ public sealed partial class KanbanService(
 
     /// <summary>Колонки, куда HR может перенести карточку этапа.</summary>
     private static IReadOnlyList<string> Moves(ApplicationStage stage) =>
-        KanbanRules.Targets(stage).Select(KanbanRules.ColumnOf).Distinct().ToList();
+        KanbanRules.Targets(stage).Select(s => KanbanRules.ColumnOf(s)).Distinct().ToList();
+
+    /// <summary>
+    /// Индикатор AI на карточке по диалогам кандидата: ai — AI ведёт активный диалог; recruiter — рекрутер написал или взял диалог; paused — AI на
+    /// паузе (передал вопрос, запрет связи, сбой); null — диалога нет.
+    /// </summary>
+    private static string? AiState(IEnumerable<(TelegramConversationMode Mode, TelegramConversationStatus Status, string? Reason)> dialogs)
+    {
+        var list = dialogs.ToList();
+        if (list.Count == 0)
+        {
+            return null;
+        }
+
+        if (list.Any(d => d.Mode == TelegramConversationMode.Ai && d.Status == TelegramConversationStatus.Active))
+        {
+            return AiControls.Ai;
+        }
+
+        return list.Any(d => d.Mode == TelegramConversationMode.Manual && TelegramConversationModeReasons.ByHuman(d.Reason)) ? AiControls.Recruiter : AiControls.Paused;
+    }
 
     private async Task<List<RecruitmentOption>> RecruitersAsync(CancellationToken ct)
     {
