@@ -91,6 +91,15 @@ import {
   Sigma,
   SquareCheckBig,
   Undo2,
+  Banknote,
+  Bookmark,
+  ChevronDown,
+  ClipboardCheck,
+  FileSearch,
+  GraduationCap,
+  PersonStanding,
+  Smartphone,
+  Snowflake,
   type LucideIcon,
 } from "lucide-react";
 import { Fragment } from "react";
@@ -154,6 +163,15 @@ export const STEP_ICON: Record<WhatsNewIcon, LucideIcon> = {
   weekCompare: GitCompareArrows,
   regionsTotal: Sigma,
   ordersCalendar: CalendarCheck,
+  staffNorm: ClipboardCheck,
+  headcount: PersonStanding,
+  departmentPicker: UsersRound,
+  openResumes: FileSearch,
+  aiPause: CirclePause,
+  salaryKpi: Banknote,
+  boardStages: Columns3,
+  training: GraduationCap,
+  multiAccount: Smartphone,
 };
 
 /** Кольцо процента без числа — форма, а не данные. */
@@ -1534,6 +1552,229 @@ export function WhatsNewPreview({ icon, color }: { icon: WhatsNewIcon; color: Wh
             ))}
           </div>
           <span className="self-start rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold text-ink-2">{t("заявки по дню ввода")}</span>
+        </Card>
+      );
+    case "staffNorm":
+      // Таблица участков: норматив, ставки и вакансии полосами; у одной строки — отметка «сверх норматива»; ниже — «+ ставка» и Linko.
+      return (
+        <Card icon={ClipboardCheck} color={color} title={t("Штат и норматив")}>
+          <div className="grid grid-cols-[1.4fr_repeat(3,1fr)] items-center gap-x-3 gap-y-2 text-[11px] font-medium text-ink-3">
+            <span className="truncate">{t("Участок")}</span>
+            <span className="truncate text-right">{t("Норматив")}</span>
+            <span className="truncate text-right">{t("Ставок")}</span>
+            <span className="truncate text-right">{t("Вакансий")}</span>
+            {[
+              { w: "70%", over: false },
+              { w: "56%", over: true },
+              { w: "62%", over: false },
+            ].map((row, i) => (
+              <span key={i} className="contents">
+                <Line w={row.w} />
+                <span aria-hidden className={`ml-auto h-3.5 w-8 rounded-full ${c.soft}`} />
+                <span aria-hidden className={`ml-auto h-3.5 w-8 rounded-full ${row.over ? "bg-warn/30" : "bg-line-strong"}`} />
+                <span aria-hidden className="ml-auto h-3.5 w-6 rounded-full bg-line-strong" />
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Plus} tone={c.text}>{t("+ ставка")}</Chip>
+            <Chip icon={Snowflake} tone="text-warn">{t("сверх норматива")}</Chip>
+            <Chip icon={Activity} tone={c.text}>{t("ТП по факту (Linko)")}</Chip>
+          </div>
+        </Card>
+      );
+    case "headcount":
+      // Регионы: план и факт ТП двумя полосами, справа — нехватка (красным) или «всё на месте» (зелёным).
+      return (
+        <Card icon={PersonStanding} color={color} title={t("Численность по регионам")}>
+          {[
+            { plan: "78%", fact: "52%", short: true },
+            { plan: "64%", fact: "64%", short: false },
+            { plan: "70%", fact: "48%", short: true },
+          ].map((row, i) => (
+            <div key={i} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <Line w="24%" className="shrink-0" />
+              <span className="flex flex-1 flex-col gap-1">
+                <span aria-hidden className={`block h-1.5 rounded-full ${c.dot} opacity-40`} style={{ width: row.plan }} />
+                <span aria-hidden className={`block h-1.5 rounded-full ${c.dot}`} style={{ width: row.fact }} />
+              </span>
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${row.short ? "bg-bad/15 text-bad" : "bg-ok/15 text-ok"}`}>
+                {row.short ? t("Не хватает") : t("Укомплектован")}
+              </span>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip>
+              <span aria-hidden className={`h-1.5 w-4 rounded-full ${c.dot} opacity-40`} />
+              {t("План")}
+            </Chip>
+            <Chip>
+              <span aria-hidden className={`h-1.5 w-4 rounded-full ${c.dot}`} />
+              {t("Факт")}
+            </Chip>
+            <Chip icon={Users} tone={c.text}>{t("ТП и СВР")}</Chip>
+          </div>
+        </Card>
+      );
+    case "departmentPicker":
+      // Список «Отдел» открыт: строки отделов (одна выбрана); ниже — люди выбранного отдела.
+      return (
+        <Card icon={UsersRound} color={color} title={t("Мой отдел")}>
+          <div className="flex items-center gap-2 rounded-[10px] border border-line px-3 py-2">
+            <span className="text-[12px] text-ink-3">{t("Отдел")}</span>
+            <Line w="38%" className="flex-1" />
+            <ChevronDown aria-hidden className="size-4 text-ink-3" />
+          </div>
+          <div className="flex flex-col gap-1.5 rounded-[10px] bg-muted p-2">
+            {[52, 40, 46].map((w, i) => (
+              <span key={i} className={`flex items-center gap-2 rounded-md px-2 py-1 ${i === 1 ? c.soft : ""}`}>
+                <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${i === 1 ? c.dot : "bg-line-strong"}`} />
+                <Line w={`${w}%`} />
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={ShieldCheck} tone={c.text}>{t("Все отделы")}</Chip>
+            <Chip icon={Briefcase} tone={c.text}>{t("Кадровые заявки")}</Chip>
+          </div>
+        </Card>
+      );
+    case "openResumes":
+      // Строка поиска с фильтрами и два найденных резюме; у одного — закладка «Сохранён».
+      return (
+        <Card icon={FileSearch} color={color} title={t("Открытые резюме")}>
+          <div className="flex items-center gap-2 rounded-[10px] border border-line px-3 py-2">
+            <SearchCheck aria-hidden className={`size-4 shrink-0 ${c.text}`} />
+            <Line w="48%" />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip>{t("Должность")}</Chip>
+            <Chip>{t("Район")}</Chip>
+            <Chip>{t("Навыки")}</Chip>
+            <Chip>{t("Стаж")}</Chip>
+          </div>
+          {[true, false].map((saved, i) => (
+            <div key={i} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <span aria-hidden className="size-6 shrink-0 rounded-full bg-line-strong/70" />
+              <span className="flex flex-1 flex-col gap-1.5">
+                <Line w={i ? "46%" : "58%"} />
+                <Line w="78%" className="opacity-60" />
+              </span>
+              <Bookmark aria-hidden className={`size-4 shrink-0 ${saved ? c.text : "text-ink-4"}`} fill={saved ? "currentColor" : "none"} />
+            </div>
+          ))}
+        </Card>
+      );
+    case "aiPause":
+      // Переписка: кандидат слева, рекрутер справа; сверху — «AI на паузе», снизу — кнопка «Передать AI».
+      return (
+        <Card icon={CirclePause} color={color} title={t("Диалоги Telegram")} badge={t("AI на паузе")}>
+          <div className="flex flex-col gap-2">
+            <span className="flex w-[70%] flex-col gap-1.5 self-start rounded-[12px] rounded-bl-[4px] bg-muted px-3 py-2">
+              <Line w="86%" />
+              <Line w="54%" className="opacity-60" />
+            </span>
+            <span className={`flex w-[64%] flex-col gap-1.5 self-end rounded-[12px] rounded-br-[4px] border ${c.border} ${c.soft} px-3 py-2`}>
+              <span className={`text-[10px] font-semibold ${c.text}`}>{t("Рекрутер ведёт диалог")}</span>
+              <Line w="80%" />
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Bot} tone={c.text}>{t("Передать AI")}</Chip>
+            <Chip icon={History} tone={c.text}>{t("Журнал переключений")}</Chip>
+          </div>
+        </Card>
+      );
+    case "salaryKpi":
+      // Поля вакансии: оклад, переменная часть, как считается KPI; ниже — районы работы чипами.
+      return (
+        <Card icon={Banknote} color={color} title={t("Вакансия")}>
+          {[t("Оклад"), t("Переменная часть"), t("Как считается KPI")].map((label, i) => (
+            <div key={label} className="flex items-center gap-3 rounded-[10px] bg-muted px-3 py-2">
+              <span className="w-[132px] shrink-0 truncate text-[12px] text-ink-2 max-md:w-[108px] max-md:text-[11px]">{label}</span>
+              <Line w={["34%", "28%", "62%"][i]} className={i === 0 ? c.dot : ""} />
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={MapPin} tone={c.text}>{t("Районы работы")}</Chip>
+            <Chip icon={ShieldCheck} tone={c.text}>{t("AI называет только эти суммы")}</Chip>
+          </div>
+        </Card>
+      );
+    case "boardStages":
+      // Шесть колонок доски в два ряда; у «Отказа» — красная метка, у «Принят» — зелёная.
+      return (
+        <Card icon={Columns3} color={color} title="Kanban">
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { title: t("Кандидаты"), cards: 2, tone: "text-ink-2" },
+              { title: t("Собеседование 1"), cards: 2, tone: "text-ink-2" },
+              { title: t("Собеседование 2"), cards: 1, tone: "text-ink-2" },
+              { title: t("Стажер"), cards: 1, tone: c.text },
+              { title: t("Принят"), cards: 1, tone: "text-ok" },
+              { title: t("Отказ"), cards: 1, tone: "text-bad" },
+            ].map((col) => (
+              <span key={col.title} className="flex min-w-0 flex-col gap-1.5 rounded-[10px] bg-muted p-1.5">
+                <span className={`truncate text-[10px] font-semibold ${col.tone}`}>{col.title}</span>
+                {Array.from({ length: col.cards }, (_, k) => (
+                  <span key={k} aria-hidden className="flex items-center gap-1 rounded-md border border-line bg-surface-solid p-1">
+                    <span className={`size-3 shrink-0 rounded-full ${k === 0 ? c.soft : "bg-line-strong"}`} />
+                    <span className="h-1.5 flex-1 rounded-full bg-line-strong" />
+                  </span>
+                ))}
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Send} tone={c.text}>Telegram</Chip>
+            <Chip icon={SearchCheck} tone={c.text}>HeadHunter</Chip>
+            <Chip icon={Hourglass} tone={c.text}>{t("Ожидание ответа")}</Chip>
+          </div>
+        </Card>
+      );
+    case "training":
+      // Сообщение стажёру со ссылкой, отметка «отправлено» и кнопка «Отправить ещё раз».
+      return (
+        <Card icon={GraduationCap} color={color} title={t("Обучающие материалы")}>
+          <span className={`flex w-[78%] flex-col gap-1.5 self-end rounded-[12px] rounded-br-[4px] border ${c.border} ${c.soft} px-3 py-2`}>
+            <Line w="72%" />
+            <span className="flex items-center gap-1.5">
+              <FileText aria-hidden className={`size-3.5 shrink-0 ${c.text}`} />
+              <Line w="58%" className="opacity-70" />
+            </span>
+          </span>
+          <div className="flex items-center gap-2 rounded-[10px] bg-muted px-3 py-2">
+            <CircleCheck aria-hidden className="size-4 shrink-0 text-ok" />
+            <span className="text-[12px] font-medium text-ink-2">{t("Отправлено один раз")}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={Repeat} tone={c.text}>{t("Отправить ещё раз")}</Chip>
+          </div>
+        </Card>
+      );
+    case "multiAccount":
+      // «Отправлять через»: два номера отмечены галочками, третий — нет; ниже — автоотчёты и рассылки.
+      return (
+        <Card icon={Smartphone} color={color} title={t("Отправлять через")}>
+          <div className="flex flex-col gap-1.5 rounded-[10px] border border-line px-3 py-2">
+            {[
+              { w: "46%", on: true },
+              { w: "40%", on: true },
+              { w: "52%", on: false },
+            ].map((row, i) => (
+              <span key={i} className="flex items-center gap-2.5">
+                <span aria-hidden className={`grid size-4 shrink-0 place-items-center rounded-[4px] border ${row.on ? `${c.border} ${c.soft}` : "border-line-strong"}`}>
+                  {row.on && <Check className={`size-3 ${c.text}`} />}
+                </span>
+                <Smartphone aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+                <Line w={row.w} />
+              </span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip icon={FileText} tone={c.text}>{t("Автоотчёты")}</Chip>
+            <Chip icon={Send} tone={c.text}>{t("Рассылки")}</Chip>
+          </div>
         </Card>
       );
     case "resume":
