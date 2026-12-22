@@ -18,7 +18,7 @@ import { Breadcrumbs, TopbarSearch } from "./TopbarSearch";
 /**
  * Верхняя панель — одна на все страницы (живёт в layout, поэтому не перерисовывается и не пропадает при переходах).
  * На компьютере (ТЗ dashboard): высота 64, название раздела, в модулях с разделами — «‹», название модуля и вкладки с «Ещё» (ModuleNav), поиск по центру,
- * справа «Мой отдел» (руководителю подразделения), тема, язык, уведомления, разделитель и меню пользователя с градиентным аватаром.
+ * справа «Мой отдел» (руководителю подразделения и администратору), тема, язык, уведомления, разделитель и меню пользователя с градиентным аватаром.
  * На телефоне это тёмная шапка приложения (ТЗ 1base-mobile-home): логотип и справа три круглые кнопки 40×40 — поиск, уведомления, аватар;
  * тема и язык — в «Профиле» нижней панели, «Мой отдел» — в меню аватара; кнопки разделов — второй строкой.
  * Отступ сверху — под вырез экрана и строку состояния в установленном приложении (safe area). Панель стоит над областью прокрутки.
@@ -27,7 +27,7 @@ import { Breadcrumbs, TopbarSearch } from "./TopbarSearch";
 export function Topbar({ me, permissions }: { me: Me | null; permissions: readonly string[] | null }) {
   // Отделы в поиске — только доступные пользователю.
   const openDepartments = me && permissions ? departmentCodes.filter((code) => departmentOpen(code, permissions, me.departments)) : null;
-  // «Мой отдел» — руководителю подразделения (отделы из /api/auth/me).
+  // «Мой отдел» — руководителю подразделения и администратору (отделы из /api/auth/me).
   const myDepartment = Boolean(me?.myDepartments?.length);
   return (
     <div data-topbar className="relative z-40 shrink-0 bg-sidebar pt-[env(safe-area-inset-top)] text-sidebar-text lg:border-b lg:border-line lg:bg-transparent lg:pt-0 lg:text-ink-2">

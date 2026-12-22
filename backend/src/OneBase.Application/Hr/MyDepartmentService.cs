@@ -141,7 +141,8 @@ public sealed record MyDepartmentView(
     IReadOnlyList<MyDepartmentOrder> Orders,
     IReadOnlyList<MyDepartmentTask> Tasks,
     IReadOnlyList<MyDepartmentVacancy> Vacancies,
-    IReadOnlyList<MyDepartmentRequest> Requests);
+    IReadOnlyList<MyDepartmentRequest> Requests,
+    bool AllDepartments = false);
 
 /// <summary>Заявка на увольнение из формы: кто (сотрудник Verifix или пользователь), причина (код и текст), комментарий, дата, нужна ли замена.</summary>
 public sealed record DismissalInput(Guid? EmployeeId, Guid? UserId, string? ReasonKind, string? Reason, string? Comment, DateOnly? DesiredDate, bool NeedReplacement);
@@ -183,19 +184,22 @@ public sealed record DismissalRow(
 
 public sealed record DismissalList(IReadOnlyList<DismissalRow> Rows, bool CanDecide);
 
-/// <summary>Кто открывает «Мой отдел»: отделы, которыми руководит (work.DepartmentHeads); права — для решений HR по увольнениям.</summary>
-public sealed record MyDepartmentContext(Guid UserId, IReadOnlyList<Guid> HeadOf, IReadOnlySet<string> Permissions)
+/// <summary>
+/// Кто открывает «Мой отдел»: руководитель — отделы, которыми руководит (work.DepartmentHeads); администратор (роль «Администратор») — все
+/// отделы, без ?department= открывается Home (отдел, которым он руководит, иначе его отдел). Права — для решений HR по увольнениям.
+/// </summary>
+public sealed record MyDepartmentContext(Guid UserId, IReadOnlyList<Guid> HeadOf, IReadOnlySet<string> Permissions, bool Admin = false, Guid? Home = null)
 {
     /// <summary>Решения по заявкам на увольнение — HR (право «HR»).</summary>
     public bool DecidesDismissals => Permissions.Contains(Security.Permissions.HrRead);
 }
 
 /// <summary>
-/// «Мой отдел» — рабочее место руководителя подразделения (work.DepartmentHeads): люди отдела (Verifix и пользователи OneBase), должности,
+/// «Мой отдел» — рабочее место руководителя подразделения (work.DepartmentHeads; администратору — все отделы): люди отдела (Verifix и пользователи OneBase), должности,
 /// руководители, графики и сменные отчёты, задания на выпуск, задачи отдела, статистика дня и кадровые заявки. Кадровые действия идут через
 /// HR: заявка на вакансию и на замену — HiringRequest «Подбора», вакансии — те же Vacancy (руководитель приостанавливает, возобновляет и
 /// закрывает вакансии своего отдела), заявка на увольнение — <see cref="HrDismissalRequest"/>: решение HR сотрудника не увольняет.
-/// Права проверяются здесь: чужой отдел — 404, без руководства — 403. Все изменения — с историей (hr.StaffRequestEvents) и в аудите.
+/// Права проверяются здесь: чужой отдел — 404, не руководитель и не администратор — 403. Все изменения — с историей (hr.StaffRequestEvents) и в аудите.
 /// </summary>
 public sealed class MyDepartmentService(
     IAppDbContext db,
@@ -211,10 +215,20 @@ public sealed class MyDepartmentService(
     public async Task<MyDepartmentContext> ContextAsync(Guid userId, IReadOnlySet<string> permissions, CancellationToken ct)
     {
         var heads = await db.WorkDepartmentHeads.AsNoTracking().Where(h => h.UserId == userId).Select(h => h.DepartmentId).ToListAsync(ct);
-        return new MyDepartmentContext(userId, heads, permissions);
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == userId)
+            .Select(u => new { u.DepartmentId, Admin = u.Roles.Any(r => r.Role.Name == SystemRoles.Admin) }).FirstOrDefaultAsync(ct);
+        if (user is not { Admin: true })
+        {
+            return new MyDepartmentContext(userId, heads, permissions);
+        }
+
+        // Администратор — все отделы; первым открывается тот, которым он руководит (первый по названию), иначе его отдел.
+        var all = await db.Departments.AsNoTracking().OrderBy(d => d.Name).Select(d => d.Id).ToListAsync(ct);
+        var home = all.FirstOrDefault(heads.Contains) is var own && own != Guid.Empty ? own : user.DepartmentId;
+        return new MyDepartmentContext(userId, all, permissions, true, home);
     }
 
-    /// <summary>Отделы, которыми руководит пользователь (кнопка «Мой отдел» видна, если список не пуст).</summary>
+    /// <summary>Отделы «Моего отдела»: руководителя — свои, администратора — все (кнопка «Мой отдел» видна, если список не пуст).</summary>
     public async Task<IReadOnlyList<MyDepartmentRef>> DepartmentsAsync(MyDepartmentContext ctx, CancellationToken ct) =>
         ctx.HeadOf.Count == 0
             ? []
@@ -227,7 +241,7 @@ public sealed class MyDepartmentService(
     {
         if (ctx.HeadOf.Count == 0)
         {
-            throw new FieldForbiddenException("«Мой отдел» открывает руководитель подразделения.");
+            throw new FieldForbiddenException("«Мой отдел» открывает руководитель подразделения или администратор.");
         }
 
         if (!ctx.HeadOf.Contains(departmentId))
@@ -243,12 +257,12 @@ public sealed class MyDepartmentService(
         var departments = await DepartmentsAsync(ctx, ct);
         if (departments.Count == 0)
         {
-            throw new FieldForbiddenException("«Мой отдел» открывает руководитель подразделения.");
+            throw new FieldForbiddenException("«Мой отдел» открывает руководитель подразделения или администратор.");
         }
 
         var department = departmentId is { } wanted
             ? departments.FirstOrDefault(d => d.Id == wanted) ?? throw new FieldNotFoundException("Отдел не найден среди ваших.")
-            : departments[0];
+            : departments.FirstOrDefault(d => d.Id == ctx.Home) ?? departments[0];
         var today = Today();
         var now = clock.GetUtcNow();
 
@@ -286,7 +300,7 @@ public sealed class MyDepartmentService(
             shifts.Count(s => s.Date >= weekStart && s.Status != nameof(ProductionShiftStatus.Cancelled)));
 
         return new MyDepartmentView(department, departments, heads, today, divisions.Count > 0, stats, people, positions, schedules, shifts, orders, tasks,
-            vacancies, requests);
+            vacancies, requests, ctx.Admin);
     }
 
     private Task<HashSet<long>> DivisionsOfAsync(string departmentCode, CancellationToken ct) => HrDepartmentScope.DivisionsAsync(db, departmentCode, ct);

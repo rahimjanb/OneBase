@@ -47,6 +47,7 @@ const titles: Record<string, string> = {
   "/hr/employees": "Сотрудники",
   "/hr/org": "Оргструктура",
   "/hr/org/headcount": "Численность по регионам",
+  "/hr/org/staffing": "Штат и норматив",
   "/hr/replacements": "Заявки на замену",
   "/hr/attendance": "Посещаемость",
   "/hr/deviations": "Опоздания и отсутствия",

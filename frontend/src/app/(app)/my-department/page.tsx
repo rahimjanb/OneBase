@@ -20,7 +20,7 @@ const one = (sp: SearchParams, key: string) => {
 const tabs: MyDepartmentTab[] = ["people", "shifts", "work", "stats", "requests"];
 
 /**
- * «Мой отдел» (кнопка справа в шапке) — руководитель подразделения: сотрудники, должности, руководители, смены, задания, статистика и кадровые
+ * «Мой отдел» (кнопка справа в шапке) — руководитель подразделения и администратор (все отделы): сотрудники, должности, руководители, смены, задания, статистика и кадровые
  * заявки. ?department= — отдел (у руководителя нескольких отделов), ?tab= — вкладка (people, shifts, work, stats, requests).
  */
 export default async function MyDepartmentPage({ searchParams }: { searchParams: Promise<SearchParams> }) {

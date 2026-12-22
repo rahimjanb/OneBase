@@ -150,7 +150,7 @@ public sealed class AuthController(
             HrOrg = await org.CanSeeAsync(id, permissions.ToHashSet(), ct),
             // «Численность по регионам» (HR → «Оргструктура»; у РМ — кнопка в «Продажах»): право «HR» или РМ хотя бы одного региона оргструктуры.
             HrHeadcount = await headcount.CanSeeAsync(id, permissions.ToHashSet(), ct),
-            // «Мой отдел» (кнопка справа в шапке): отделы, которыми руководит пользователь (work.DepartmentHeads); пусто — кнопки нет.
+            // «Мой отдел» (кнопка справа в шапке): отделы, которыми руководит пользователь (work.DepartmentHeads), у администратора — все; пусто — кнопки нет.
             MyDepartments = await myDepartment.DepartmentsAsync(await myDepartment.ContextAsync(id, permissions.ToHashSet(), ct), ct),
             // «Производство → План»: начальник производства, мастер цеха (назначен в справочнике цехов или руководит цехом) или доступ к «Производству».
             ProductionPlan = await productionPlans.OpensAsync(await procurement.ContextAsync(id, permissions.ToHashSet(), ct), ct),

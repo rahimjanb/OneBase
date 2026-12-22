@@ -4885,6 +4885,10 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Dealer")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<Guid?>("DepartmentId")
                         .HasColumnType("uuid");
 
@@ -4941,6 +4945,12 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<int>("TpNorm")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TwizosNorm")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4964,8 +4974,124 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_HrOrgNodes_Counts", "\"Positions\" >= 0 AND \"Filled\" >= 0 AND \"Vacancies\" >= 0");
 
+                            t.HasCheckConstraint("CK_HrOrgNodes_Norms", "\"TpNorm\" >= 0 AND \"TwizosNorm\" >= 0");
+
                             t.HasCheckConstraint("CK_HrOrgNodes_SvrCounts", "\"SvrPlan\" >= 0 AND \"SvrFilled\" >= 0");
                         });
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrOrgNormChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("From")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RegionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("To")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id")
+                        .HasName("PK_HrOrgNormChanges");
+
+                    b.HasIndex("At")
+                        .HasDatabaseName("IX_HrOrgNormChanges_At");
+
+                    b.HasIndex("RegionId", "At")
+                        .HasDatabaseName("IX_HrOrgNormChanges_RegionId_At");
+
+                    b.ToTable("OrgNormChanges", "hr");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrOrgSlot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsNew")
+                        .HasColumnType("boolean");
+
+                    b.Property<long?>("LinkoUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("PersonName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<Guid>("RegionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<long?>("Salary")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedById")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id")
+                        .HasName("PK_HrOrgSlots");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HrOrgSlots_Code");
+
+                    b.HasIndex("LinkoUserId")
+                        .HasDatabaseName("IX_HrOrgSlots_LinkoUserId");
+
+                    b.HasIndex("RegionId", "Role", "SortOrder")
+                        .HasDatabaseName("IX_HrOrgSlots_RegionId_Role_SortOrder");
+
+                    b.ToTable("OrgSlots", "hr");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Hr.HrReference", b =>
@@ -21972,6 +22098,26 @@ namespace OneBase.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ParentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_HrOrgNodes_Parent");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrOrgNormChange", b =>
+                {
+                    b.HasOne("OneBase.Domain.Hr.HrOrgNode", null)
+                        .WithMany()
+                        .HasForeignKey("RegionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_HrOrgNormChanges_Region");
+                });
+
+            modelBuilder.Entity("OneBase.Domain.Hr.HrOrgSlot", b =>
+                {
+                    b.HasOne("OneBase.Domain.Hr.HrOrgNode", null)
+                        .WithMany()
+                        .HasForeignKey("RegionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_HrOrgSlots_Region");
                 });
 
             modelBuilder.Entity("OneBase.Domain.Hr.HrReplacementDecision", b =>

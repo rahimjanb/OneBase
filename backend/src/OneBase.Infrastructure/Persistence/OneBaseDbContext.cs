@@ -256,6 +256,8 @@ public sealed class OneBaseDbContext(DbContextOptions<OneBaseDbContext> options)
     public DbSet<HrSyncRun> HrSyncRuns => Set<HrSyncRun>();
     public DbSet<HrSyncState> HrSyncStates => Set<HrSyncState>();
     public DbSet<HrOrgNode> HrOrgNodes => Set<HrOrgNode>();
+    public DbSet<HrOrgSlot> HrOrgSlots => Set<HrOrgSlot>();
+    public DbSet<HrOrgNormChange> HrOrgNormChanges => Set<HrOrgNormChange>();
     public DbSet<HrReplacementDecision> HrReplacementDecisions => Set<HrReplacementDecision>();
     public DbSet<HrDismissalRequest> HrDismissalRequests => Set<HrDismissalRequest>();
     public DbSet<HrStaffRequestEvent> HrStaffRequestEvents => Set<HrStaffRequestEvent>();

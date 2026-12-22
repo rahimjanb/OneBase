@@ -50,7 +50,13 @@ public class HrHandBackTests(DataManagerDb fixture) : IClassFixture<DataManagerD
         var recruiter = await RecruiterUserAsync(db); // уведомления — тем, у кого право «Подбор персонала: управление»
         var vacancy = await _hr.OpenVacancyAsync(sp);
         var number = (await db.Vacancies.AsNoTracking().SingleAsync(v => v.Id == vacancy)).Number;
+        // Сценарий идёт ~1,5 часа: поздно вечером (Ташкент) он перешёл бы через полночь, и AI поздоровался бы заново («новый день»).
         var start = DateTimeOffset.UtcNow;
+        if (start.ToOffset(TimeSpan.FromHours(5)).Hour >= 21)
+        {
+            start = start.AddHours(-4);
+        }
+
         fixture.Clock.Now = start;
         try
         {

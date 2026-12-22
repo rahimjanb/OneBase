@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, ChevronUp, List, Minus, Network, Plus, Search, UsersRound, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, ClipboardCheck, List, Minus, Network, Plus, Search, UsersRound, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/i18n/client";
@@ -46,11 +46,14 @@ const FILTERS: { key: OrgFilter; label: string }[] = [
 
 /** «Численность по регионам»: план и факт ТП и СВР, нехватка (HR и РМ своих регионов). */
 const HEADCOUNT = "/hr/org/headcount";
+/** «Штат и норматив»: норматив и ставки штатки по участкам (те же люди, что «Численность»). */
+const STAFFING = "/hr/org/staffing";
 
 /**
  * HR → «Оргструктура»: дерево подчинения со ставками, занятыми и вакансиями. Ноутбук — всё дерево с линиями связей, телефон — вертикальная ветка
  * с аккордеонами PM. Поиск подсвечивает найденное и раскрывает путь, фильтры оставляют руководителей видимыми, «Список» — та же структура таблицей.
- * headcount — пользователю открыта «Численность по регионам» (признак hrHeadcount из /api/auth/me): кнопка в панели инструментов и у итогов.
+ * headcount — пользователю открыты «Численность по регионам» и «Штат и норматив» (признак hrHeadcount из /api/auth/me): кнопки в панели
+ * инструментов и у итогов.
  */
 export function OrgStructure({ initial, headcount = false }: { initial: OrgTree; headcount?: boolean }) {
   const t = useT();
@@ -311,6 +314,15 @@ export function OrgStructure({ initial, headcount = false }: { initial: OrgTree;
             >
               <UsersRound aria-hidden className="size-4" strokeWidth={1.8} />
               {t("Численность по регионам")}
+            </Link>
+          )}
+          {headcount && (
+            <Link
+              href={STAFFING}
+              className="flex h-10 items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink-2 hover:text-ink"
+            >
+              <ClipboardCheck aria-hidden className="size-4" strokeWidth={1.8} />
+              {t("Штат и норматив")}
             </Link>
           )}
           <OrgExport tree={tree} />
@@ -585,6 +597,15 @@ function Kpi({ node, headcount }: { node: OrgNode; headcount: boolean }) {
             <span className="flex items-center gap-2">
               <UsersRound aria-hidden className="size-4 text-ink-3" strokeWidth={1.8} />
               {t("Численность по регионам")}
+            </span>
+            <ChevronRight aria-hidden className="size-4 text-ink-3" />
+          </Link>
+        )}
+        {headcount && (
+          <Link href={STAFFING} className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2.5 text-[13px] font-medium text-ink">
+            <span className="flex items-center gap-2">
+              <ClipboardCheck aria-hidden className="size-4 text-ink-3" strokeWidth={1.8} />
+              {t("Штат и норматив")}
             </span>
             <ChevronRight aria-hidden className="size-4 text-ink-3" />
           </Link>

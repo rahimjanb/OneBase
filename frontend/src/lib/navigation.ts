@@ -32,7 +32,7 @@ export const navPermissions: Record<string, string[]> = {
   // «Численность по регионам» (hr.headcount — признак из /api/auth/me: HR и РМ своих регионов) раздел HR целиком не открывает: у РМ вход —
   // вкладка в «Продажах» и вкладка самой страницы.
   "/hr": ["hr.read", "integrations.manage", "hr.department", "hr.requests", "hr.org", "hr.recruitment.read", "hr.recruitment.manage"],
-  // «Мой отдел» — руководитель подразделения (my.department — признак из /api/auth/me: отделы, которыми он руководит).
+  // «Мой отдел» — руководитель подразделения и администратор (my.department — признак из /api/auth/me: его отделы, у администратора — все).
   "/my-department": ["my.department"],
   "/reports": workspacePermissions,
   "/base": ["files.read"],
@@ -96,7 +96,7 @@ export type MeAccess = {
 /**
  * Права экрана: права пользователя и признаки из /api/auth/me — hr.department (руководитель отдела с подразделениями Verifix видит HR),
  * hr.requests (заявки на сотрудника), hr.org («Оргструктура»: HR и руководители отделов), hr.headcount («Численность по регионам»: HR и РМ
- * своих регионов), my.department (руководит подразделением — «Мой отдел»),
+ * своих регионов), my.department (руководит подразделением или администратор — «Мой отдел»),
  * production.planview («Производство → План»: начальник производства, мастер цеха или доступ к «Производству»),
  * production.shiftview («Производство → Смены»: ещё и назначенный мастер смены),
  * production.settings («Настройки → Отделы → Производство»: начальник производства, нормировщик отходов, администратор пользователей),

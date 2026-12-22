@@ -33,7 +33,7 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
     {
         using var scope = fixture.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
-        var saved = await db.HrOrgNodes.AsNoTracking().ToListAsync();
+        var saved = await HrOrgSnapshot.TakeAsync(db);
         try
         {
             await test(scope.ServiceProvider, db);
@@ -43,32 +43,22 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
             await db.SalesUserScopes.Where(s => s.UserId == fixture.ViewerId || s.UserId == fixture.DataAdminId).ExecuteDeleteAsync();
             await db.SalesRegions.Where(r => r.Id == fixture.BukharaId).ExecuteUpdateAsync(u => u.SetProperty(r => r.DirectionId, (Guid?)null));
             await db.SalesDirections.Where(d => d.Name == "Тест численности").ExecuteDeleteAsync();
-            await db.Database.ExecuteSqlRawAsync("UPDATE hr.\"OrgNodes\" SET \"ParentId\" = NULL");
-            await db.Database.ExecuteSqlRawAsync("DELETE FROM hr.\"OrgNodes\"");
+            await HrOrgSnapshot.ClearAsync(db);
             await db.HrEmployees.Where(e => e.VerifixId == TestVerifixId).ExecuteDeleteAsync();
-            db.ChangeTracker.Clear();
-            var ids = saved.Select(n => n.Id).ToHashSet();
-            var added = new HashSet<Guid>();
-            while (added.Count < saved.Count)
-            {
-                foreach (var n in saved.Where(n => !added.Contains(n.Id) && (n.ParentId is null || added.Contains(n.ParentId.Value) || !ids.Contains(n.ParentId.Value))))
-                {
-                    db.HrOrgNodes.Add(n);
-                    await db.SaveChangesAsync();
-                    added.Add(n.Id);
-                }
-            }
+            await saved.AddBackAsync(db);
         }
     }
 
     [PostgresFact]
     public async Task Migration_backfills_svr_and_hr_sees_every_region_with_totals() => await WithOrgAsync(async (sp, db) =>
     {
-        // Заполнение миграцией: у каждого региона по плану один СВР, по факту — один, если СВР указан; у остальных узлов — 0.
+        // Заполнение миграцией: факт СВР — один, если СВР указан; план СВР — норматив СВР «Штата и норматива» (Ташкент и Самарканд — 2, Кибрай и
+        // Пискент — 0, остальные — 1); у остальных узлов — 0.
         var nodes = await db.HrOrgNodes.AsNoTracking().ToListAsync();
         var regions = nodes.Where(n => n.Kind == HrOrgKinds.Region).ToList();
         Assert.Equal(22, regions.Count);
-        Assert.All(regions, r => Assert.Equal((1, r.PersonName is null ? 0 : 1), (r.SvrPlan, r.SvrFilled)));
+        Assert.All(regions, r => Assert.Equal(r.PersonName is null ? 0 : 1, r.SvrFilled));
+        Assert.All(regions, r => Assert.Equal(r.Title switch { "Ташкент город" or "Самарканд" => 2, "Кибрай" or "Пискент · Бука · Нурафшон" => 0, _ => 1 }, r.SvrPlan));
         Assert.All(nodes.Where(n => n.Kind != HrOrgKinds.Region), n => Assert.Equal((0, 0), (n.SvrPlan, n.SvrFilled)));
         Assert.All(nodes, n => Assert.Null(n.FactUpdatedAt));
 
@@ -76,8 +66,8 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
         var tree = await org.TreeAsync(await org.ContextAsync(fixture.AdminId, Hr, default), default);
         Assert.Equal(new HrOrgSvr(22, 15), tree.SvrTotals);
         Assert.Equal(new HrOrgSvr(22, 15), Node(tree, "Коммерческий директор").SvrTotal);
-        Assert.Equal(new HrOrgSvr(8, 2), Node(tree, "PM 1").SvrTotal);
-        Assert.Equal(new HrOrgSvr(1, 1), Node(tree, "Ташкент город").Svr);
+        Assert.Equal(new HrOrgSvr(7, 2), Node(tree, "PM 1").SvrTotal);
+        Assert.Equal(new HrOrgSvr(2, 1), Node(tree, "Ташкент город").Svr);
         Assert.Equal(new HrOrgSvr(1, 0), Node(tree, "Чирчик").Svr);
         Assert.Equal(new HrOrgSvr(0, 0), Node(tree, "PM 1").Svr);
         // Прежние итоги ставок не изменились.
@@ -93,13 +83,14 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
         Assert.Equal("Ташкент город", list.Rows[0].Title);
         Assert.Equal("Навои", list.Rows[^1].Title);
         Assert.All(list.Rows, r => Assert.True(r.CanEditFact && r.CanEditPlan));
-        Assert.Equal(new HrHeadcountTotals(22, 212, 133, 79, 27, 22, 15, 7, 19, 18, 7), list.Totals);
+        // План ТП — норматив ТП «Штата и норматива» (136), а не ставки расписания (212).
+        Assert.Equal(new HrHeadcountTotals(22, 136, 133, 19, 27, 22, 15, 7, 9, 7, 7), list.Totals);
 
         var tashkent = list.Rows.Single(r => r.Title == "Ташкент город");
         Assert.Equal(("PM 1", "Аваз", "Мухлиса Мирзахматова"), (tashkent.PmTitle, tashkent.PmPerson, tashkent.SvrName));
-        Assert.Equal((27, 14, 13, 4, 1, 1, 0), (tashkent.TpPlan, tashkent.TpFact, tashkent.TpShortage, tashkent.TpVacancies, tashkent.SvrPlan, tashkent.SvrFact, tashkent.SvrShortage));
+        Assert.Equal((16, 14, 2, 4, 2, 1, 1), (tashkent.TpPlan, tashkent.TpFact, tashkent.TpShortage, tashkent.TpVacancies, tashkent.SvrPlan, tashkent.SvrFact, tashkent.SvrShortage));
         var chirchik = list.Rows.Single(r => r.Title == "Чирчик");
-        Assert.Equal((8, 0, 1), (chirchik.TpShortage, chirchik.SvrFact, chirchik.SvrShortage));
+        Assert.Equal((5, 0, 1), (chirchik.TpShortage, chirchik.SvrFact, chirchik.SvrShortage));
 
         // Подсказка Linko не ломает страницу: филиал «Хоразм» сопоставлен с «Хорезмом», ТП считаются, если данные загрузились.
         var khorazm = list.Rows.Single(r => r.Title == "Хорезм");
@@ -136,12 +127,12 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
         Assert.Equal(("Хорезм", "PM 4", "Аброр Бекбергенов"), (khorazm.Title, khorazm.PmTitle, khorazm.SvrName));
         Assert.True(khorazm.CanEditFact);
         Assert.False(khorazm.CanEditPlan);
-        Assert.Equal(new HrHeadcountTotals(1, 12, 9, 3, 0, 1, 1, 0, 1, 1, 0), list.Totals);
+        Assert.Equal(new HrHeadcountTotals(1, 8, 9, 0, 0, 1, 1, 0, 0, 0, 0), list.Totals);
 
         // Факт ТП и СВР своего региона.
         var saved = await headcount.SaveAsync(rm, khorazm.NodeId, new HrHeadcountInput(11, 2), default);
         var row = Assert.Single(saved.Rows);
-        Assert.Equal((12, 11, 1, 1, 2, 0), (row.TpPlan, row.TpFact, row.TpShortage, row.SvrPlan, row.SvrFact, row.SvrShortage));
+        Assert.Equal((8, 11, 0, 1, 2, 0), (row.TpPlan, row.TpFact, row.TpShortage, row.SvrPlan, row.SvrFact, row.SvrShortage));
         Assert.Equal("Наблюдатель", row.FactUpdatedBy);
         Assert.NotNull(row.FactUpdatedAt);
         Assert.Equal(row.FactUpdatedAt, saved.UpdatedAt);
@@ -224,9 +215,11 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
         var kokand = list.Rows[0];
         var saved = await headcount.SaveAsync(rm, kokand.NodeId, new HrHeadcountInput(12, 0), default);
         // Людей больше плана: нехватки нет, «сверх плана» — дело экрана; нехватка СВР появилась.
-        Assert.Equal((11, 12, 0, 1, 0, 1), (saved.Rows[0].TpPlan, saved.Rows[0].TpFact, saved.Rows[0].TpShortage, saved.Rows[0].SvrPlan, saved.Rows[0].SvrFact, saved.Rows[0].SvrShortage));
-        // Нехватка — сумма нехваток регионов: 6, хотя план − факт = 5 (лишний ТП Коканда не закрывает Фергану и Наманган).
-        Assert.Equal(new HrHeadcountTotals(4, 40, 35, 6, 1, 4, 3, 1, 3, 2, 1), saved.Totals);
+        Assert.Equal((7, 12, 0, 1, 0, 1), (saved.Rows[0].TpPlan, saved.Rows[0].TpFact, saved.Rows[0].TpShortage, saved.Rows[0].SvrPlan, saved.Rows[0].SvrFact, saved.Rows[0].SvrShortage));
+        saved = await headcount.SaveAsync(rm, list.Rows[2].NodeId, new HrHeadcountInput(5, null), default);
+        // Нехватка — сумма нехваток регионов: 3 (Наманган 8 − 5), хотя людей в сумме больше плана (31 при плане 26): лишние ТП Коканда не
+        // закрывают Наманган.
+        Assert.Equal(new HrHeadcountTotals(4, 26, 31, 3, 1, 4, 3, 1, 2, 1, 1), saved.Totals);
 
         var khorazm = await db.HrOrgNodes.AsNoTracking().SingleAsync(n => n.Title == "Хорезм");
         await Assert.ThrowsAsync<FieldForbiddenException>(() => headcount.SaveAsync(rm, khorazm.Id, new HrHeadcountInput(1, null), default));
@@ -253,7 +246,7 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
         var row = saved.Rows.Single(r => r.NodeId == chirchik.NodeId);
         Assert.Equal((10, 3, 7, 2, 1, 1), (row.TpPlan, row.TpFact, row.TpShortage, row.SvrPlan, row.SvrFact, row.SvrShortage));
         Assert.Equal("Администратор", row.FactUpdatedBy);
-        Assert.Equal(new HrHeadcountTotals(22, 214, 136, 78, 27, 23, 16, 7, 19, 18, 7), saved.Totals);
+        Assert.Equal(new HrHeadcountTotals(22, 141, 136, 21, 27, 23, 16, 7, 9, 7, 7), saved.Totals);
         var entry = Assert.Single(await db.AuditLogs.AsNoTracking().Where(a => a.EntityId == chirchik.NodeId.ToString()).ToListAsync());
         Assert.Equal("hr.org.updated", entry.Action);
 
@@ -261,7 +254,9 @@ public class HrOrgHeadcountDbTests(DataManagerDb fixture) : IClassFixture<DataMa
         var access = await org.ContextAsync(fixture.AdminId, Hr, default);
         var history = Assert.Single(await org.HistoryAsync(access, chirchik.NodeId, default));
         Assert.Equal("updated", history.Action);
-        Assert.Contains(new HrOrgChange("positions", "8", "10"), history.Changes);
+        // План ТП — норматив ТП кондитерки «Штата и норматива» (Twizos у Чирчика 0); ставки расписания не меняются.
+        Assert.Contains(new HrOrgChange("tpNorm", "5", "10"), history.Changes);
+        Assert.DoesNotContain(history.Changes, c => c.Field == "positions");
         Assert.Contains(new HrOrgChange("filled", "0", "3"), history.Changes);
         Assert.Contains(new HrOrgChange("svrPlan", "1", "2"), history.Changes);
         Assert.Contains(new HrOrgChange("svrFilled", "0", "1"), history.Changes);

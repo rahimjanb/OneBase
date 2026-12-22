@@ -109,6 +109,7 @@ internal static class HrModel
             {
                 t.HasCheckConstraint("CK_HrOrgNodes_Counts", "\"Positions\" >= 0 AND \"Filled\" >= 0 AND \"Vacancies\" >= 0");
                 t.HasCheckConstraint("CK_HrOrgNodes_SvrCounts", "\"SvrPlan\" >= 0 AND \"SvrFilled\" >= 0");
+                t.HasCheckConstraint("CK_HrOrgNodes_Norms", "\"TpNorm\" >= 0 AND \"TwizosNorm\" >= 0");
             });
             e.HasKey(x => x.Id).HasName("PK_HrOrgNodes");
             e.HasIndex(x => new { x.ParentId, x.SortOrder }).HasDatabaseName("IX_HrOrgNodes_ParentId_SortOrder");
@@ -118,11 +119,40 @@ internal static class HrModel
             e.Property(x => x.PersonName).HasMaxLength(300);
             e.Property(x => x.Meta).HasMaxLength(300);
             e.Property(x => x.Tone).HasMaxLength(16);
+            e.Property(x => x.Dealer).HasMaxLength(200);
             e.HasOne<HrOrgNode>().WithMany().HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_HrOrgNodes_Parent");
             e.HasOne<OneBase.Domain.Identity.Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("FK_HrOrgNodes_Departments_DepartmentId");
             e.HasOne<HrEmployee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("FK_HrOrgNodes_HrEmployees_EmployeeId");
+        });
+
+        // «Штат и норматив»: ставки штатки участков. Код ставки уникален; удалить регион со ставками нельзя (Restrict) — ставки не теряются.
+        b.Entity<HrOrgSlot>(e =>
+        {
+            e.ToTable("OrgSlots", Schema);
+            e.HasKey(x => x.Id).HasName("PK_HrOrgSlots");
+            e.HasIndex(x => x.Code).IsUnique().HasDatabaseName("UX_HrOrgSlots_Code");
+            e.HasIndex(x => new { x.RegionId, x.Role, x.SortOrder }).HasDatabaseName("IX_HrOrgSlots_RegionId_Role_SortOrder");
+            e.HasIndex(x => x.LinkoUserId).HasDatabaseName("IX_HrOrgSlots_LinkoUserId");
+            e.Property(x => x.Code).HasMaxLength(32);
+            e.Property(x => x.Role).HasMaxLength(16);
+            e.Property(x => x.Status).HasMaxLength(24);
+            e.Property(x => x.PersonName).HasMaxLength(300);
+            e.Property(x => x.Note).HasMaxLength(300);
+            e.HasOne<HrOrgNode>().WithMany().HasForeignKey(x => x.RegionId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_HrOrgSlots_Region");
+        });
+
+        // История норматива участка; удалили регион (а ставок у него уже нет) — история уходит вместе с ним.
+        b.Entity<HrOrgNormChange>(e =>
+        {
+            e.ToTable("OrgNormChanges", Schema);
+            e.HasKey(x => x.Id).HasName("PK_HrOrgNormChanges");
+            e.HasIndex(x => new { x.RegionId, x.At }).HasDatabaseName("IX_HrOrgNormChanges_RegionId_At");
+            e.HasIndex(x => x.At).HasDatabaseName("IX_HrOrgNormChanges_At");
+            e.Property(x => x.Role).HasMaxLength(16);
+            e.Property(x => x.ByName).HasMaxLength(200);
+            e.HasOne<HrOrgNode>().WithMany().HasForeignKey(x => x.RegionId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("FK_HrOrgNormChanges_Region");
         });
 
         // Решения по агентам на замену («оставить», задача СВР / PM): история по ТП. Задача — ссылка; удалили её — ссылка снимается.

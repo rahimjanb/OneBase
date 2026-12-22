@@ -149,6 +149,8 @@ export type MyDepartmentView = {
   tasks: DepartmentTask[];
   vacancies: DepartmentVacancy[];
   requests: DepartmentRequest[];
+  /** Администратор: в списке все отделы, а не только те, которыми он руководит. */
+  allDepartments?: boolean;
 };
 
 export type DismissalInput = {

@@ -9,13 +9,15 @@ namespace OneBase.Api.Controllers;
 /// <summary>
 /// HR → «Оргструктура»: штатное расписание OneBase — дерево подчинения со ставками, занятыми и открытыми вакансиями. Видят HR и руководители
 /// отделов, правит HR; проверяет HrOrgService, а не интерфейс. «Численность по регионам» (headcount) — HR и региональные менеджеры своих
-/// регионов (HrOrgHeadcountService): РМ вводит только факт ТП и СВР.
+/// регионов (HrOrgHeadcountService): РМ вводит только факт ТП и СВР. «Штат и норматив» (staffing) — те же люди: норматив правит HR, новую
+/// ставку открывают HR и РМ своих участков (HrStaffingService).
 /// </summary>
 [ApiController]
 [Authorize]
 [FieldErrors]
 [Route("api/hr/org")]
-public sealed class HrOrgController(HrOrgService org, HrReplacementService replacements, HrOrgHeadcountService headcount) : ControllerBase
+public sealed class HrOrgController(HrOrgService org, HrReplacementService replacements, HrOrgHeadcountService headcount, HrStaffingService staffing)
+    : ControllerBase
 {
     private Task<HrOrgAccess> AccessAsync(CancellationToken ct) =>
         org.ContextAsync(User.GetUserId(), User.FindAll(OneBaseClaims.Permission).Select(c => c.Value).ToHashSet(), ct);
@@ -80,6 +82,21 @@ public sealed class HrOrgController(HrOrgService org, HrReplacementService repla
         var name = OneBase.AI.Reports.ReportService.FileName(Path.GetFileNameWithoutExtension(fileName));
         return File(writer.Write(HrOrgExport.Build(tree, now), now), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
     }
+
+    /// <summary>«Штат и норматив»: нормативы, ставки штатки и агенты Linko по участкам (HR — все, РМ — свои).</summary>
+    [HttpGet("staffing")]
+    public async Task<HrStaffing> Staffing(CancellationToken ct) =>
+        await staffing.ListAsync(await staffing.ContextAsync(User.GetUserId(), Perms, ct), ct);
+
+    /// <summary>Норматив участка по должности — только HR; изменение пишется в историю.</summary>
+    [HttpPut("staffing/{id:guid}/norm")]
+    public async Task<HrStaffing> Norm(Guid id, HrStaffingNormInput input, CancellationToken ct) =>
+        await staffing.SetNormAsync(await staffing.ContextAsync(User.GetUserId(), Perms, ct), id, input, ct);
+
+    /// <summary>«+ ставка»: открыть на участке новые ставки (HR — любой участок, РМ — свой).</summary>
+    [HttpPost("staffing/{id:guid}/slots")]
+    public async Task<HrStaffingOpened> OpenSlots(Guid id, HrStaffingSlotsInput input, CancellationToken ct) =>
+        await staffing.OpenSlotsAsync(await staffing.ContextAsync(User.GetUserId(), Perms, ct), id, input, ct);
 
     /// <summary>«Численность по регионам»: план и факт ТП и СВР, нехватка, итог. HR — все регионы, РМ — свои; остальным — 403.</summary>
     [HttpGet("headcount")]

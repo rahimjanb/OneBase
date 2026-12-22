@@ -71,6 +71,17 @@ public class HrOrgNode
 
     public Guid? FactUpdatedById { get; set; }
 
+    /// <summary>
+    /// Норматив ТП региона («Штат и норматив»): сколько ТП кондитерки и ТП Twizos положено по штату. Норматив СВР — <see cref="SvrPlan"/>.
+    /// «План ТП» в «Численности по регионам» = TpNorm + TwizosNorm. Только у региона; у остальных узлов — 0.
+    /// </summary>
+    public int TpNorm { get; set; }
+
+    public int TwizosNorm { get; set; }
+
+    /// <summary>Дилер участка («Александр Шахар») — подпись в «Штате и нормативе» и сопоставление с филиалом Linko, когда название не совпадает.</summary>
+    public string? Dealer { get; set; }
+
     public int SortOrder { get; set; }
 
     /// <summary>Отдел OneBase, которым руководит директор (для директоров управляющей команды).</summary>
@@ -118,4 +129,97 @@ public class HrReplacementDecision
     public int Month { get; set; }
     public Guid CreatedById { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>Должность ставки штатки участка: СВР, ТП кондитерка, ТП Twizos.</summary>
+public static class HrSlotRoles
+{
+    public const string Svr = "svr";
+    public const string TpCandy = "tp_candy";
+    public const string TpTwizos = "tp_twizos";
+
+    public static readonly IReadOnlyList<string> All = [Svr, TpCandy, TpTwizos];
+
+    /// <summary>ТП — кондитерка и Twizos: их сверяют с агентами Linko.</summary>
+    public static bool IsTp(string role) => role is TpCandy or TpTwizos;
+}
+
+/// <summary>
+/// Статус ставки: в наличии (работает), на замену (работает, но ищем замену), стажировка, вакансия новая, вакансия на замену (человек ушёл),
+/// заморожена (пока не ищем). Занята — в наличии, на замену, стажировка.
+/// </summary>
+public static class HrSlotStatuses
+{
+    public const string Active = "active";
+    public const string Replacing = "replacing";
+    public const string Trainee = "trainee";
+    public const string VacancyNew = "vacancy_new";
+    public const string VacancyReplace = "vacancy_replace";
+    public const string Frozen = "frozen";
+
+    public static readonly IReadOnlyList<string> All = [Active, Replacing, Trainee, VacancyNew, VacancyReplace, Frozen];
+
+    public static bool IsBusy(string status) => status is Active or Replacing or Trainee;
+
+    public static bool IsVacancy(string status) => status is VacancyNew or VacancyReplace;
+}
+
+/// <summary>
+/// Ставка штатки участка («Штат и норматив»): код (U01-K03), должность, статус, кто занимает и его код в Linko (Id пользователя Linko — по нему
+/// ставка сверяется с агентами, делающими заказы). Регион — узел оргструктуры вида «регион» (участок СВР). IsNew — ставка открыта кнопкой
+/// «+ ставка» (а не пришла из штатки); Note — территория или районы новой ставки. Salary — оклад ставки, сум.
+/// </summary>
+public class HrOrgSlot
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid RegionId { get; set; }
+
+    public required string Code { get; set; }
+
+    /// <summary><see cref="HrSlotRoles"/>.</summary>
+    public required string Role { get; set; }
+
+    /// <summary><see cref="HrSlotStatuses"/>.</summary>
+    public required string Status { get; set; }
+
+    public string? PersonName { get; set; }
+
+    public long? LinkoUserId { get; set; }
+
+    public long? Salary { get; set; }
+
+    public string? Note { get; set; }
+
+    public bool IsNew { get; set; }
+
+    public int SortOrder { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Guid? CreatedById { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public Guid? UpdatedById { get; set; }
+}
+
+/// <summary>
+/// Изменение норматива участка: должность (<see cref="HrSlotRoles"/>), было → стало, кто и когда. ByName — подпись, если автора нет среди
+/// пользователей OneBase (история перенесена из артефакта «Полевой контроль»).
+/// </summary>
+public class HrOrgNormChange
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+
+    public Guid RegionId { get; set; }
+
+    public required string Role { get; set; }
+
+    public int From { get; set; }
+
+    public int To { get; set; }
+
+    public Guid? ById { get; set; }
+
+    public string? ByName { get; set; }
+
+    public DateTimeOffset At { get; set; } = DateTimeOffset.UtcNow;
 }

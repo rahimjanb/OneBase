@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownWideNarrow, Check, Info, ListTree, Network, RotateCcw, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ClipboardCheck, Info, ListTree, Network, RotateCcw, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useT } from "@/i18n/client";
@@ -114,7 +114,7 @@ export function Headcount({ initial }: { initial: HeadcountData }) {
         <Info aria-hidden className="mt-px size-4 shrink-0" />
         <span>
           {data.scope === "all"
-            ? t("План — штатное расписание «Оргструктуры»: ставки ТП региона и СВР. Факт вводят региональные менеджеры своих регионов и HR. Нехватка = план − факт.")
+            ? t("План — норматив «Штата и норматива»: ТП (кондитерка и Twizos) и СВР участка. Факт вводят региональные менеджеры своих регионов и HR. Нехватка = план − факт.")
             : t("Введите, сколько ТП и СВР сейчас работает в ваших регионах. План задаёт HR. Нехватка = план − факт.")}
         </span>
       </p>
@@ -174,6 +174,13 @@ export function Headcount({ initial }: { initial: HeadcountData }) {
             </button>
           ))}
         </div>
+        <Link
+          href="/hr/org/staffing"
+          className="flex h-10 items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3.5 text-[13px] font-medium text-ink-2 hover:text-ink"
+        >
+          <ClipboardCheck aria-hidden className="size-4" strokeWidth={1.8} />
+          {t("Штат и норматив")}
+        </Link>
         {data.scope === "all" && (
           <Link href="/hr/org" className="flex h-10 items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3.5 text-[13px] font-medium text-ink-2 hover:text-ink">
             <Network aria-hidden className="size-4" strokeWidth={1.8} />

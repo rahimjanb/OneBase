@@ -29,29 +29,17 @@ public class HrOrgDbTests(DataManagerDb fixture) : IClassFixture<DataManagerDb>
     {
         using var scope = fixture.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
-        var saved = await db.HrOrgNodes.AsNoTracking().ToListAsync();
+        var saved = await HrOrgSnapshot.TakeAsync(db);
         try
         {
             await test(scope.ServiceProvider, db);
         }
         finally
         {
-            // Сначала снять подчинение (FK на себя — RESTRICT), потом удалить: ссылки заявок на узлы обнуляются сами (SET NULL).
-            await db.Database.ExecuteSqlRawAsync("UPDATE hr.\"OrgNodes\" SET \"ParentId\" = NULL");
-            await db.Database.ExecuteSqlRawAsync("DELETE FROM hr.\"OrgNodes\"");
+            // Ставки и подчинение (RESTRICT) — сначала, потом узлы: ссылки заявок на узлы обнуляются сами (SET NULL).
+            await HrOrgSnapshot.ClearAsync(db);
             await db.WorkDepartmentHeads.Where(h => h.UserId == fixture.ViewerId).ExecuteDeleteAsync();
-            db.ChangeTracker.Clear();
-            var ids = saved.Select(n => n.Id).ToHashSet();
-            var added = new HashSet<Guid>();
-            while (added.Count < saved.Count)
-            {
-                foreach (var n in saved.Where(n => !added.Contains(n.Id) && (n.ParentId is null || added.Contains(n.ParentId.Value) || !ids.Contains(n.ParentId.Value))))
-                {
-                    db.HrOrgNodes.Add(n);
-                    await db.SaveChangesAsync();
-                    added.Add(n.Id);
-                }
-            }
+            await saved.AddBackAsync(db);
         }
     }
 

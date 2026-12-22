@@ -200,6 +200,21 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
             node.FactUpdatedById = access.UserId;
         }
 
+        // План СВР и норматив ТП — нормативы «Штата и норматива»: их изменение — и в его истории (кроме узла, который перестал быть регионом).
+        if (node.Kind == HrOrgKinds.Region)
+        {
+            foreach (var (key, role) in new[] { ("svrPlan", HrSlotRoles.Svr), ("tpNorm", HrSlotRoles.TpCandy), ("twizosNorm", HrSlotRoles.TpTwizos) })
+            {
+                if (!Equals(before[key], after[key]))
+                {
+                    db.HrOrgNormChanges.Add(new HrOrgNormChange
+                    {
+                        RegionId = node.Id, Role = role, From = (int)before[key]!, To = (int)after[key]!, ById = access.UserId, At = node.UpdatedAt.Value,
+                    });
+                }
+            }
+        }
+
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, access.UserId.ToString(), "hr.org.updated", nameof(HrOrgNode), id.ToString(), new { before, after }, ct);
         return await ViewAsync(access, id, ct);
@@ -236,6 +251,20 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
 
         using var doc = System.Text.Json.JsonDocument.Parse(data);
         var root = doc.RootElement;
+        // «Штат и норматив»: норматив — как поле плана узла (svrPlan / tpNorm / twizosNorm); «+ ставка» — должность и коды открытых ставок.
+        if (action == HrStaffingService.NormAction && root.TryGetProperty("role", out var normRole))
+        {
+            var field = normRole.GetString() switch { HrSlotRoles.Svr => "svrPlan", HrSlotRoles.TpTwizos => "twizosNorm", _ => "tpNorm" };
+            return [new HrOrgChange(field, Text(root.TryGetProperty("from", out var f) ? f : null), Text(root.TryGetProperty("to", out var t) ? t : null))];
+        }
+
+        if (action == HrStaffingService.OpenedAction && root.TryGetProperty("role", out var openedRole))
+        {
+            var codes = root.TryGetProperty("codes", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? string.Join(", ", c.EnumerateArray().Select(x => x.GetString())) : null;
+            return [new HrOrgChange("slotsOpened", HrStaffingService.RoleLabel(openedRole.GetString() ?? ""), codes)];
+        }
+
         if (action is "hr.org.updated" or HrOrgHeadcountService.FactAction && root.TryGetProperty("before", out var before) && root.TryGetProperty("after", out var after))
         {
             return after.EnumerateObject()
@@ -256,6 +285,11 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         if (await db.HrOrgNodes.AnyAsync(n => n.ParentId == id, ct))
         {
             throw new FieldValidationException("Сначала удалите или переподчините подчинённых.");
+        }
+
+        if (await db.HrOrgSlots.AnyAsync(s => s.RegionId == id, ct))
+        {
+            throw new FieldValidationException("У региона есть ставки штатки («Штат и норматив») — регион со ставками удалить нельзя.");
         }
 
         db.HrOrgNodes.Remove(node);
@@ -370,6 +404,11 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         }
 
         var becameRegion = kind == HrOrgKinds.Region && (isNew || node.Kind != HrOrgKinds.Region);
+        if (!isNew && node.Kind == HrOrgKinds.Region && kind != HrOrgKinds.Region && await db.HrOrgSlots.AnyAsync(s => s.RegionId == node.Id, ct))
+        {
+            throw new FieldValidationException("У региона есть ставки штатки («Штат и норматив») — сделать его другим узлом нельзя.");
+        }
+
         node.ParentId = input.ParentId;
         node.Kind = kind;
         node.Title = title;
@@ -384,15 +423,22 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         node.EmployeeId = input.EmployeeId;
 
         // СВР — только у региона. Новый регион (или узел стал регионом) без значений — один СВР по плану, работает, если он указан.
+        // Норматив ТП («Штат и норматив», он же «План ТП» «Численности») — тоже только у региона; новый регион — по его ставкам.
         if (kind != HrOrgKinds.Region)
         {
             node.SvrPlan = 0;
             node.SvrFilled = 0;
+            node.TpNorm = 0;
+            node.TwizosNorm = 0;
         }
         else
         {
             node.SvrPlan = input.SvrPlan ?? (becameRegion ? 1 : node.SvrPlan);
             node.SvrFilled = input.SvrFilled ?? (becameRegion ? (person is null ? 0 : 1) : node.SvrFilled);
+            if (becameRegion && node.TpNorm + node.TwizosNorm == 0)
+            {
+                node.TpNorm = input.Positions;
+            }
         }
     }
 
@@ -447,6 +493,8 @@ public sealed class HrOrgService(IAppDbContext db, IAuditLogger audit, TimeProvi
         ["vacancies"] = n.Vacancies,
         ["svrPlan"] = n.SvrPlan,
         ["svrFilled"] = n.SvrFilled,
+        ["tpNorm"] = n.TpNorm,
+        ["twizosNorm"] = n.TwizosNorm,
         ["sortOrder"] = n.SortOrder,
         ["departmentId"] = n.DepartmentId,
         ["employeeId"] = n.EmployeeId,

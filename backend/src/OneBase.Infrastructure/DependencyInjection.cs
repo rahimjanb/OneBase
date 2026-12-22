@@ -483,6 +483,7 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Hr.HrService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgHeadcountService>();
+        services.AddScoped<OneBase.Application.Hr.HrStaffingService>();
         services.AddScoped<OneBase.Application.Hr.HrReplacementService>();
         services.AddScoped<OneBase.Application.Hr.MyDepartmentService>();
         services.AddScoped<OneBase.Application.Hr.HrOrgVacancyService>();

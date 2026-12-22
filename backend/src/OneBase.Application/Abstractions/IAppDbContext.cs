@@ -215,6 +215,8 @@ public interface IAppDbContext
 
     // HR: оргструктура — штатное расписание OneBase.
     DbSet<OneBase.Domain.Hr.HrOrgNode> HrOrgNodes { get; }
+    DbSet<OneBase.Domain.Hr.HrOrgSlot> HrOrgSlots { get; }
+    DbSet<OneBase.Domain.Hr.HrOrgNormChange> HrOrgNormChanges { get; }
     DbSet<OneBase.Domain.Hr.HrReplacementDecision> HrReplacementDecisions { get; }
     DbSet<OneBase.Domain.Hr.HrDismissalRequest> HrDismissalRequests { get; }
     DbSet<OneBase.Domain.Hr.HrStaffRequestEvent> HrStaffRequestEvents { get; }

@@ -115,7 +115,11 @@ const dict: Dict = {
     "Rozilik xodimni ishdan bo'shatmaydi: bo'shatish kadrlar tizimida rasmiylashtiriladi.",
 
   // ---------- Тексты сервера: ошибки ----------
-  "«Мой отдел» открывает руководитель подразделения.": "«Mening bo'limim»ni bo'linma rahbari ochadi.",
+  "«Мой отдел» открывает руководитель подразделения или администратор.": "«Mening bo'limim»ni bo'linma rahbari yoki administrator ochadi.",
+  "Администратор видит все отделы.": "Administrator barcha bo'limlarni ko'radi.",
+  "Не назначены.": "Tayinlanmagan.",
+  "Назначить в «Настройки → Отделы»": "«Sozlamalar → Bo'limlar»da tayinlash",
+  "Назначает администратор в «Настройки → Отделы».": "Administrator «Sozlamalar → Bo'limlar»da tayinlaydi.",
   "Отдел не найден среди ваших.": "Bo'lim sizning bo'limlaringiz orasida topilmadi.",
   "Сотрудник не найден в отделе — обновите страницу.": "Xodim bo'limda topilmadi — sahifani yangilang.",
   "Заявку на себя подать нельзя.": "O'zingizga ariza topshirib bo'lmaydi.",

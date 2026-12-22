@@ -107,6 +107,16 @@ const hrTabs: SectionTab[] = [
     permission: ["hr.headcount"],
     description: "план и факт ТП и СВР, нехватка по регионам",
   },
+  // «Штат и норматив» — те же люди, что «Численность»: норматив и ставки штатки по участкам, ТП по факту из Linko; норматив правит HR.
+  {
+    key: "staffing",
+    label: "Штат и норматив",
+    short: "Штат",
+    href: "/hr/org/staffing",
+    icon: ClipboardCheck,
+    permission: ["hr.headcount"],
+    description: "норматив и ставки штатки по участкам, ТП по факту",
+  },
   { key: "attendance", label: "Посещаемость", href: "/hr/attendance", icon: DoorOpen, permission: hrData, description: "приходы и уходы по дням" },
   { key: "deviations", label: "Опоздания и отсутствия", short: "Опоздания", href: "/hr/deviations", icon: CalendarClock, permission: hrData, description: "кто опоздал или не пришёл" },
   { key: "timesheets", label: "Табели", href: "/hr/timesheets", icon: Table2, permission: hrData, description: "рабочее время за период" },

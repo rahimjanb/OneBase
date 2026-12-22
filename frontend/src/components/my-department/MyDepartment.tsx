@@ -80,24 +80,27 @@ export function MyDepartment({ initial, tab: initialTab, links }: { initial: MyD
   return (
     <div className="space-y-5">
       {data.departments.length > 1 && (
-        <label className="flex max-w-sm items-center gap-2 text-sm text-ink-2">
-          {t("Отдел")}
-          <select
-            className={field}
-            value={data.department.id}
-            onChange={(e) => {
-              const q = new URLSearchParams({ department: e.target.value });
-              if (tab !== "people") q.set("tab", tab);
-              router.push(`/my-department?${q}`);
-            }}
-          >
-            {data.departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {t(d.name)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label className="flex w-full max-w-sm items-center gap-2 text-sm text-ink-2">
+            {t("Отдел")}
+            <select
+              className={field}
+              value={data.department.id}
+              onChange={(e) => {
+                const q = new URLSearchParams({ department: e.target.value });
+                if (tab !== "people") q.set("tab", tab);
+                router.push(`/my-department?${q}`);
+              }}
+            >
+              {data.departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {t(d.name)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {data.allDepartments && <span className="text-[13px] text-ink-3">{t("Администратор видит все отделы.")}</span>}
+        </div>
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -232,14 +235,27 @@ function People({ data, onForm }: { data: MyDepartmentView; onForm: (f: Form) =>
       </Card>
       <div className="space-y-4">
         <Card title="Руководители">
-          <ul className="space-y-2 text-sm">
-            {data.heads.map((h) => (
-              <li key={h.userId}>
-                <div className="font-medium text-ink">{h.name}</div>
-                <div className="text-xs text-ink-3">{h.position ?? t("Руководитель отдела")}</div>
-              </li>
-            ))}
-          </ul>
+          {data.heads.length === 0 ? (
+            <p className="text-sm text-ink-3">
+              {t("Не назначены.")}{" "}
+              {data.allDepartments ? (
+                <Link href="/settings/departments" className="text-accent-strong hover:underline">
+                  {t("Назначить в «Настройки → Отделы»")}
+                </Link>
+              ) : (
+                t("Назначает администратор в «Настройки → Отделы».")
+              )}
+            </p>
+          ) : (
+            <ul className="space-y-2 text-sm">
+              {data.heads.map((h) => (
+                <li key={h.userId}>
+                  <div className="font-medium text-ink">{h.name}</div>
+                  <div className="text-xs text-ink-3">{h.position ?? t("Руководитель отдела")}</div>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
         <Card title="Должности">
           {data.positions.length === 0 ? (

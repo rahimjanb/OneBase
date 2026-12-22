@@ -82,6 +82,7 @@ public class MyDepartmentDbTests(DataManagerDb fixture) : IClassFixture<DataMana
             Assert.Equal((worker.Id, "both", "Упаковщик"), (packerRow.UserId!.Value, packerRow.Source, packerRow.Position));
             Assert.Contains(view.Heads, h => h.UserId == fixture.ViewerId);
             Assert.Equal(2, view.Stats.People);
+            Assert.False(view.AllDepartments);
             Assert.Equal(["Closed", "Paused"], view.Vacancies.Single(v => v.Id == vacancy.Id).Actions.Order());
 
             // Увольнение: причина обязательна, дата не в прошлом, чужой сотрудник и «на себя» — отказ.
@@ -169,6 +170,61 @@ public class MyDepartmentDbTests(DataManagerDb fixture) : IClassFixture<DataMana
         finally
         {
             await db.WorkDepartmentHeads.Where(h => h.UserId == fixture.ViewerId).ExecuteDeleteAsync();
+        }
+    }
+
+    /// <summary>
+    /// Администратор (роль «Администратор») открывает «Мой отдел» без назначения руководителем: все отделы, первым — свой отдел, а если он
+    /// где-то руководитель — этот отдел; заявки подаёт в любом отделе. «Админ 2» и прочие роли с «админ» в названии — не администратор.
+    /// </summary>
+    [PostgresFact]
+    public async Task Administrator_sees_every_department_and_starts_with_own()
+    {
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<OneBaseDbContext>();
+        var service = sp.GetRequiredService<MyDepartmentService>();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+
+        var own = new Department { Code = $"adm-own-{tag}", Name = $"Свой {tag}" };
+        var shop = new Department { Code = $"adm-shop-{tag}", Name = $"Цех админа {tag}" };
+        db.Departments.AddRange(own, shop);
+        var adminRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == SystemRoles.Admin) ?? new Role { Name = SystemRoles.Admin };
+        var admin = new User { Login = $"adm-{tag}", FullName = "Админ Отделов", DepartmentId = own.Id };
+        admin.Roles.Add(new UserRole { Role = adminRole });
+        var worker = new User { Login = $"adm-worker-{tag}", FullName = "Рабочий Цеха", Position = "Пекарь", DepartmentId = shop.Id };
+        db.Users.AddRange(admin, worker);
+        await db.SaveChangesAsync();
+
+        try
+        {
+            var ctx = await service.ContextAsync(admin.Id, HrPerms, default);
+            Assert.True(ctx.Admin);
+            var departments = await service.DepartmentsAsync(ctx, default);
+            Assert.Equal(await db.Departments.CountAsync(), departments.Count);
+            Assert.Contains(departments, d => d.Id == shop.Id);
+
+            // Без ?department= — свой отдел; любой другой открывается; заявка на увольнение — в отделе, которым он не руководит.
+            var view = await service.ViewAsync(ctx, null, default);
+            Assert.Equal((own.Id, true), (view.Department.Id, view.AllDepartments));
+            Assert.Equal(shop.Id, (await service.ViewAsync(ctx, shop.Id, default)).Department.Id);
+            var dismissal = await service.CreateDismissalAsync(ctx, shop.Id, new DismissalInput(null, worker.Id, "own", "Уходит", null, null, false), default);
+            Assert.Equal(("dismissal", "Submitted", "Рабочий Цеха"), (dismissal.Type, dismissal.Status, dismissal.Person));
+
+            // Руководит цехом — первым открывается цех.
+            db.WorkDepartmentHeads.Add(new WorkDepartmentHead { DepartmentId = shop.Id, UserId = admin.Id });
+            await db.SaveChangesAsync();
+            Assert.Equal(shop.Id, (await service.ViewAsync(await service.ContextAsync(admin.Id, HrPerms, default), null, default)).Department.Id);
+
+            // «Админ 2» не администратор и не руководитель — «Моего отдела» нет.
+            var dataAdmin = await service.ContextAsync(fixture.DataAdminId, HrPerms, default);
+            Assert.False(dataAdmin.Admin);
+            Assert.Empty(await service.DepartmentsAsync(dataAdmin, default));
+            await Assert.ThrowsAsync<FieldForbiddenException>(() => service.ViewAsync(dataAdmin, null, default));
+        }
+        finally
+        {
+            await db.WorkDepartmentHeads.Where(h => h.UserId == admin.Id).ExecuteDeleteAsync();
         }
     }
 }

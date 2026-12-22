@@ -21,7 +21,8 @@ public sealed record HrHeadcountAccess(Guid UserId, bool Hr, IReadOnlySet<Guid> 
 }
 
 /// <summary>
-/// Строка региона: план и факт ТП (ставки региона: Positions / Filled), нехватка = max(0, план − факт), открытые вакансии ТП; план и факт СВР
+/// Строка региона: план ТП (норматив ТП кондитерки + ТП Twizos из «Штата и норматива») и факт ТП (Filled), нехватка = max(0, план − факт),
+/// открытые вакансии ТП; план СВР (норматив СВР) и факт СВР
 /// и нехватка СВР. SvrName — кто СВР по оргструктуре. LinkoAgents — сколько ТП работает в филиалах Linko этого региона в текущем месяце
 /// (подсказка; null — филиал не сопоставлен или данных Linko нет), LinkoBranches — эти филиалы. CanEditFact — может ввести факт (HR и РМ региона),
 /// CanEditPlan — план (только HR).
@@ -214,9 +215,9 @@ public sealed class HrOrgHeadcountService(IAppDbContext db, SalesDataLoader load
                 pm?.Title,
                 pm?.PersonName,
                 n.PersonName,
-                n.Positions,
+                TpPlanOf(n),
                 n.Filled,
-                Shortage(n.Positions, n.Filled),
+                Shortage(TpPlanOf(n), n.Filled),
                 n.Vacancies,
                 n.SvrPlan,
                 n.SvrFilled,
@@ -276,7 +277,13 @@ public sealed class HrOrgHeadcountService(IAppDbContext db, SalesDataLoader load
         var before = Snapshot(node);
         node.Filled = input.TpFact ?? node.Filled;
         node.SvrFilled = input.SvrFact ?? node.SvrFilled;
-        node.Positions = input.TpPlan ?? node.Positions;
+        if (input.TpPlan is { } tpPlan && tpPlan != TpPlanOf(node))
+        {
+            // План ТП = норматив ТП кондитерки + ТП Twizos («Штат и норматив»): меняется кондитерка, Twizos — только если план меньше его норматива.
+            node.TwizosNorm = Math.Min(node.TwizosNorm, tpPlan);
+            node.TpNorm = tpPlan - node.TwizosNorm;
+        }
+
         node.SvrPlan = input.SvrPlan ?? node.SvrPlan;
         var after = Snapshot(node);
         var changed = after.Where(kv => !Equals(before[kv.Key], kv.Value)).Select(kv => kv.Key).ToList();
@@ -294,13 +301,28 @@ public sealed class HrOrgHeadcountService(IAppDbContext db, SalesDataLoader load
             node.FactUpdatedById = access.UserId;
         }
 
+        // План — это норматив «Штата и норматива»: изменение попадает и в его историю.
+        foreach (var (key, role) in new[] { ("svrPlan", HrSlotRoles.Svr), ("tpNorm", HrSlotRoles.TpCandy), ("twizosNorm", HrSlotRoles.TpTwizos) })
+        {
+            if (changed.Contains(key))
+            {
+                db.HrOrgNormChanges.Add(new HrOrgNormChange
+                {
+                    RegionId = node.Id, Role = role, From = (int)before[key]!, To = (int)after[key]!, ById = access.UserId, At = now,
+                });
+            }
+        }
+
         await db.SaveChangesAsync(ct);
         // Только факт — «hr.org.fact» (ввод РМ или HR); с планом (только HR) — обычная правка узла «hr.org.updated». Оба — в истории узла.
-        var plan = changed.Contains("positions") || changed.Contains("svrPlan");
+        var plan = changed.Contains("tpNorm") || changed.Contains("twizosNorm") || changed.Contains("svrPlan");
         await audit.LogAsync(ActorType.User, access.UserId.ToString(), plan ? "hr.org.updated" : FactAction, nameof(HrOrgNode), node.Id.ToString(),
             new { before, after, rm = !access.Hr }, ct);
         return await ListAsync(access, ct);
     }
+
+    /// <summary>План ТП региона — норматив ТП кондитерки + ТП Twizos («Штат и норматив»).</summary>
+    public static int TpPlanOf(HrOrgNode n) => n.TpNorm + n.TwizosNorm;
 
     /// <summary>Нехватка: сколько людей не хватает до плана; больше плана — 0 (лишние не закрывают нехватку других регионов).</summary>
     public static int Shortage(int plan, int fact) => Math.Max(0, plan - fact);
@@ -319,7 +341,7 @@ public sealed class HrOrgHeadcountService(IAppDbContext db, SalesDataLoader load
         rows.Count(r => r.SvrShortage > 0));
 
     /// <summary>PM региона — ближайший руководитель вида «PM»; нет — непосредственный руководитель.</summary>
-    private static HrOrgNode? PmOf(IReadOnlyDictionary<Guid, HrOrgNode> byId, HrOrgNode node)
+    internal static HrOrgNode? PmOf(IReadOnlyDictionary<Guid, HrOrgNode> byId, HrOrgNode node)
     {
         var parent = node.ParentId is { } p ? byId.GetValueOrDefault(p) : null;
         var current = parent;
@@ -385,7 +407,8 @@ public sealed class HrOrgHeadcountService(IAppDbContext db, SalesDataLoader load
 
     private static Dictionary<string, object?> Snapshot(HrOrgNode n) => new()
     {
-        ["positions"] = n.Positions,
+        ["tpNorm"] = n.TpNorm,
+        ["twizosNorm"] = n.TwizosNorm,
         ["filled"] = n.Filled,
         ["svrPlan"] = n.SvrPlan,
         ["svrFilled"] = n.SvrFilled,

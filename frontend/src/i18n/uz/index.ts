@@ -19,6 +19,7 @@ import hr from "./hr";
 import hrOrg from "./hrOrg";
 import hrOrgPanel from "./hrOrgPanel";
 import hrOrgHeadcount from "./hrOrgHeadcount";
+import hrOrgStaffing from "./hrOrgStaffing";
 import hrVacancies from "./hrVacancies";
 import lib from "./lib";
 import myDay from "./myDay";
@@ -137,6 +138,8 @@ export const uz: Dict = {
   ...hrOrgPanel,
   // «Численность по регионам»: план и факт ТП и СВР, ввод факта РМ.
   ...hrOrgHeadcount,
+  // «Штат и норматив»: норматив и ставки штатки по участкам, «+ ставка», агенты по факту из Linko.
+  ...hrOrgStaffing,
   ...hrVacancies,
   // «Мой отдел» и заявки на увольнение.
   ...myDepartment,

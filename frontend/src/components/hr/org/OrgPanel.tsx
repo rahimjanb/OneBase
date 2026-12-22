@@ -832,6 +832,9 @@ function HistorySection({
       } else if (c.field === "positions") out.push(node.kind === "region" ? t("План ТП {from} → {to}", { from, to }) : t("Ставок {from} → {to}", { from, to }));
       else if (c.field === "filled") out.push(node.kind === "region" ? t("Факт ТП {from} → {to}", { from, to }) : t("Занято {from} → {to}", { from, to }));
       else if (c.field === "svrPlan") out.push(t("План СВР {from} → {to}", { from, to }));
+      else if (c.field === "tpNorm") out.push(t("Норматив ТП кондитерки {from} → {to}", { from, to }));
+      else if (c.field === "twizosNorm") out.push(t("Норматив ТП Twizos {from} → {to}", { from, to }));
+      else if (c.field === "slotsOpened") out.push(t("Открыты ставки · {role}: {codes}", { role: t(from), codes: to }));
       else if (c.field === "svrFilled") out.push(t("Факт СВР {from} → {to}", { from, to }));
       else if (c.field === "parentId") {
         const name = (id: string | null) => (id ? (findNode(tree.root, id)?.title ?? "—") : "—");
