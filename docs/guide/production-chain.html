@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Цепочка производства в OneBase</title>
+<meta name="claude:search" content="Инструкция по цепочке производства в OneBase: схема по ролям (технолог, начальник производства, мастер цеха, снабжение, кладовщик, работники смены, лаборатория) и шаги от техкарты до проверки готовой продукции. Пример со скриншотами: как дать задание на 1 тонну кекса и провести его через план, выдачу сырья, смену и закрытие. Руководство пользователя, регламент, how-to.">
+<!-- Исходник production-chain.pdf: печать в Chrome (A4, с фоном) из этой папки. Снимки — production-chain/.
+     Снято на учебном стенде 25.12.2026: вымышленные люди, техкарта K-900 — пример. Правьте текст здесь и печатайте заново. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+  @page { size: A4; margin: 15mm 14mm 15mm 14mm; }
+  :root { color-scheme: light; --ink: #111; --ink2: #4a5060; --mute: #6b7180; --line: #d9dce3; --soft: #f3f4f6; --red: #e4002b; }
+  * { box-sizing: border-box; min-width: 0; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html { scroll-padding-top: 64px; background: #fff; }
+  body { font-family: "Archivo", "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--ink); background: #fff; font-size: 16px; line-height: 1.55; margin: 0 auto; max-width: 960px; padding: 28px 18px 60px; overflow-x: clip; }
+  h1 { font-size: clamp(32px, 5vw, 48px); font-weight: 800; font-stretch: 112%; line-height: 1.05; margin: 0 0 14px; border-top: 6px solid var(--ink); padding-top: 14px; }
+  h2 { font-size: 26px; font-weight: 800; font-stretch: 108%; line-height: 1.15; margin: 44px 0 12px; border-top: 3px solid var(--ink); padding-top: 10px; break-after: avoid; }
+  h3 { font-size: 19px; font-weight: 700; margin: 30px 0 8px; break-after: avoid; }
+  h3 .n { color: var(--red); margin-right: 6px; }
+  p { margin: 0 0 10px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin: 0 0 4px; }
+  b { font-weight: 700; }
+  a { color: inherit; }
+  .lead { font-size: 18px; color: var(--ink2); max-width: 760px; }
+  .meta { color: var(--mute); font-size: 14px; margin: 10px 0 18px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  .toc a { text-decoration: none; border-bottom: 1px solid var(--line); }
+  .key { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 18px 0; }
+  .key div { padding: 12px 12px 10px 0; }
+  .key b { display: block; font-size: 30px; font-weight: 800; font-stretch: 112%; line-height: 1.1; }
+  .key b.r { color: var(--red); }
+  .key span { font-size: 13px; color: var(--mute); }
+  .flow { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 18px; counter-reset: s; padding: 0; list-style: none; }
+  .flow li { flex: 1 1 96px; border: 1px solid var(--line); border-top: 3px solid var(--ink); padding: 6px 8px 8px; font-size: 13px; line-height: 1.3; margin: 0; counter-increment: s; }
+  .flow li::before { content: counter(s); display: block; font-weight: 800; font-size: 18px; color: var(--red); }
+  .flow li b { display: block; font-size: 14px; }
+  figure { margin: 14px 0 22px; break-inside: avoid; }
+  figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; }
+  figure.svg svg { display: block; width: 100%; height: auto; }
+  figcaption { color: var(--mute); font-size: 13px; margin-top: 6px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .two figure { margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  tr { break-inside: avoid; }
+  th { text-align: left; font-weight: 700; border-bottom: 2px solid var(--ink); padding: 6px 8px 6px 0; vertical-align: bottom; }
+  td { border-bottom: 1px solid var(--line); padding: 6px 8px 6px 0; vertical-align: top; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.total td { font-weight: 700; border-top: 2px solid var(--ink); }
+  .scroll { overflow-x: auto; }
+  .who { font-size: 14px; color: var(--ink2); margin: -2px 0 8px; }
+  .who b { color: var(--ink); }
+  .note { border-left: 4px solid var(--ink); background: var(--soft); padding: 10px 14px; margin: 12px 0 16px; break-inside: avoid; }
+  .warn { border-left: 4px solid var(--red); background: #fdf0f2; padding: 10px 14px; margin: 12px 0 16px; break-inside: avoid; }
+  .note p:last-child, .warn p:last-child { margin: 0; }
+  .num { font-variant-numeric: tabular-nums; }
+  .part { break-before: page; }
+  @media (max-width: 640px) {
+    body { font-size: 15px; }
+    .key { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .two { grid-template-columns: minmax(0, 1fr); }
+    table { font-size: 13px; }
+    .stack thead { display: none; }
+    .stack tr { display: grid; padding-block: 8px; border-bottom: 1px solid var(--line); }
+    .stack td { display: flow-root; border: 0; padding: 2px 0 2px 8.5em; text-align: start; }
+    .stack td::before { content: attr(data-l); float: left; width: 8em; margin-left: -8.5em; color: var(--mute); }
+    .stack td:empty { display: none; }
+  }
+  @media print {
+    body { max-width: none; padding: 0; font-size: 10.5pt; }
+    h1 { font-size: 26pt; } h2 { font-size: 16pt; margin-top: 8mm; } h3 { font-size: 12pt; margin-top: 5mm; }
+    .lead { font-size: 12pt; } .toc { font-size: 9.5pt; }
+    table { font-size: 9pt; } figcaption, .who { font-size: 8.5pt; }
+    .key b { font-size: 20pt; } .flow li { font-size: 8.5pt; }
+    figure { margin: 3mm 0 5mm; }
+    figure img { max-height: 96mm; width: auto; max-width: 100%; margin: 0 auto; }
+    .two figure img { max-height: 80mm; }
+    figure.svg { break-before: avoid; }
+    a { text-decoration: none; }
+  }
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<h1>Цепочка производства в OneBase: кто что делает и как дать задание на 1 тонну</h1>
+<p class="lead">Продукция проходит девять шагов — от техкарты до проверки качества. На каждом шаге работает своя роль, и каждый шаг
+оставляет документ с номером. Ниже — схема по ролям, порядок работы и пример со скриншотами: задание на 1 000 кг кекса, проведённое до
+конца.</p>
+<p class="meta">Версия от 25.12.2026. Снято на учебном стенде: люди вымышленные. Техкарта кекса K-900 составлена для примера, её состав —
+не рецептура завода. Глазурь взята из рабочей карты 105-098 и пересчитана на замес.</p>
+
+<nav class="toc">
+  <a href="#scheme">Схема по ролям</a>
+  <a href="#roles">Кто что делает</a>
+  <a href="#setup">Подготовка один раз</a>
+  <a href="#chain">Цепочка по шагам</a>
+  <a href="#example">Пример: 1 тонна</a>
+  <a href="#result">Итог примера</a>
+  <a href="#faq">Вопросы</a>
+  <a href="#limits">Особенности</a>
+</nav>
+
+<div class="key">
+  <div><b>1 000 кг</b><span>задание на кекс K-900, одна смена 25.12</span></div>
+  <div><b class="r">996 кг</b><span>годный выход, 99,6 % плана</span></div>
+  <div><b>10,25 %</b><span>испарение на выпечке при норме 10 % (8–12 %)</span></div>
+  <div><b>±0,5 %</b><span>самое большое отклонение по сырью от нормы</span></div>
+</div>
+
+<ol class="flow">
+  <li><b>Техкарта</b>технолог</li>
+  <li><b>Утверждение</b>начальник производства</li>
+  <li><b>План недели</b>начальник производства</li>
+  <li><b>Задание PRD</b>из дня плана, выпускает мастер</li>
+  <li><b>Сырьё</b>снабжение, замена, выдача PIS</li>
+  <li><b>Смена SHF</b>мастер и работники</li>
+  <li><b>Утверждение смены</b>начальник производства</li>
+  <li><b>Закрытие задания</b>возврат PRT, факт</li>
+  <li><b>Качество</b>лаборатория, склад</li>
+</ol>
+
+<h2 id="scheme" class="part">Схема работы по ролям</h2>
+<p>Каждая колонка — роль, каждая строка — шаг. Красная линия — основной путь задания, пунктир — то, что подключается по ходу: замена
+сырья, закупка при нехватке, явка из Verifix, возврат остатков.</p>
+<figure class="svg">
+<!--SWIM-->
+<svg viewBox="0 0 934 668" role="img" aria-label="Схема по ролям: технолог делает техкарту, начальник производства утверждает её, составляет план и создаёт задание, мастер выпускает задание, кладовщик выдаёт сырьё, мастер ведёт и закрывает смену, начальник утверждает смену, мастер закрывает задание, лаборатория проверяет продукцию, кладовщик оприходует полуфабрикат" font-family="Archivo, Inter, Arial, sans-serif" font-size="12.5">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e4002b"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7a8294"/></marker></defs>
+<rect x="118" y="0" width="116" height="664" fill="#f3f4f6"/>
+<text x="176" y="28" text-anchor="middle" font-weight="700" fill="#111">Технолог</text>
+<text x="292" y="20" text-anchor="middle" font-weight="700" fill="#111">Начальник</text>
+<text x="292" y="36" text-anchor="middle" font-weight="700" fill="#111">производства</text>
+<rect x="350" y="0" width="116" height="664" fill="#f3f4f6"/>
+<text x="408" y="28" text-anchor="middle" font-weight="700" fill="#111">Мастер цеха</text>
+<text x="524" y="28" text-anchor="middle" font-weight="700" fill="#111">Снабжение</text>
+<rect x="582" y="0" width="116" height="664" fill="#f3f4f6"/>
+<text x="640" y="28" text-anchor="middle" font-weight="700" fill="#111">Кладовщик</text>
+<text x="756" y="20" text-anchor="middle" font-weight="700" fill="#111">Работники смены</text>
+<text x="756" y="36" text-anchor="middle" font-weight="700" fill="#111">(Verifix)</text>
+<rect x="814" y="0" width="116" height="664" fill="#f3f4f6"/>
+<text x="872" y="28" text-anchor="middle" font-weight="700" fill="#111">Лаборатория</text>
+<line x1="0" y1="52" x2="934" y2="52" stroke="#d5d8de"/>
+<text x="4" y="84" font-weight="800" font-size="15" fill="#e4002b">1</text>
+<text x="4" y="100" fill="#333">Техкарта</text>
+<line x1="0" y1="120" x2="934" y2="120" stroke="#d5d8de"/>
+<text x="4" y="152" font-weight="800" font-size="15" fill="#e4002b">2</text>
+<text x="4" y="168" fill="#333">Утверждение</text>
+<line x1="0" y1="188" x2="934" y2="188" stroke="#d5d8de"/>
+<text x="4" y="220" font-weight="800" font-size="15" fill="#e4002b">3</text>
+<text x="4" y="236" fill="#333">План недели</text>
+<line x1="0" y1="256" x2="934" y2="256" stroke="#d5d8de"/>
+<text x="4" y="288" font-weight="800" font-size="15" fill="#e4002b">4</text>
+<text x="4" y="304" fill="#333">Задание</text>
+<line x1="0" y1="324" x2="934" y2="324" stroke="#d5d8de"/>
+<text x="4" y="356" font-weight="800" font-size="15" fill="#e4002b">5</text>
+<text x="4" y="372" fill="#333">Сырьё</text>
+<line x1="0" y1="392" x2="934" y2="392" stroke="#d5d8de"/>
+<text x="4" y="424" font-weight="800" font-size="15" fill="#e4002b">6</text>
+<text x="4" y="440" fill="#333">Смена</text>
+<line x1="0" y1="460" x2="934" y2="460" stroke="#d5d8de"/>
+<text x="4" y="492" font-weight="800" font-size="15" fill="#e4002b">7</text>
+<text x="4" y="508" fill="#333">Итоги смены</text>
+<line x1="0" y1="528" x2="934" y2="528" stroke="#d5d8de"/>
+<text x="4" y="560" font-weight="800" font-size="15" fill="#e4002b">8</text>
+<text x="4" y="576" fill="#333">Закрытие</text>
+<line x1="0" y1="596" x2="934" y2="596" stroke="#d5d8de"/>
+<text x="4" y="628" font-weight="800" font-size="15" fill="#e4002b">9</text>
+<text x="4" y="644" fill="#333">Качество, склад</text>
+<line x1="0" y1="664" x2="934" y2="664" stroke="#d5d8de"/>
+<polyline points="176,108 176,123 292,123 292,132" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="292,176 292,192" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="292,252 292,268" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="345,290 355,290" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="408,312 408,327 640,327 640,336" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="640,380 640,395 408,395 408,404" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="408,448 408,464" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="355,494 345,494" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="292,524 292,531 408,531 408,540" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="408,584 408,599 872,599 872,608" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="819,630 693,630" fill="none" stroke="#e4002b" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="408,312 408,336" fill="none" stroke="#7a8294" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+<polyline points="355,358 229,358" fill="none" stroke="#7a8294" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+<polyline points="461,290 524,290 524,336" fill="none" stroke="#7a8294" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+<text x="492" y="285" text-anchor="middle" font-size="11" fill="#5a6274">не хватает</text>
+<polyline points="703,426 461,426" fill="none" stroke="#7a8294" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+<polyline points="703,494 461,494" fill="none" stroke="#7a8294" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+<polyline points="587,562 461,562" fill="none" stroke="#7a8294" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ag)"/>
+<rect x="123" y="64" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="176" y="82" text-anchor="middle" fill="#111">Техкарта,</text>
+<text x="176" y="97" text-anchor="middle" fill="#111">на утверждение</text>
+<rect x="239" y="132" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="292" y="150" text-anchor="middle" fill="#111">Утверждает</text>
+<text x="292" y="165" text-anchor="middle" fill="#111">техкарту</text>
+<rect x="239" y="192" width="106" height="59" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="292" y="210" text-anchor="middle" fill="#111">Составляет</text>
+<text x="292" y="226" text-anchor="middle" fill="#111">и утверждает</text>
+<text x="292" y="240" text-anchor="middle" fill="#111">план</text>
+<rect x="239" y="268" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="292" y="286" text-anchor="middle" fill="#111">Задание PRD</text>
+<text x="292" y="301" text-anchor="middle" fill="#111">из дня плана</text>
+<rect x="355" y="268" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="408" y="286" text-anchor="middle" fill="#111">Выпускает</text>
+<text x="408" y="301" text-anchor="middle" fill="#111">задание</text>
+<rect x="355" y="336" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="408" y="354" text-anchor="middle" fill="#111">Предлагает</text>
+<text x="408" y="369" text-anchor="middle" fill="#111">замену сырья</text>
+<rect x="123" y="336" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="176" y="354" text-anchor="middle" fill="#111">Подтверждает</text>
+<text x="176" y="369" text-anchor="middle" fill="#111">замену</text>
+<rect x="471" y="336" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="524" y="354" text-anchor="middle" fill="#111">Потребности,</text>
+<text x="524" y="369" text-anchor="middle" fill="#111">закупка</text>
+<rect x="587" y="336" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="640" y="354" text-anchor="middle" fill="#111">Выдаёт сырьё</text>
+<text x="640" y="369" text-anchor="middle" fill="#111">PIS</text>
+<rect x="703" y="404" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="756" y="422" text-anchor="middle" fill="#111">Явка</text>
+<text x="756" y="437" text-anchor="middle" fill="#111">по табелю</text>
+<rect x="355" y="404" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="408" y="422" text-anchor="middle" fill="#111">Открывает</text>
+<text x="408" y="437" text-anchor="middle" fill="#111">смену SHF</text>
+<rect x="355" y="464" width="106" height="59" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="408" y="482" text-anchor="middle" fill="#111">Замесы, брак,</text>
+<text x="408" y="498" text-anchor="middle" fill="#111">отходы,</text>
+<text x="408" y="512" text-anchor="middle" fill="#111">→ закрывает</text>
+<rect x="703" y="472" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="756" y="490" text-anchor="middle" fill="#111">Работают</text>
+<text x="756" y="505" text-anchor="middle" fill="#111">на линии</text>
+<rect x="239" y="464" width="106" height="59" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="292" y="482" text-anchor="middle" fill="#111">Испарение,</text>
+<text x="292" y="498" text-anchor="middle" fill="#111">утверждает</text>
+<text x="292" y="512" text-anchor="middle" fill="#111">смену</text>
+<rect x="587" y="540" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="640" y="558" text-anchor="middle" fill="#111">Принимает</text>
+<text x="640" y="573" text-anchor="middle" fill="#111">возврат PRT</text>
+<rect x="355" y="540" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="408" y="558" text-anchor="middle" fill="#111">Закрывает</text>
+<text x="408" y="573" text-anchor="middle" fill="#111">задание: факт</text>
+<rect x="819" y="608" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="872" y="626" text-anchor="middle" fill="#111">Проверка OQC</text>
+<text x="872" y="641" text-anchor="middle" fill="#111">→ одобряет</text>
+<rect x="587" y="608" width="106" height="44" rx="5" fill="#fff" stroke="#111" stroke-width="1.4"/>
+<text x="640" y="626" text-anchor="middle" fill="#111">Оприходует</text>
+<text x="640" y="641" text-anchor="middle" fill="#111">п/ф PRC</text>
+<rect x="239" y="608" width="106" height="44" rx="5" fill="#fff" stroke="#8a91a0" stroke-width="1"/>
+<text x="292" y="626" text-anchor="middle" fill="#111">Смотрит</text>
+<text x="292" y="641" text-anchor="middle" fill="#111">«Показатели»</text>
+</svg>
+<!--/SWIM-->
+<figcaption>Путь задания на выпуск по ролям: от техкарты технолога до одобрения лабораторией и оприходования полуфабриката</figcaption>
+</figure>
+
+<h2 id="roles">Кто что делает</h2>
+<table class="stack">
+  <thead><tr><th>Роль</th><th>Что делает в цепочке</th><th>Где в меню</th><th>Роль в OneBase</th></tr></thead>
+  <tbody>
+    <tr><td><b>Технолог</b></td><td>Составляет техкарту: этапы, замес, нормы выхода, виды брака, упаковку, альтернативное сырьё. Отправляет на утверждение. Подтверждает замену сырья в задании.</td><td>Производство → Технолог</td><td>«Технолог»</td></tr>
+    <tr><td><b>Начальник производства</b></td><td>Утверждает техкарты. Составляет и утверждает недельный план, создаёт задания из дня плана. Подтверждает замену, испарение и смены. Смотрит «Показатели».</td><td>План, Технолог, Смены, Показатели</td><td>«Начальник производства»</td></tr>
+    <tr><td><b>Мастер цеха</b></td><td>Выпускает задание, предлагает замену сырья. Открывает смену, подбирает людей, отмечает явку. Вносит замесы, брак, расход, отходы, испарение и простои. Закрывает смену и задание.</td><td>Задания, Смены</td><td>«Производство» и право «Ввод испарения»</td></tr>
+    <tr><td><b>Снабжение</b></td><td>Видит потребность в сырье по утверждённым планам и создаёт заявку на закупку непокрытого.</td><td>Снабжение → Потребности</td><td>«Снабжение»</td></tr>
+    <tr><td><b>Кладовщик</b></td><td>Выдаёт сырьё по заданию (PIS), принимает возврат остатков (PRT), оприходует полуфабрикат (PRC).</td><td>Кнопки на странице задания</td><td>«Кладовщик»</td></tr>
+    <tr><td><b>Работники смены</b></td><td>Работают на линии. В OneBase не входят: в смену попадают из Verifix по табелю подразделения цеха.</td><td>—</td><td>Сотрудники Verifix</td></tr>
+    <tr><td><b>Лаборатория</b></td><td>Проверяет готовую продукцию по пяти пунктам и решает: одобрить, на доработку или отклонить.</td><td>Производство → Качество, страница задания</td><td>«Лаборатория»</td></tr>
+  </tbody>
+</table>
+
+<h3>Документы цепочки</h3>
+<table class="stack">
+  <thead><tr><th>Документ</th><th>Номер в примере</th><th>Кто создаёт</th><th>Что фиксирует</th></tr></thead>
+  <tbody>
+    <tr><td>Техкарта</td><td>K-900, версия 1</td><td>Технолог</td><td>Нормы на 1 000 кг продукции</td></tr>
+    <tr><td>Недельный план</td><td>PLN-2026-00002</td><td>Начальник производства</td><td>Что и сколько цех делает по дням</td></tr>
+    <tr><td>Задание на выпуск</td><td>PRD-2026-00003</td><td>Начальник (из дня плана) или мастер</td><td>Потребность в сырье по нормам</td></tr>
+    <tr><td>Выдача в производство</td><td>PIS-2026-00003</td><td>Кладовщик</td><td>Сырьё ушло со склада в цех</td></tr>
+    <tr><td>Смена</td><td>SHF-2026-00002</td><td>Мастер</td><td>Люди, замесы, брак, отходы, испарение, простои</td></tr>
+    <tr><td>Возврат из производства</td><td>PRT-2026-00001</td><td>Кладовщик</td><td>Остатки вернулись на склад</td></tr>
+    <tr><td>Проверка готовой продукции</td><td>OQC-2026-00002</td><td>Создаётся при закрытии задания, решает лаборатория</td><td>Пять пунктов проверки и решение</td></tr>
+    <tr><td>Оприходование выхода</td><td>PRC-2026-00001</td><td>Кладовщик, только для полуфабриката</td><td>Полуфабрикат пришёл на склад</td></tr>
+  </tbody>
+</table>
+
+<h2 id="setup" class="part">Подготовка: делается один раз</h2>
+<h3>1. Роли и права</h3>
+<p>Администратор выдаёт роли в «Настройки → Пользователи». Для мастера цеха нужна роль <b>«Производство»</b> и право <b>«Ввод
+испарения»</b>.</p>
+<div class="warn"><p>Роль «Мастер смены» даёт только ввод испарения. С ней мастер не может выпустить и закрыть задание: кнопок нет.
+Права, отмеченные в карточке пользователя, заменяют права роли. Поэтому, если отмечаете права вручную, отметьте все нужные: просмотр и
+управление производством, ввод испарения, заявки.</p></div>
+
+<h3>2. Цех</h3>
+<p>«Настройки → Отделы → Производство», блок «Цехи», кнопка «Настроить» у цеха. Начальник производства без доступа к настройкам отделов видит здесь только «Настройки производства». Здесь задаются рабочие дни, число смен и их время, мастер, подразделение
+Verifix и нормативы отходов. План, смены и отходы берут данные отсюда.</p>
+<figure><img src="production-chain/a04-workshop-3.jpg" alt="Настройки цеха Кекс" loading="lazy">
+<figcaption>Цех Кекс: пн–сб, две смены по 12 часов с 08:00, мастер Шерзод Алиев, подразделение Verifix «Кекс» (31 работник), три норматива отходов</figcaption></figure>
+<ul>
+  <li><b>Подразделение Verifix</b> — из него мастер набирает людей в смену. В смену попадают только работающие сотрудники Verifix, а пользователи OneBase без Verifix — нет.</li>
+  <li><b>Нормативы отходов</b> — по каждой категории: процент от годного выпуска или килограммы на смену, и кто отвечает. Если факт выше нормы, мастер пишет причину, а начальник получает уведомление. В примере: остатки теста 1 %, крошка и обрезки 0,5 %, упаковочная плёнка 3 кг на смену.</li>
+</ul>
+
+<h3>3. Техкарты</h3>
+<p>Техкарту готовят для каждого продукта, включая полуфабрикаты. У полуфабриката заполняют <b>«Позицию склада выхода»</b>: после
+закрытия задания кладовщик оприходует его на склад, и он идёт в следующие задания как сырьё. У готовой продукции поле пустое: её остатки
+ведёт Linko.</p>
+
+<h2 id="chain">Цепочка по шагам</h2>
+<table class="stack">
+  <thead><tr><th>Шаг</th><th>Кто</th><th>Что происходит</th></tr></thead>
+  <tbody>
+    <tr><td>1. Техкарта</td><td>Технолог</td><td>Черновик → «На утверждение». Пока карта не утверждена, задания по ней не создаются.</td></tr>
+    <tr><td>2. Утверждение</td><td>Начальник или другой технолог</td><td>«Утвердить» — карта действует. Новая версия заменяет старую, и старая уходит в архив.</td></tr>
+    <tr><td>3. План недели</td><td>Начальник производства</td><td>«Составить план» → продукты и объём → разложить по дням → «Утвердить». Снабжение сразу видит потребность.</td></tr>
+    <tr><td>4. Задание</td><td>Начальник</td><td>В окне дня плана: «Создать задание на выпуск». Получается черновик PRD на объём дня.</td></tr>
+    <tr><td>5. Выпуск</td><td>Мастер</td><td>«Выпустить» — потребность по нормам зафиксирована. Если сырья мало, мастер и снабжение получают уведомление.</td></tr>
+    <tr><td>6. Сырьё</td><td>Снабжение, мастер, технолог, кладовщик</td><td>Закупка непокрытого. Если в карте есть альтернатива — замена с подтверждением. Кладовщик выдаёт сырьё (PIS), задание переходит в «В работе».</td></tr>
+    <tr><td>7. Смена</td><td>Мастер, работники</td><td>Открыть смену (пять шагов), внести замесы, этапы, брак, расход, отходы, испарение, простои → «Закрыть смену».</td></tr>
+    <tr><td>8. Утверждение смены</td><td>Начальник производства</td><td>Подтверждает испарение и утверждает смену. Годный выход смены идёт в задание.</td></tr>
+    <tr><td>9. Возврат и закрытие</td><td>Кладовщик, мастер</td><td>Кладовщик принимает остатки (PRT). Мастер закрывает задание с фактическим выходом — сразу видна сверка «норма — факт».</td></tr>
+    <tr><td>10. Качество</td><td>Лаборатория</td><td>Пять пунктов проверки → «Одобрить». Полуфабрикат после этого оприходуется на склад (PRC).</td></tr>
+    <tr><td>11. Итоги</td><td>Начальник, руководство</td><td>«Показатели»: план и факт недели, брак, отходы, испарение, простои.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="example" class="part">Пример: задание на 1 тонну кекса</h2>
+<p><b>Задача.</b> К отгрузке 28.12 нужно 1 000 кг кекса шоколадного с начинкой и глазурью: коробка 2 кг, в ней 40 штук по 50 г.
+Делаем в цехе Кекс в пятницу 25.12, первая смена. Для глазирования нужно 81 кг глазури — это полуфабрикат, поэтому в том же плане
+сначала варим 100 кг глазури.</p>
+<p>Люди примера: технолог Малика Юсупова, начальник производства Бахтиёр Рахимов, мастер цеха Шерзод Алиев, кладовщик Нодира
+Тошпулатова, снабжение Азиз Каримов, лаборатория Гульнора Саидова.</p>
+
+<h3><span class="n">1</span>Технолог составляет техкарту</h3>
+<p class="who"><b>Кто:</b> технолог · <b>Где:</b> Производство → Технолог → «Новая техкарта»</p>
+<figure><img src="production-chain/t00-recipes-list.jpg" alt="Список техкарт" loading="lazy">
+<figcaption>Техкарты: фильтры «Утверждённые / Черновики / На утверждении / Архив», «Импорт из Excel» и «Новая техкарта»</figcaption></figure>
+<p><b>Карточка продукта.</b> Код K-900, название, товар Linko на выходе, номер карты ТК-К-900, ответственный технолог, дата начала
+действия. Нормы задаются на 1 000 кг продукции. Масса штуки — 0,05 кг.</p>
+<figure><img src="production-chain/t02-edit-top.jpg" alt="Карточка продукта в техкарте" loading="lazy">
+<figcaption>Карточка продукта: нормы на выход 1 000 кг, масса штуки 0,05 кг. Позицию склада выхода не заполняем — это готовая продукция</figcaption></figure>
+<p><b>Технологическая цепочка — семь этапов.</b> У каждого этапа есть участок, выход в процентах, допуск и виды брака.</p>
+<table class="stack">
+  <thead><tr><th>Этап</th><th>Участок</th><th class="n">Выход</th><th>Что ещё</th></tr></thead>
+  <tbody>
+    <tr><td>1. Замес теста</td><td>Миксер</td><td class="n">100 %</td><td>Замес 150–230 кг, можно частичный</td></tr>
+    <tr><td>2. Дозирование в формы</td><td>Линия</td><td class="n">99,5 %</td><td></td></tr>
+    <tr><td>3. Выпечка</td><td>Туннельная печь</td><td class="n">90 %</td><td>Допуск 88–92 %, влажность 18 ± 2 %. Брак: подгорелые 0,5 %, непропечённые 0,3 %</td></tr>
+    <tr><td>4. Начинка</td><td>Шприцевание</td><td class="n">100 %</td><td>Начинка «Барни» 120 кг на 1 000 кг, потери 0,5 %</td></tr>
+    <tr><td>5. Глазирование</td><td>Глазировочная машина</td><td class="n">99,5 %</td><td>Глазурь (полуфабрикат) 80 кг, потери 1 %. Брак: неровная глазурь 0,4 %, на переработку</td></tr>
+    <tr><td>6. Охлаждение</td><td>Охлаждающий туннель</td><td class="n">100 %</td><td></td></tr>
+    <tr><td>7. Упаковка</td><td>Флоу-пак</td><td class="n">100 %</td><td>Плёнка 0,0025 кг на упаковку, коробка на 40 упаковок, брак плёнки 1 %</td></tr>
+  </tbody>
+</table>
+<figure><img src="production-chain/t03-edit-chain.jpg" alt="Этапы техкарты и замес" loading="lazy">
+<figcaption>Цепочка этапов вверху; этап «Замес теста»: масса замеса 224,5 кг, мин. 150 и макс. 230 кг, «Можно частичный замес»</figcaption></figure>
+<p><b>Рецептура одного замеса.</b> Компоненты замеса задаются на один замес, с базой нормы «на замес».</p>
+<div class="two">
+<table class="num">
+  <thead><tr><th>Компонент</th><th class="n">кг на замес</th></tr></thead>
+  <tbody>
+    <tr><td>Мука высший сорт</td><td class="n">67,5</td></tr>
+    <tr><td>Сахар</td><td class="n">60</td></tr>
+    <tr><td>Меланж яичный</td><td class="n">37,5</td></tr>
+    <tr><td>Масло подсолнечное</td><td class="n">35</td></tr>
+    <tr><td>Сыворотка молочная</td><td class="n">15</td></tr>
+    <tr><td>Какао алкализованное</td><td class="n">6,25</td></tr>
+    <tr><td>Глюкоза</td><td class="n">1,625</td></tr>
+    <tr><td>Сода пищевая</td><td class="n">0,75</td></tr>
+    <tr><td>Эмульгатор</td><td class="n">0,5</td></tr>
+    <tr><td>Сорбат калия</td><td class="n">0,25</td></tr>
+    <tr><td>Ванилин</td><td class="n">0,125</td></tr>
+    <tr class="total"><td>Замес</td><td class="n">224,5</td></tr>
+  </tbody>
+</table>
+<figure><img src="production-chain/t04-edit-batch.jpg" alt="Рецептура замеса" loading="lazy">
+<figcaption>Рецептура замеса в редакторе: база «на замес», группа «Тесто»</figcaption></figure>
+</div>
+<p><b>Альтернативное сырьё.</b> Меланжа может не быть на складе, поэтому в карту добавлена замена: яичный порошок, 1 кг меланжа = 0,25 кг
+порошка, до 100 % потребности. Ограничение: «Только если меланжа нет на складе». Условие: «Порошок восстановить водой 1 : 3 перед
+замесом».</p>
+<figure><img src="production-chain/t05-alternative.jpg" alt="Альтернативное сырьё" loading="lazy">
+<figcaption>Блок «Альтернативное сырьё»: меланж → яичный порошок, коэффициент, ограничения и условия</figcaption></figure>
+<p><b>Проверка расчётом.</b> «Расчёт на выпуск» на 1 000 кг показывает, сколько нужно теста, замесов, начинки, глазури и упаковки — с
+учётом выхода и брака каждого этапа. Для 1 000 кг кекса нужно 909,856 кг теста: 4 замеса по 227,464 кг.</p>
+<figure><img src="production-chain/t06-calc.jpg" alt="Расчёт на выпуск" loading="lazy">
+<figcaption>Расчёт на 1 000 кг: 909,856 кг теста → 4 замеса по 227,464 кг; ниже — вход, потери и брак по этапам</figcaption></figure>
+<p>Готовую карту технолог отправляет кнопкой <b>«На утверждение»</b>. Утвердить её может другой технолог или начальник производства.
+Они получают уведомление.</p>
+<figure><img src="production-chain/t07b-submit-dialog.jpg" alt="Отправить на утверждение" loading="lazy">
+<figcaption>«Отправить на утверждение»: версия перестаёт правиться, утверждает другой технолог или начальник производства</figcaption></figure>
+<div class="note"><p><b>Глазурь</b> сделана так же: карта 105-098 версия 2, выход — позиция склада «Глазурь шоколадная (полуфабрикат)»,
+один этап «Варка глазури» с выходом 99 %, замес 100–260 кг.</p></div>
+
+<h3><span class="n">2</span>Начальник производства утверждает техкарту</h3>
+<p class="who"><b>Кто:</b> начальник производства · <b>Где:</b> Технолог → фильтр «На утверждении» → карта</p>
+<figure><img src="production-chain/c02-approve-btn.jpg" alt="Утвердить техкарту" loading="lazy">
+<figcaption>Карта на утверждении: видно, кто отправил и кто может утвердить. Кнопки «Вернуть» и «Утвердить»</figcaption></figure>
+<figure><img src="production-chain/c04-approved.jpg" alt="Утверждённая техкарта" loading="lazy">
+<figcaption>Карта «Утверждена»: появилась кнопка «Задание на выпуск», в сведениях — кто и когда утвердил</figcaption></figure>
+
+<h3><span class="n">3</span>Начальник составляет план недели</h3>
+<p class="who"><b>Кто:</b> начальник производства · <b>Где:</b> Производство → План</p>
+<p>Выберите неделю 21.12–27.12 и цех, нажмите <b>«Составить план»</b>.</p>
+<figure><img src="production-chain/p02-plan-create-dialog.jpg" alt="Новый недельный план" loading="lazy">
+<figcaption>«Новый недельный план». Галочка «Взять продукты и количество из утверждённого плана прошлой недели» включена по умолчанию</figcaption></figure>
+<div class="warn"><p>Если на прошлой неделе у цеха не было утверждённого плана, снимите галочку. Иначе будет ошибка «копировать нечего».</p></div>
+<p>В <b>«Продукты плана»</b> добавьте кекс K-900 — 1 000 кг, комментарий «1 тонна к отгрузке 28.12», и глазурь 105-098 — 100 кг,
+комментарий «Полуфабрикат для кекса — варить первым». Ответственный — мастер цеха.</p>
+<figure><img src="production-chain/p06-plan-lines.jpg" alt="Черновик плана с продуктами" loading="lazy">
+<figcaption>Черновик плана PLN-2026-00002: два продукта, по дням пока пусто. Жёлтая строка напоминает: сумма по дням не равна недельному плану</figcaption></figure>
+<p>Нажмите на клетку пятницы 25.12 у кекса и укажите объём дня — 1 000 кг. То же для глазури — 100 кг.</p>
+<div class="two">
+<figure><img src="production-chain/p07-day-dialog.jpg" alt="Объём дня" loading="lazy">
+<figcaption>Окно дня: объём 1 000 кг → «Сохранить»</figcaption></figure>
+<figure><img src="production-chain/p08-plan-days.jpg" alt="План по дням" loading="lazy">
+<figcaption>Объём разложен на пятницу</figcaption></figure>
+</div>
+<p>Нажмите <b>«Утвердить»</b>. После этого мастера видят задания, снабжение — потребность, а менять план можно только новой версией с
+причиной.</p>
+<div class="two">
+<figure><img src="production-chain/p10-approve-dialog.jpg" alt="Утвердить план" loading="lazy">
+<figcaption>«Утвердить план»: дальше правки — только новой версией</figcaption></figure>
+<figure><img src="production-chain/p11-plan-approved.jpg" alt="План утверждён" loading="lazy">
+<figcaption>План «Утверждён», 1 100 кг на неделю</figcaption></figure>
+</div>
+
+<h3><span class="n">4</span>Задание на выпуск из дня плана</h3>
+<p class="who"><b>Кто:</b> начальник производства · <b>Где:</b> План → клетка 25.12 у кекса</p>
+<p>В окне дня можно разложить объём по сменам: «Смена 1» — 1 000 кг, «Сохранить смены». Затем нажмите <b>«Создать задание на
+выпуск»</b>. Получается черновик PRD-2026-00003 на 1 000 кг. Мастер выпускает его, а склад выдаёт сырьё.</p>
+<figure><img src="production-chain/p13-day-shifts-order.jpg" alt="Создать задание на выпуск" loading="lazy">
+<figcaption>Окно дня: объём, перенос на другой день, «По сменам» и кнопка «Создать задание на выпуск»</figcaption></figure>
+<p>Под планом таблица <b>«Необходимое сырьё»</b> показывает, что есть на складе и чего не хватает. В примере меланжа нет (0 кг), а глазурь
+ещё не сварена.</p>
+<figure><img src="production-chain/p15-plan-materials.jpg" alt="Необходимое сырьё" loading="lazy">
+<figcaption>«Необходимое сырьё»: нужно, на складе, не хватает, статус снабжения</figcaption></figure>
+<p>Глазурь (задание PRD-2026-00004 на 100 кг) прошла ту же цепочку раньше кекса. Мастер выпустил задание, кладовщик выдал сырьё, мастер
+закрыл задание с выходом 99,2 кг, а лаборатория одобрила. После этого кладовщик оприходовал 99,2 кг глазури на склад (шаг 15).</p>
+
+<h3><span class="n">5</span>Мастер выпускает задание</h3>
+<p class="who"><b>Кто:</b> мастер цеха · <b>Где:</b> Производство → Задания → PRD-2026-00003</p>
+<figure><img src="production-chain/o01-order-draft.jpg" alt="Задание-черновик" loading="lazy">
+<figcaption>Черновик задания: связь с планом, сырьё по заданию (потребность, выдано, на складе), кнопка «Выпустить»</figcaption></figure>
+<div class="two">
+<figure><img src="production-chain/o02-release-dialog.jpg" alt="Выпустить задание" loading="lazy">
+<figcaption>«Выпустить задание»: годного сырья меньше потребности — мастер и снабжение получат уведомление</figcaption></figure>
+<figure><img src="production-chain/o03-released.jpg" alt="Задание выпущено" loading="lazy">
+<figcaption>Статус «Выпущено». В истории — чего не хватает: меланжа нужно 151,98 кг, годного 0</figcaption></figure>
+</div>
+
+<h3><span class="n">6</span>Снабжение видит потребность</h3>
+<p class="who"><b>Кто:</b> снабжение · <b>Где:</b> Снабжение → Потребности</p>
+<p>Потребности строятся по утверждённым планам: сколько сырья нужно, к какому дню и чем оно покрыто. Кнопка <b>«Заявка на закупку: всё
+непокрытое»</b> создаёт одну заявку на всё, чего не хватает.</p>
+<figure><img src="production-chain/s01-needs.jpg" alt="Потребности в сырье" loading="lazy">
+<figcaption>«Потребности в сырье» на неделю: меланж — «Требуется закупка», срочно; остальное — «Готово к производству»</figcaption></figure>
+
+<h3><span class="n">7</span>Замена сырья: меланж → яичный порошок</h3>
+<p class="who"><b>Кто:</b> мастер предлагает, технолог или начальник подтверждает · <b>Где:</b> задание → блок «Замена сырья»</p>
+<p>Поставка меланжа будет не раньше 28.12. В техкарте есть альтернатива, поэтому мастер нажимает <b>«Предложить замену»</b>: 151,98 кг
+меланжа → 37,995 кг яичного порошка, с причиной. Затем — «Отправить на подтверждение».</p>
+<div class="two">
+<figure><img src="production-chain/o05-substitution-dialog.jpg" alt="Предложить замену" loading="lazy">
+<figcaption>Блок «Замена сырья»: меланжа не хватает, альтернатива — яичный порошок</figcaption></figure>
+<figure><img src="production-chain/o06-substitution-sent.jpg" alt="Замена отправлена" loading="lazy">
+<figcaption>Замена «ждёт подтверждения»: видно, кто может подтвердить</figcaption></figure>
+</div>
+<p>Технолог открывает задание и нажимает <b>«Подтвердить»</b> с комментарием: «Согласовано: порошок восстановить водой 1 : 3, влажность
+теста проверить после замеса». Задание меняется: меланж — 0 кг, яичный порошок — 37,995 кг.</p>
+<div class="two">
+<figure><img src="production-chain/o07b-substitution-approve-dialog.jpg" alt="Подтверждение замены" loading="lazy">
+<figcaption>У технолога: «Подтвердить замену» или «Отклонить замену»</figcaption></figure>
+<figure><img src="production-chain/o08-substitution-approved.jpg" alt="Замена подтверждена" loading="lazy">
+<figcaption>Замена «Подтверждена»; в сырье задания появился яичный порошок с пометкой «замена»</figcaption></figure>
+</div>
+
+<h3><span class="n">8</span>Кладовщик выдаёт сырьё</h3>
+<p class="who"><b>Кто:</b> кладовщик · <b>Где:</b> задание → «Выдать сырьё»</p>
+<p>Количества уже подставлены по потребности. Кладовщик указывает, кто получил («Шерзод Алиев, мастер цеха»), и нажимает <b>«Выдать»</b>.
+Создаётся выдача PIS-2026-00003, задание переходит в статус «В работе».</p>
+<figure><img src="production-chain/k02-issue-dialog.jpg" alt="Выдача в производство" loading="lazy">
+<figcaption>«Выдача в производство»: по каждой позиции — сколько осталось выдать и сколько годного на складе; внизу «Кто получил»</figcaption></figure>
+<figure><img src="production-chain/k04-issued.jpg" alt="Сырьё выдано" loading="lazy">
+<figcaption>После выдачи: колонка «Выдано» заполнена, в истории — состав выдачи PIS-2026-00003</figcaption></figure>
+
+<h3><span class="n">9</span>Мастер открывает смену</h3>
+<p class="who"><b>Кто:</b> мастер цеха · <b>Где:</b> Производство → Смены → «Открыть смену»</p>
+<figure><img src="production-chain/m01-shift-board.jpg" alt="Доска смен" loading="lazy">
+<figcaption>Доска смен на 25.12: у цеха две смены, в каждой — задание и кнопка «Открыть смену»</figcaption></figure>
+<p>Открытие смены идёт в пять шагов:</p>
+<ol>
+  <li><b>Цех и смена</b> — дата 25.12.2026, смена 1, 08:00–20:00.</li>
+  <li><b>Задание</b> — PRD-2026-00003.</li>
+  <li><b>Мастер и работники</b> — «Подобрать автоматически» на 12 человек: система берёт людей цеха из Verifix с учётом табеля и опыта на этом продукте.</li>
+  <li><b>Явка и замены</b> — у каждого «На месте / Опоздал / Отсутствует» (подсказка из табеля Verifix). Отсутствующего можно заменить.</li>
+  <li><b>Подтверждение</b> — линия «Линия кексов № 1», галочка «Подтверждаю начало смены» → «Открыть смену».</li>
+</ol>
+<div class="two">
+<figure><img src="production-chain/m02-open-step1.jpg" alt="Шаг 1" loading="lazy"><figcaption>Шаг 1 — цех, дата и смена</figcaption></figure>
+<figure><img src="production-chain/m03-open-step2.jpg" alt="Шаг 2" loading="lazy"><figcaption>Шаг 2 — задание на эту смену</figcaption></figure>
+<figure><img src="production-chain/m04-open-step3.jpg" alt="Шаг 3" loading="lazy"><figcaption>Шаг 3 — «Подобрать автоматически» на 12 человек</figcaption></figure>
+<figure><img src="production-chain/m05-open-step4.jpg" alt="Шаг 4" loading="lazy"><figcaption>Шаг 4 — явка: 11 на месте, 1 опоздал</figcaption></figure>
+</div>
+<figure><img src="production-chain/m06-open-step5.jpg" alt="Шаг 5" loading="lazy">
+<figcaption>Шаг 5 — линия, подтверждение начала смены и «Открыть смену»</figcaption></figure>
+<figure><img src="production-chain/m07-shift-opened.jpg" alt="Смена открыта" loading="lazy">
+<figcaption>Смена SHF-2026-00002 «Ввод»: сводка (план 1 000 кг, явка 12 из 12) и сырьё по заданию — выдано, израсходовано, осталось в цехе</figcaption></figure>
+
+<h3><span class="n">10</span>Во время смены мастер вносит данные</h3>
+<p class="who"><b>Кто:</b> мастер цеха · <b>Где:</b> карточка смены</p>
+<ul>
+  <li><b>Состав</b> — кто работает, явка, «Добавить работника».</li>
+  <li><b>Простои</b> — «+ Простой»: в примере 15 минут, оборудование, «Замена ленты дозатора».</li>
+  <li><b>Итог смены</b> — годный выход 996 кг, 19 920 упаковок, 498 коробок, линия.</li>
+  <li><b>Замесы</b> — 227,5 + 227,5 + 227,5 + 227,0 = 909,5 кг (стандартный замес 224,5 кг).</li>
+  <li><b>Этапы</b> — по каждому: брак и взвешенный расход. На выпечке — масса до и после (905,2 → 812,4 кг) и влажность 18,3 %.</li>
+  <li><b>Отходы</b> — по категориям цеха: остатки теста 7,5, крошка 3,2, плёнка 2,1 кг — всё в пределах норматива.</li>
+</ul>
+<div class="two">
+<figure><img src="production-chain/m09-shift-crew.jpg" alt="Состав смены" loading="lazy"><figcaption>Состав смены: 12 человек из Verifix, отметки явки</figcaption></figure>
+<figure><img src="production-chain/m10-shift-downtime.jpg" alt="Простои и итог" loading="lazy"><figcaption>Простой 15 мин, итог смены и замесы</figcaption></figure>
+<figure><img src="production-chain/m11-shift-result.jpg" alt="Замесы и расход" loading="lazy"><figcaption>Этап «Замес теста»: взвешенный расход сырья</figcaption></figure>
+<figure><img src="production-chain/m12-shift-baking.jpg" alt="Выпечка" loading="lazy"><figcaption>«Выпечка»: испарение 10,25 % при норме 10 %, брак 5,9 кг</figcaption></figure>
+</div>
+<figure><img src="production-chain/m14-shift-evaporation.jpg" alt="Отходы и комментарий" loading="lazy">
+<figcaption>Отходы по категориям с допустимым количеством и комментарий мастера к смене</figcaption></figure>
+
+<h3><span class="n">11</span>Закрыть смену, подтвердить испарение, утвердить</h3>
+<p class="who"><b>Кто:</b> мастер закрывает, начальник утверждает · <b>Где:</b> карточка смены</p>
+<p>Мастер нажимает <b>«Закрыть смену»</b> — смена закрывается сразу. Сводка: факт 996 кг (99,6 %), брак 9,3 кг, отходы 12,8 кг,
+испарение 92,8 кг (10,25 %), простои 15 минут, явка 12 из 12.</p>
+<figure><img src="production-chain/m15-close-btn.jpg" alt="Закрыть смену" loading="lazy">
+<figcaption>Сводка смены перед закрытием и кнопка «Закрыть смену»</figcaption></figure>
+<p>Начальник производства открывает смену. В блоке «Испарение» он видит факт, норму и отклонение и нажимает <b>«Подтвердить
+испарение»</b> (комментарий необязателен). Затем нажимает <b>«Утвердить»</b> — смена утверждена, а её годный выход учитывается в
+задании.</p>
+<div class="two">
+<figure><img src="production-chain/c08-evaporation-confirm.jpg" alt="Подтверждение испарения" loading="lazy"><figcaption>Испарение: 905,2 → 812,4 кг, 10,25 % при норме 10 % (допуск 8–12 %)</figcaption></figure>
+<figure><img src="production-chain/c09-evaporation-confirmed.jpg" alt="Испарение подтверждено" loading="lazy"><figcaption>Ниже — «Расчёт по результатам смены»: норма на то, что сделала смена</figcaption></figure>
+</div>
+<figure><img src="production-chain/c06-shift-approve-btn.jpg" alt="Утвердить смену" loading="lazy">
+<figcaption>Закрытая смена у начальника: «Вернуть на ввод» или «Утвердить»; в сырье видно, сколько осталось в цехе</figcaption></figure>
+
+<h3><span class="n">12</span>Кладовщик принимает возврат остатков</h3>
+<p class="who"><b>Кто:</b> кладовщик · <b>Где:</b> задание → «Возврат на склад»</p>
+<p>Остаток в цехе = выдано − израсходовано. Кладовщик взвешивает остатки и вносит их: мука 0,465, сахар 0,269, масло 0,248, начинка
+0,284, глазурь 0,224, яичный порошок 0,095 кг, коробки 2 шт. Затем нажимает «Принять возврат» — создаётся PRT-2026-00001.</p>
+<figure><img src="production-chain/k06b-return-filled.jpg" alt="Возврат из производства" loading="lazy">
+<figcaption>«Возврат из производства»: по позициям видно, сколько у цеха; комментарий и «Принять возврат»</figcaption></figure>
+
+<h3><span class="n">13</span>Мастер закрывает задание</h3>
+<p class="who"><b>Кто:</b> мастер цеха · <b>Где:</b> задание → «Закрыть задание»</p>
+<p>Фактический выход подставлен из утверждённых смен — 996 кг. Окно сразу показывает норму на факт и отклонение по каждой позиции. После
+закрытия создаётся проверка готовой продукции OQC-2026-00002.</p>
+<figure><img src="production-chain/o11-close-dialog.jpg" alt="Закрыть задание" loading="lazy">
+<figcaption>Закрытие задания: фактический выход 996 кг, норма на факт, расход и отклонение. Перерасход больше 5 % отмечается красным</figcaption></figure>
+<p>На странице задания появляется таблица <b>«Норма — факт — отклонение»</b>:</p>
+<ul>
+  <li><b>Норма на факт</b> — сколько сырья положено на фактический выход 996 кг по цепочке техкарты;</li>
+  <li><b>По результатам</b> — норма на то, что сделала смена: 4 замеса на 909,5 кг с фактическим браком;</li>
+  <li><b>Факт склада</b> — выдано минус возвращено;</li>
+  <li><b>Отклонение</b> — факт минус «по результатам». Например, мука: 273,1 − 273,458 = −0,358 кг (−0,1 %), то есть небольшая экономия.</li>
+</ul>
+<figure><img src="production-chain/o14-norm-fact.jpg" alt="Норма — факт — отклонение" loading="lazy">
+<figcaption>Сверка по 16 позициям: отклонения от −0,2 % до +0,5 %, перерасхода нет. Яичный порошок учтён как замена меланжа</figcaption></figure>
+
+<h3><span class="n">14</span>Лаборатория проверяет продукцию</h3>
+<p class="who"><b>Кто:</b> лаборатория · <b>Где:</b> Производство → Качество → «Готовая продукция» → «Ждут проверки», или сразу на странице задания</p>
+<figure><img src="production-chain/q00-quality-list.jpg" alt="Качество: готовая продукция ждёт проверки" loading="lazy">
+<figcaption>«Качество»: кекс 996 кг ждёт проверки, OQC-2026-00002 по заданию PRD-2026-00003</figcaption></figure>
+<p>Пять пунктов: внешний вид, вес (образец 50,4 г), качество, соответствие технологической карте, объём (996 кг). По каждому —
+«Соответствует» или «Не соответствует» и пояснение. Затем замечания, фото или протокол и решение: <b>«Одобрить»</b>, «На доработку» или
+«Отклонить». После «Одобрить» нужно ещё нажать «Подтвердить: одобрить».</p>
+<div class="two">
+<figure><img src="production-chain/q02-check-filled.jpg" alt="Проверка готовой продукции" loading="lazy"><figcaption>Пункты проверки: все «Соответствует»</figcaption></figure>
+<figure><img src="production-chain/q04-confirm-approve.jpg" alt="Подтвердить одобрение" loading="lazy"><figcaption>Замечания, комментарий и «Подтвердить: одобрить»</figcaption></figure>
+</div>
+<figure><img src="production-chain/q05-approved.jpg" alt="Продукция одобрена" loading="lazy">
+<figcaption>OQC-2026-00002 «Одобрено»: итог проверки, кто проверил и кто решил</figcaption></figure>
+
+<h3><span class="n">15</span>Куда идёт продукция</h3>
+<ul>
+  <li><b>Полуфабрикат</b> (глазурь) — после одобрения кладовщик нажимает «Оприходовать выход». Создаётся PRC-2026-00001, и 99,2 кг
+  глазури приходят на склад. Дальше глазурь выдаётся в задание на кекс как обычное сырьё.</li>
+  <li><b>Готовая продукция</b> (кекс) — склад готовой продукции ведёт Linko. В OneBase у задания остаются факт выпуска, сверка и
+  проверка качества.</li>
+</ul>
+<figure><img src="production-chain/g02-glaze-output.jpg" alt="Задание на глазурь" loading="lazy">
+<figcaption>Задание на глазурь PRD-2026-00004: проверка одобрена, сверка по сырью, в истории — выдача, закрытие и проверка</figcaption></figure>
+
+<h3><span class="n">16</span>Показатели недели</h3>
+<p class="who"><b>Кто:</b> начальник производства, руководство · <b>Где:</b> Производство → Показатели</p>
+<figure><img src="production-chain/d01-dashboard.jpg" alt="Показатели" loading="lazy">
+<figcaption>Неделя 21.12–27.12: план 1 100 кг, факт 996 кг, брак 9,3 кг, отходы 12,8 кг, испарение 10,3 %, простои 15 мин, план и факт по дням</figcaption></figure>
+<div class="note"><p>Выполнение 90,5 % — потому что факт считается по сменам. Глазурь закрыли без смены, поэтому её 99,2 кг в факт не
+вошли. Чтобы полуфабрикат попадал в показатели, проводите его через смену.</p></div>
+
+<h2 id="result">Итог примера</h2>
+<table class="stack">
+  <thead><tr><th>Показатель</th><th>План или норма</th><th>Факт</th></tr></thead>
+  <tbody>
+    <tr><td>Выпуск</td><td>1 000 кг</td><td><b>996 кг</b> (99,6 %)</td></tr>
+    <tr><td>Упаковки / коробки</td><td>20 000 / 500</td><td>19 920 / 498</td></tr>
+    <tr><td>Тесто</td><td>4 замеса по 227,464 кг = 909,856 кг</td><td>227,5 + 227,5 + 227,5 + 227,0 = 909,5 кг</td></tr>
+    <tr><td>Испарение на выпечке</td><td>10 % (допуск 8–12 %)</td><td>10,25 % (92,8 кг)</td></tr>
+    <tr><td>Брак</td><td>выпечка 0,8 %, глазирование 0,4 %</td><td>9,3 кг: подгорелые 3,8, непропечённые 2,1, неровная глазурь 3,4 (на переработку)</td></tr>
+    <tr><td>Отходы</td><td>до 17,9 кг (9,96 + 4,98 + 3)</td><td>12,8 кг (7,5 + 3,2 + 2,1)</td></tr>
+    <tr><td>Сырьё</td><td>перерасход больше 5 % — красным</td><td>отклонения от −0,2 % до +0,5 %</td></tr>
+    <tr><td>Меланж</td><td>151,98 кг</td><td>заменён на 37,9 кг яичного порошка (подтверждено технологом)</td></tr>
+    <tr><td>Простои</td><td>—</td><td>15 минут, замена ленты дозатора</td></tr>
+    <tr><td>Явка</td><td>12 человек</td><td>12 из 12, 1 опоздал</td></tr>
+    <tr><td>Качество</td><td>5 пунктов</td><td>все соответствуют, одобрено</td></tr>
+  </tbody>
+</table>
+
+<h2 id="faq">Частые вопросы</h2>
+<p><b>Сырья не хватает — можно ли выпустить задание?</b> Да. Задание выпускается, мастер и снабжение получают уведомление, а в
+«Потребностях» позиция становится «Требуется закупка». Если в техкарте есть альтернатива, мастер предлагает замену.</p>
+<p><b>Можно ли закрыть задание без смены?</b> Можно: мастер вводит фактический выход вручную. Но тогда в «Показателях» этого выпуска не
+будет, нет данных о людях, браке и испарении.</p>
+<p><b>Как разбить день на две смены?</b> В окне дня плана, блок «По сменам»: «Смена 1» и «Смена 2», затем «Сохранить смены». На доске
+смен у каждой смены будет своё задание.</p>
+<p><b>Что если лаборатория не одобрила?</b> «На доработку» — после доработки продукцию снова отправляют на проверку. «Отклонить» — продукция
+как готовая на склад не приходуется. Без одобрения полуфабрикат не оприходуется.</p>
+<p><b>Можно ли менять утверждённый план?</b> Только корректировкой: кнопка «Корректировка», причина, и получается новая версия плана на утверждение. Мастер может предложить другое количество или перенос из клетки дня — начальник производства получит уведомление и примет или отклонит предложение.</p>
+<p><b>Кто может утвердить техкарту?</b> Другой технолог (не автор) или начальник производства. Имена видны на карте в строке «Утвердить
+могут».</p>
+
+<h2 id="limits">Особенности на 25.12.2026</h2>
+<ol>
+  <li>Полуфабрикат, который варится в том же плане, в «Потребностях» показан как «Требуется закупка», пока его нет на складе. Покупать
+  его не нужно: сначала закройте задание на полуфабрикат.</li>
+  <li>Замену (в примере — яичный порошок) нельзя внести во «Взвешено» в смене. Фактический расход замены видно в задании: выдано минус
+  возвращено.</li>
+  <li>«Подобрать автоматически» может поставить в смену человека не с линии (в примере — уборщицу). На шаге 3 проверяйте список.</li>
+  <li>«Осталось в цехе» становится отрицательным, если взвесили больше, чем выдали (в примере глюкоза −0,014 кг). Проверьте
+  взвешивание или довыдайте сырьё.</li>
+  <li>«Опоздал» Verifix считает по графику сотрудника (07:00), а не по началу смены цеха (08:00).</li>
+</ol>
+
+</body>
+</html>
