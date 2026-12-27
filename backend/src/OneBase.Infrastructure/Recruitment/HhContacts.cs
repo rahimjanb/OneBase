@@ -17,7 +17,8 @@ public sealed record HhContactQuote(Guid ProspectId, string? Title, string? Area
     DateTimeOffset? ResumeUpdatedAt = null, string? JobSearchStatus = null, string? Freshness = null, int MaxResumeAgeDays = HhResumeFreshness.DefaultMaxAgeDays);
 
 /// <summary>Итог открытия: Opened — контакты получены (или уже были открыты), Failed — HH отказал или OneBase не отправил (не списано), Uncertain — ответа нет.</summary>
-public sealed record HhContactResult(string Status, string Message, HhProspectContacts? Contacts);
+/// <summary>Итог открытия контактов. CandidateId — карточка в базе OneBase (контакты открыты — человек в «Открытых резюме»).</summary>
+public sealed record HhContactResult(string Status, string Message, HhProspectContacts? Contacts, Guid? CandidateId = null);
 
 /// <summary>Запись журнала платных открытий для экрана.</summary>
 public sealed record HhOpeningView(Guid Id, DateTimeOffset At, string Status, string? User, Guid? ProspectId, string? Title, string ResumeId, string? VacancyCode,

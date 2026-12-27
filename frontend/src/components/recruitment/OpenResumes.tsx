@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Briefcase, ExternalLink, Loader2, MapPin, Search, SearchCheck, Star, X } from "lucide-react";
+import { Briefcase, ExternalLink, Loader2, MapPin, Phone, Search, SearchCheck, Star, X } from "lucide-react";
 import { button, field, primary } from "@/components/ai/form";
 import { PageTabs } from "@/components/recruitment/AiQuestions";
 import { CandidateComment } from "@/components/recruitment/CandidateComment";
+import { CandidateComments } from "@/components/recruitment/CandidateComments";
 import { Badge, ErrorText, Label } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import { freshnessBadge, jobStatusBadge } from "@/lib/hh-freshness";
@@ -312,6 +313,11 @@ function BaseTab({ options, canManage, onSearchHh }: { options: OpenResumeOption
             <Star className="size-4 text-warn" aria-hidden />
             {t("Только сохранённые")}
           </label>
+          <label className="flex items-center gap-2 text-sm text-ink-2" title={t("Кому открыли контакты в HeadHunter AI Search — они здесь, а не в списках найденных HH")}>
+            <input type="checkbox" className="size-4 accent-[var(--color-accent)]" checked={filters.contacts} onChange={(e) => set({ contacts: e.target.checked })} />
+            <Phone className="size-4 text-ok" aria-hidden />
+            {t("Контакты открыты")}
+          </label>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <select className={`${field} h-9 w-auto`} value={filters.sort} aria-label={t("Порядок")} onChange={(e) => setFilters((f) => ({ ...f, sort: e.target.value, page: 1 }))}>
               {SORTS.map((s) => (
@@ -343,7 +349,13 @@ function BaseTab({ options, canManage, onSearchHh }: { options: OpenResumeOption
         <p className="text-sm text-ink-3">{t("Загрузка…")}</p>
       ) : page.items.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line p-6 text-center text-sm text-ink-3">
-          {t(filters.onlySaved ? "Сохранённых кандидатов по этим условиям нет." : "Кандидатов по этим условиям нет. Попробуйте убрать часть фильтров или поискать в HH.")}
+          {t(
+            filters.contacts
+              ? "Кандидатов с открытыми контактами по этим условиям нет."
+              : filters.onlySaved
+                ? "Сохранённых кандидатов по этим условиям нет."
+                : "Кандидатов по этим условиям нет. Попробуйте убрать часть фильтров или поискать в HH.",
+          )}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -441,6 +453,11 @@ function ResumeRow({ row: r, canManage, wanted, onChange }: { row: OpenResumeRow
                 <Badge key={s}>{t(sourceLabel[s] ?? s)}</Badge>
               ))}
               {r.doNotContact && <Badge className="bg-bad-soft text-bad">{t("не писать")}</Badge>}
+              {r.contactsOpenedAt && (
+                <Badge className="bg-ok-soft text-ok">
+                  {t("контакты открыты {date}", { date: when(r.contactsOpenedAt) })}
+                </Badge>
+              )}
             </p>
           </div>
         </div>
@@ -474,14 +491,30 @@ function ResumeRow({ row: r, canManage, wanted, onChange }: { row: OpenResumeRow
           )}
         </div>
         <div className="min-w-0 border-t border-line pt-2 lg:border-l lg:border-t-0 lg:pl-3 lg:pt-0">
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-3">{t("Комментарий")}</p>
-          <CandidateComment
+          {/* Лента комментариев сотрудников (та же, что в карточке и на доске): в строке — последний, вся — по кнопке. */}
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-3">
+            {t("Комментарии")}
+            {(r.comments ?? 0) > 0 && <span className="ml-1 tabular-nums">{r.comments}</span>}
+          </p>
+          <CandidateComments
             candidateId={r.id}
-            canEdit={canManage}
             compact
-            value={{ text: r.comment, updatedAt: r.commentUpdatedAt, updatedBy: r.commentUpdatedBy }}
-            onSaved={(v) => onChange({ comment: v.text, commentUpdatedAt: v.updatedAt, commentUpdatedBy: v.updatedBy })}
+            preview={{ count: r.comments ?? 0, last: r.lastComment ?? null }}
+            onChange={(s) => onChange({ comments: s.count, lastComment: s.last })}
           />
+          {/* «Заметка о кандидате» (поле, которое учитывает AI) — в строке, только если она есть; добавить — в карточке кандидата. */}
+          {r.comment && (
+            <div className="mt-2 border-t border-line pt-2">
+              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-3">{t("Заметка о кандидате")}</p>
+              <CandidateComment
+                candidateId={r.id}
+                canEdit={canManage}
+                compact
+                value={{ text: r.comment, updatedAt: r.commentUpdatedAt, updatedBy: r.commentUpdatedBy }}
+                onSaved={(v) => onChange({ comment: v.text, commentUpdatedAt: v.updatedAt, commentUpdatedBy: v.updatedBy })}
+              />
+            </div>
+          )}
           <p className="mt-2 text-[11px] text-ink-4">{t("активность {date}", { date: when(r.lastActivityAt) })}</p>
         </div>
       </div>

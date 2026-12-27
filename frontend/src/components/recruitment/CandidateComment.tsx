@@ -11,8 +11,10 @@ import { openResumesApi, type CommentView } from "@/lib/open-resumes-api";
 export type CandidateCommentValue = { text: string | null; updatedAt: string | null; updatedBy: string | null };
 
 /**
- * «Комментарий» к кандидату (21.12.2026): общее поле рекрутеров в карточке кандидата (Candidate.Notes). Пишет HR с правом «Подбор персонала:
- * управление» — PUT api/hr/recruitment/candidates/{id}/comment, сервер пишет журнал «было → стало»; остальные видят текст и «кто и когда изменил».
+ * «Заметка о кандидате» (21.12.2026, до 28.12 — «Комментарий»): одно общее поле карточки кандидата (Candidate.Notes) — его учитывает AI при
+ * оценке, сюда же AI-рекрутер дописывает, что выяснил. Обсуждение сотрудников — лента «Комментарии» (CandidateComments). Пишет HR с правом
+ * «Подбор персонала: управление» — PUT api/hr/recruitment/candidates/{id}/comment, сервер пишет журнал «было → стало»; остальные видят текст и
+ * «кто и когда изменил».
  *
  * candidateId — кандидат. canEdit — можно ли править (не задано — как ответил сервер: CommentView.canEdit). value — уже известный комментарий
  * (строка списка, карточка): без него компонент сам загружает GET …/comment. compact — для строк списка и боковой панели: без заголовка, текст
@@ -103,9 +105,10 @@ export function CandidateComment({
       {!compact && (
         <div className="mb-1.5 flex items-center gap-2">
           <MessageSquareText className="size-4 text-ink-3" aria-hidden />
-          <span className="font-semibold text-ink">{t("Комментарий")}</span>
+          <span className="font-semibold text-ink">{t("Заметка о кандидате")}</span>
         </div>
       )}
+      {!compact && !editing && <p className="mb-1.5 text-xs text-ink-3">{t("Заметку учитывает AI при оценке; сюда же AI-рекрутер дописывает, что выяснил.")}</p>}
       {editing ? (
         <div className="space-y-2">
           <textarea
@@ -113,8 +116,8 @@ export function CandidateComment({
             className={`${textarea} ${compact ? "min-h-16 text-xs" : ""}`}
             value={draft}
             maxLength={COMMENT_MAX}
-            aria-label={t("Комментарий")}
-            placeholder={t("Что важно знать о кандидате другим рекрутерам")}
+            aria-label={t("Заметка о кандидате")}
+            placeholder={t("Главное о кандидате: опыт, ожидания, ограничения")}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setEditing(false);
@@ -141,7 +144,7 @@ export function CandidateComment({
           {view.text ? (
             <p className={`whitespace-pre-line break-words text-ink-2 ${long && !expanded ? "line-clamp-3" : ""}`}>{view.text}</p>
           ) : (
-            <p className="text-ink-3">{t("Комментария нет")}</p>
+            <p className="text-ink-3">{t("Заметки нет")}</p>
           )}
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
             {long && (
@@ -157,7 +160,7 @@ export function CandidateComment({
                 onClick={start}
               >
                 <Pencil className="size-3" aria-hidden />
-                {t(view.text ? "Изменить комментарий" : "Добавить комментарий")}
+                {t(view.text ? "Изменить заметку" : "Добавить заметку")}
               </button>
             )}
           </div>

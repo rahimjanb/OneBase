@@ -42,6 +42,8 @@ const recruitmentExtra: Record<string, string> = {
     "F.I.Sh., kontaktlar, tajriba, ta'lim, ko'nikmalar va xulosa — rezyumedan iqtibos bilan; matnda topilmagani «tasdiqlanmagan» deb belgilanadi. So'ng — bo'sh o'ringa baho. O'chirilgan bo'lsa — rezyumedan faqat telefon va pochta olinadi. Har bir rezyume uchun pullik chaqiruv.",
   "По умолчанию": "Standart",
   "Состояние на HH": "HH'dagi holati",
+  "Кандидат отказался на hh.uz": "Nomzod hh.uz'da rad etdi",
+  "Отказ на hh.uz": "hh.uz'da rad etildi",
 
   // Telegram HR
   "Номер HR не подключён. Администратор подключает его в «Настройки → Telegram» и выбирает «Подразделения: HR».":

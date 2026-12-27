@@ -39,12 +39,37 @@ public sealed record HhVacancyDetail(string Id, string Name, string? Area, decim
 public sealed record HhAction(string Id, string Name, string Method, string Url);
 
 /// <summary>
-/// Отклик из списка (GET /negotiations/response — бесплатно): краткое резюме из ответа — имя, должность, город, зарплата, стаж, ссылка на сайт.
-/// Пол, возраст и фото не берутся: на оценку они влиять не должны. Полное резюме (просмотр расходует лимит HH) — не загружается.
+/// Отклик из списка коллекции (GET /negotiations/{коллекция} — бесплатно; response — неразобранные, discard_* — отказы): краткое резюме из ответа —
+/// имя, должность, город, зарплата, стаж, ссылка на сайт. Пол, возраст и фото не берутся: на оценку они влиять не должны. Полное резюме (просмотр
+/// расходует лимит HH) — не загружается. EmployerState — статус у работодателя (employer_state.id, например discard_by_employer).
 /// </summary>
 public sealed record HhNegotiationItem(string Id, string? State, DateTimeOffset? UpdatedAt, string ResumeId, string? ResumeUrl, string? FirstName, string? LastName,
     string? MiddleName, string? Title, IReadOnlyList<HhAction> Actions, string? Area = null, string? Salary = null, int? ExperienceMonths = null,
-    string? AlternateUrl = null);
+    string? AlternateUrl = null, string? EmployerState = null);
+
+/// <summary>Коллекция откликов вакансии (GET /negotiations?vacancy_id= — collections[]): id (response, discard_by_employer…), название, сколько в ней.</summary>
+public sealed record HhNegotiationCollection(string Id, string? Name, int Total);
+
+/// <summary>
+/// Отказы на HH: коллекции, чьё имя начинается с discard (discard_by_employer — отказал работодатель, discard_by_applicant — отказался соискатель;
+/// перечень коллекций HH может меняться — берётся из ответа HH, а не придумывается).
+/// </summary>
+public static class HhDiscards
+{
+    public const string ByApplicant = "discard_by_applicant";
+
+    /// <summary>Не дольше этого после отказа на HH отклик, которого OneBase ещё не видел, заводится сразу в «Отказ» (старше — только отмечается).</summary>
+    public static readonly TimeSpan ImportWindow = TimeSpan.FromDays(30);
+
+    public static bool IsDiscard(string? collection) => collection is { Length: > 0 } c && c.StartsWith("discard", StringComparison.Ordinal);
+
+    /// <summary>Отказался сам соискатель (а не компания): коллекция или статус у работодателя discard_by_applicant.</summary>
+    public static bool ByApplicantOf(string collection, string? employerState) => collection == ByApplicant || employerState == ByApplicant;
+
+    /// <summary>Имя коллекции — только латиница, цифры и «_» (подставляется в адрес запроса).</summary>
+    public static bool ValidName(string? collection) =>
+        collection is { Length: > 0 and <= 50 } c && c.All(ch => ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
+}
 
 public sealed record HhContactItem(string Kind, string? Value, bool Verified);
 
@@ -216,6 +241,12 @@ public interface IHhApi
     Task ArchiveVacancyAsync(HhApp app, string token, string employerId, string vacancyId, CancellationToken ct);
 
     Task<HhPage<HhNegotiationItem>> ResponsesAsync(HhApp app, string token, string vacancyId, int page, CancellationToken ct);
+
+    /// <summary>Коллекции откликов вакансии (GET /negotiations?vacancy_id=): id, название, сколько откликов.</summary>
+    Task<IReadOnlyList<HhNegotiationCollection>> NegotiationCollectionsAsync(HhApp app, string token, string vacancyId, CancellationToken ct);
+
+    /// <summary>Отклики коллекции (GET /negotiations/{collection}?vacancy_id=, до 50 на странице) — response, discard_by_employer…</summary>
+    Task<HhPage<HhNegotiationItem>> CollectionAsync(HhApp app, string token, string collection, string vacancyId, int page, CancellationToken ct);
 
     Task<HhResume> ResumeAsync(HhApp app, string token, string resumeUrl, CancellationToken ct);
 

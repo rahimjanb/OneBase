@@ -50,6 +50,9 @@ public sealed partial class RecruitmentService
         return await CommentAsync(ctx, id, ct);
     }
 
+    /// <summary>Сотрудник что-то сделал с кандидатом (комментарий в ленте): последняя активность — сейчас, срок хранения пересчитывается.</summary>
+    public Task TouchActivityAsync(Guid candidateId, CancellationToken ct) => RefreshRetentionAsync(candidateId, touch: true, ct);
+
     // ---------- Сохранённые ----------
 
     /// <summary>«Сохранить» / «Убрать из сохранённых». Повтор ничего не меняет (дата и автор первого сохранения остаются).</summary>

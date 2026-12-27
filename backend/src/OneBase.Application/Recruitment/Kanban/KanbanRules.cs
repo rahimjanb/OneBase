@@ -118,6 +118,11 @@ public static class KanbanRules
 
     public const string Other = "OTHER";
 
+    /// <summary>Причина закрытия: HR отказал по отклику на hh.uz (синхронизация HH перенесла заявку в «Отказ»). В список выбора HR не входит.</summary>
+    public const string HhDiscard = "HH_DISCARD";
+
+    public const string HhDiscardLabel = "Отказ на hh.uz";
+
     /// <summary>Причины отказа (CloseReason). Решение AI сохраняется с объяснением в истории; кандидату причина не показывается.</summary>
     public static readonly IReadOnlyList<RejectReasonOption> RejectReasons =
     [
@@ -135,7 +140,7 @@ public static class KanbanRules
 
     /// <summary>Подпись причины закрытия: отказ доски или намерение кандидата (CandidateIntents).</summary>
     public static string? ReasonLabel(string? code) =>
-        code is null ? null : RejectReasons.FirstOrDefault(r => r.Code == code)?.Label ?? CandidateIntents.Label(code);
+        code is null ? null : code == HhDiscard ? HhDiscardLabel : RejectReasons.FirstOrDefault(r => r.Code == code)?.Label ?? CandidateIntents.Label(code);
 
     /// <summary>Кандидат отказался сам (этап «Отозвал»), а не компания.</summary>
     public static bool ByCandidate(string? code) => code is "CANDIDATE_WITHDREW" or "OFFER_DECLINED";

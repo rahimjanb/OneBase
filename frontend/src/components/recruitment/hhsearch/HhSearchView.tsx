@@ -147,7 +147,18 @@ export function HhSearchView() {
         {kpi("90 % и выше", page.kpis.high, "high", "ok")}
         {kpi("Ждут решения HR", page.kpis.awaiting, "awaiting", "warn")}
         {kpi("Просмотренные", page.kpis.viewed, "viewed")}
-        {kpi("Открыты контакты", page.kpis.contactsOpened, "contacts", "ok")}
+        {/* Кому открыли контакты — уже в базе OneBase: их место в «Открытых резюме», а не в списках найденных. */}
+        <Link
+          href="/hr/recruitment/resumes?contacts=1"
+          title={t("Кому открыли контакты — они в «Открытых резюме» (в списках найденных их нет)")}
+          className="rounded-[14px] border border-line bg-surface px-4 py-3 text-left outline-none hover:border-accent/60 focus-visible:ring-2 focus-visible:ring-accent max-md:px-3"
+        >
+          <span className="block truncate text-[12px] font-medium text-ink-3">{t("Открыты контакты")} →</span>
+          <span className="mt-1 flex items-baseline gap-2">
+            <span className="text-[26px] font-bold leading-none tabular-nums text-ink max-md:text-[22px]">{page.kpis.contactsOpened}</span>
+            <span className="truncate text-[11px] text-ink-3">{t("в «Открытых резюме»")}</span>
+          </span>
+        </Link>
         {kpi("В базе OneBase", page.kpis.inBase, "in_base")}
       </div>
 

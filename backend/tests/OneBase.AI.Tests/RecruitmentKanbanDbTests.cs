@@ -394,6 +394,68 @@ public class RecruitmentKanbanDbTests(DataManagerDb fixture) : IClassFixture<Dat
     }
 
     [PostgresFact]
+    public async Task Candidate_comment_feed_is_shared_by_board_and_open_resumes_and_survives_a_merge()
+    {
+        var (scope, db, vacancy, kanban) = await StartAsync();
+        using var owned = scope;
+        var sp = scope.ServiceProvider;
+        var app = await ApplicantAsync(sp, db, vacancy, "Камола Юсупова");
+        var candidate = await db.CandidateApplications.AsNoTracking().Where(a => a.Id == app).Select(a => a.CandidateId).SingleAsync();
+        var title = await db.Vacancies.AsNoTracking().Where(v => v.Id == vacancy).Select(v => v.Title).SingleAsync();
+
+        // Без заявки («Открытые резюме», карточка) и с доски — одна лента у человека; у написанного на доске — вакансия.
+        var feed = await kanban.AddCandidateCommentAsync(Viewer, candidate, new KanbanCommentInput("Перезвонить в январе"), default);
+        var general = Assert.Single(feed);
+        Assert.Null(general.ApplicationId);
+        Assert.Null(general.Vacancy);
+        Assert.True(general.CanEdit);
+        Tick();
+        feed = await kanban.AddCommentAsync(Hr, app, new KanbanCommentInput("Сильная в переговорах"), default);
+        Assert.Equal(new[] { "Перезвонить в январе", "Сильная в переговорах" }, feed.Select(c => c.Text).ToArray());
+        Assert.Equal(app, feed[1].ApplicationId);
+        Assert.Equal(title, feed[1].Vacancy);
+        Assert.Equal(2, (await kanban.CandidateCommentsAsync(Viewer, candidate, default)).Count);
+        Assert.Equal(1, (await kanban.HistoryAsync(Hr, app, default)).Count(h => h.Text == "Комментарий HR добавлен")); // история заявки — только её комментарии
+
+        // Правка и удаление: автор или HR; пустой и длиннее 4000 — ошибка; кандидата нет — ошибка.
+        await Assert.ThrowsAsync<FieldForbiddenException>(() => kanban.EditCommentAsync(Viewer, feed[1].Id, new KanbanCommentInput("чужой"), default));
+        feed = await kanban.EditCommentAsync(Hr, general.Id, new KanbanCommentInput("Перезвонить 10 января"), default);
+        Assert.Equal(("Перезвонить 10 января", 1), (feed[0].Text, feed[0].Edits));
+        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.AddCandidateCommentAsync(Hr, candidate, new KanbanCommentInput("  "), default));
+        await Assert.ThrowsAsync<FieldValidationException>(() => kanban.AddCandidateCommentAsync(Hr, candidate, new KanbanCommentInput(new string('я', 4001)), default));
+        await Assert.ThrowsAsync<FieldNotFoundException>(() => kanban.AddCandidateCommentAsync(Hr, Guid.NewGuid(), new KanbanCommentInput("кто это"), default));
+        Tick();
+        var temp = (await kanban.AddCandidateCommentAsync(Viewer, candidate, new KanbanCommentInput("черновик"), default)).Single(c => c.Text == "черновик");
+        feed = await kanban.DeleteCommentAsync(Viewer, temp.Id, default);
+        Assert.True(feed.Single(c => c.Id == temp.Id).Deleted);
+        Assert.Equal(fixture.Clock.GetUtcNow(), await db.Candidates.AsNoTracking().Where(c => c.Id == candidate).Select(c => c.LastActivityAt).SingleAsync());
+
+        // «Открытые резюме»: в строке — сколько живых комментариев и последний (с вакансией), без запроса на каждую строку.
+        var resumes = sp.GetRequiredService<OneBase.Infrastructure.Recruitment.OpenResumesService>();
+        var row = (await resumes.SearchAsync(Hr, new OpenResumeQuery(Q: "Камола"), default)).Items.Single(r => r.Id == candidate);
+        Assert.Equal(2, row.Comments);
+        Assert.Equal(("Сильная в переговорах", title), (row.LastComment?.Text, row.LastComment?.Vacancy));
+
+        // Слияние дублей: лента второго и комментарии его заявки на ту же вакансию — к оставшемуся.
+        var twinApp = await ApplicantAsync(sp, db, vacancy, "Камола Юсупова (дубль)");
+        var twin = await db.CandidateApplications.AsNoTracking().Where(a => a.Id == twinApp).Select(a => a.CandidateId).SingleAsync();
+        await kanban.AddCandidateCommentAsync(Hr, twin, new KanbanCommentInput("Звонила сама"), default);
+        await kanban.AddCommentAsync(Hr, twinApp, new KanbanCommentInput("Готова выйти с понедельника"), default);
+        var duplicate = new CandidateDuplicate { CandidateId = candidate, OtherCandidateId = twin, Kind = CandidateContactKind.Phone, Value = "+998901112233" };
+        db.CandidateDuplicates.Add(duplicate);
+        await db.SaveChangesAsync();
+        await sp.GetRequiredService<RecruitmentService>().MergeDuplicateAsync(Hr, duplicate.Id, candidate, default);
+        feed = await kanban.CandidateCommentsAsync(Hr, candidate, default);
+        Assert.Contains(feed, c => c.Text == "Звонила сама" && c.ApplicationId == null);
+        Assert.Contains(feed, c => c.Text == "Готова выйти с понедельника" && c.ApplicationId == app);
+        Assert.Equal(5, feed.Count);
+
+        // Удаление данных кандидата — лента уходит вместе с ним.
+        await sp.GetRequiredService<RecruitmentService>().DeleteCandidateDataAsync(candidate, "manual", null, default);
+        Assert.False(await db.ApplicationComments.AnyAsync(c => c.CandidateId == candidate || c.CandidateId == twin));
+    }
+
+    [PostgresFact]
     public async Task Interns_get_the_training_link_once_and_hr_can_send_it_again()
     {
         var (scope, db, vacancy, kanban) = await StartAsync();

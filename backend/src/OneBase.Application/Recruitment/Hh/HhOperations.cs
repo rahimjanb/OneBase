@@ -38,6 +38,7 @@ public static class HhOperations
     public const string Managers = "employer.managers";
     public const string VacancyArchive = "vacancy.archive";
     public const string Negotiations = "negotiations.list";
+    public const string NegotiationCollections = "negotiations.collections";
     public const string Action = "negotiations.action";
     public const string ActionMessage = "negotiations.action.message";
     public const string ResumeView = "resume.view";
@@ -73,10 +74,15 @@ public static class HhOperations
         new(VacancyArchive, "PUT", "/employers/{id}/vacancies/archived/{id}", Free, false, true,
             "Закрыть вакансию на HH (перенести в архив) — без списания; только кнопкой HR при закрытии вакансии в OneBase. Вернуть из архива можно "
             + "только повторной публикацией (платно) — OneBase этого не делает.", Spec),
-        new(Negotiations, "GET", "/negotiations/response", Free, true, true,
-            "Отклики на свои вакансии: с декабря 2022 работа с откликами не требует покупки услуг, «для работы с существующим откликом доступ не требуется». "
+        new(Negotiations, "GET", "/negotiations/{коллекция} (response, discard_*)", Free, true, true,
+            "Отклики на свои вакансии: неразобранные (response) и отказы (discard_by_employer, discard_by_applicant — отказ на hh.uz переносит заявку в "
+            + "«Отказ»). С декабря 2022 работа с откликами не требует покупки услуг, «для работы с существующим откликом доступ не требуется». "
             + "Если HH всё же ответит, что нужна оплата (api_access_payment), — предохранитель останавливает синхронизацию.",
             "hh.ru/article/31102; " + Spec),
+        new(NegotiationCollections, "GET", "/negotiations?vacancy_id=", Free, true, true,
+            "Список коллекций откликов вакансии (collections[].id и counters.total) — тот же раздел «Отклики/приглашения работодателя»; без списаний. "
+            + "По счётчику видно, появились ли новые отказы, — отказы читаются только тогда.",
+            Spec),
         new(Action, "PUT/POST", "url из actions[] отклика", Free, false, true,
             "Пригласить или отказать по существующему отклику — без списания. Только кнопкой HR и без текста сообщения.", Spec),
         new(MethodAccess, "GET", "/employers/{id}/managers/{id}/method_access", Free, true, true,

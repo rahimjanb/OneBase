@@ -145,6 +145,23 @@ const dict: Dict = {
     "Birlamchi qo'ng'iroqdan o'tdi — nomzod tanlovga topshirildi (Kanban «Nomzodlar → HeadHunter»).",
   "Первичный звонок пройден — кандидат передан в подбор (Kanban «Кандидаты → HeadHunter»). Закрытая заявка возвращена в «Новый».":
     "Birlamchi qo'ng'iroqdan o'tdi — nomzod tanlovga topshirildi (Kanban «Nomzodlar → HeadHunter»). Yopilgan ariza «Yangi»ga qaytarildi.",
+  "Кому открыли контакты в HeadHunter AI Search — они здесь, а не в списках найденных HH": "HeadHunter AI Search'da kontakti ochilganlar — ular shu yerda, HH topilganlar ro'yxatida emas",
+  "Контакты открыты": "Kontaktlar ochilgan",
+  "Кандидатов с открытыми контактами по этим условиям нет.": "Bu shartlar bo'yicha kontakti ochilgan nomzodlar yo'q.",
+  "контакты открыты {date}": "kontaktlar ochilgan {date}",
+  // Лента комментариев сотрудников и «Заметка о кандидате» (28.12.2026).
+  "Все комментарии ({n})": "Barcha izohlar ({n})",
+  "по вакансии «{vacancy}»": "«{vacancy}» vakansiyasi bo'yicha",
+  "Новый комментарий": "Yangi izoh",
+  "Что важно знать о кандидате другим сотрудникам": "Nomzod haqida boshqa xodimlar nimani bilishi muhim",
+  "Комментарии видят только сотрудники — кандидату и AI они не уходят.": "Izohlarni faqat xodimlar ko'radi — ular nomzodga ham, AI'ga ham yuborilmaydi.",
+  "Заметка о кандидате": "Nomzod haqida eslatma",
+  "Заметку учитывает AI при оценке; сюда же AI-рекрутер дописывает, что выяснил.":
+    "Eslatmani AI baholashda hisobga oladi; AI-rekruter aniqlaganlarini ham shu yerga yozib qo'yadi.",
+  "Главное о кандидате: опыт, ожидания, ограничения": "Nomzod haqida asosiysi: tajriba, kutilmalar, cheklovlar",
+  "Заметки нет": "Eslatma yo'q",
+  "Изменить заметку": "Eslatmani o'zgartirish",
+  "Добавить заметку": "Eslatma qo'shish",
 };
 
 export default dict;

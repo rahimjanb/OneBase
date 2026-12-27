@@ -38,7 +38,8 @@ public sealed record VacancyHhEventView(long Id, DateTimeOffset At, Guid? Vacanc
 public sealed record HhVacancyLink(string HhVacancyId, string Name, string? Area, Guid? VacancyId, string? VacancyCode);
 
 /// <summary>Итог синхронизации: отклики и — с 04.12 — вакансии HH (импортировано, обновлено полей, сменился статус).</summary>
-public sealed record HhSyncResult(int Vacancies, int Responses, int NewCandidates, int Errors, string Message, int Imported = 0, int Updated = 0, int StatusChanged = 0);
+public sealed record HhSyncResult(int Vacancies, int Responses, int NewCandidates, int Errors, string Message, int Imported = 0, int Updated = 0, int StatusChanged = 0,
+    int Rejected = 0);
 
 /// <summary>
 /// Итог «Обновить из HH»: Found — вакансий на HH (опубликованные + архив доступных менеджеров), Imported — заведено новых (из них ImportedArchived —
@@ -379,7 +380,7 @@ public sealed partial class HhService(
         var sync = await SyncVacanciesAsync(row, actorId, ct);
         var vacancies = await db.Vacancies.AsNoTracking()
             .Where(v => v.HhVacancyId != null && (v.Status == VacancyStatus.Open || v.Status == VacancyStatus.Paused)).ToListAsync(ct);
-        int responses = 0, created = 0, errors = sync.Errors;
+        int responses = 0, created = 0, errors = sync.Errors, rejected = 0;
         string? lastError = sync.LastError;
         foreach (var vacancy in vacancies)
         {
@@ -412,6 +413,9 @@ public sealed partial class HhService(
                         break;
                     }
                 }
+
+                // Отказы на hh.uz — в «Отказ» доски (сбой сверки отказов синхронизацию не роняет).
+                rejected += await DiscardsAsync(row, vacancy, actorId, ct);
             }
             catch (HhApiException ex)
             {
@@ -436,14 +440,171 @@ public sealed partial class HhService(
             ? $"Вакансии HH: импортировано {sync.Imported}, обновлено {sync.Updated}, статус изменён у {sync.Changed}"
               + (sync.Linked > 0 ? $", связано с вакансиями OneBase {sync.Linked}. " : ". ")
             : string.Empty;
+        var rejectedPart = rejected > 0 ? $", отказов с hh.uz перенесено в «Отказ» {rejected}" : string.Empty;
         var message = errors == 0
-            ? $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}."
-            : $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}, ошибок {errors}: {lastError}";
+            ? $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}{rejectedPart}."
+            : $"{vacancyPart}Вакансий {vacancies.Count}, откликов {responses}, новых кандидатов {created}{rejectedPart}, ошибок {errors}: {lastError}";
         row.LastSyncAt = clock.GetUtcNow();
         row.LastSyncOk = errors == 0;
         row.LastSyncMessage = message.Length <= 1000 ? message : message[..1000];
         await db.SaveChangesAsync(ct);
-        return new HhSyncResult(vacancies.Count, responses, created, errors, message, sync.Imported, sync.Updated, sync.Changed);
+        return new HhSyncResult(vacancies.Count, responses, created, errors, message, sync.Imported, sync.Updated, sync.Changed, rejected);
+    }
+
+    /// <summary>
+    /// Отказы вакансии на hh.uz: список коллекций откликов (бесплатно) → коллекции discard_* (отказал работодатель, отказался соискатель). Отказы
+    /// читаются, только если их число на HH разошлось с числом сверенных в OneBase. Ответ HH с ошибкой — пропуск (в журнал), синхронизация идёт
+    /// дальше; Quota Guard — останавливает её как обычно. Возвращает, сколько заявок перенесено в «Отказ».
+    /// </summary>
+    private async Task<int> DiscardsAsync(HhConnection row, Vacancy vacancy, Guid? actorId, CancellationToken ct)
+    {
+        IReadOnlyList<HhNegotiationCollection> collections;
+        try
+        {
+            collections = await CallAsync(row, HhOperations.NegotiationCollections, "/negotiations",
+                (app, token) => api.NegotiationCollectionsAsync(app, token, vacancy.HhVacancyId!, ct), ct);
+        }
+        catch (HhApiException ex)
+        {
+            logger.LogWarning("HH: коллекции откликов вакансии {Vacancy} не получены — отказы не сверены: {Error}", vacancy.Code, ex.Message);
+            return 0;
+        }
+
+        var moved = 0;
+        foreach (var collection in collections.Where(c => HhDiscards.IsDiscard(c.Id) && HhDiscards.ValidName(c.Id)))
+        {
+            var known = await db.HhNegotiations.CountAsync(n => n.VacancyId == vacancy.Id && n.State == collection.Id, ct);
+            if (known == collection.Total)
+            {
+                continue;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var complete = false;
+            try
+            {
+                for (var page = 0; page < MaxPages; page++)
+                {
+                    var result = await CallAsync(row, HhOperations.Negotiations, $"/negotiations/{collection.Id}",
+                        (app, token) => api.CollectionAsync(app, token, collection.Id, vacancy.HhVacancyId!, page, ct), ct);
+                    foreach (var item in result.Items.Where(i => i.Id.Length > 0))
+                    {
+                        seen.Add(item.Id);
+                        if (await DiscardAsync(vacancy, collection.Id, item, actorId, ct))
+                        {
+                            moved++;
+                        }
+                    }
+
+                    if (page + 1 >= result.Pages)
+                    {
+                        complete = true;
+                        break;
+                    }
+                }
+            }
+            catch (HhApiException ex)
+            {
+                logger.LogWarning("HH: отказы вакансии {Vacancy} ({Collection}) не получены — {Error}", vacancy.Code, collection.Id, ex.Message);
+                continue;
+            }
+
+            if (complete)
+            {
+                // Отклик ушёл из отказов на HH (HR вернул его в работу) — в этой коллекции он больше не считается; заявку в OneBase это не открывает.
+                var ids = seen.ToArray();
+                await db.HhNegotiations.Where(n => n.VacancyId == vacancy.Id && n.State == collection.Id && !ids.Contains(n.NegotiationId))
+                    .ExecuteUpdateAsync(u => u.SetProperty(n => n.State, (string?)null), ct);
+            }
+        }
+
+        return moved;
+    }
+
+    /// <summary>
+    /// Один отказ HH. Уже сверенный — ничего (заявку, которую HR сам вернул в работу в OneBase, повторно не закрываем). Известный отклик — его заявка
+    /// до оффера идёт в «Отказ»; на оффере или стажировке — исключение HR (решает человек). Отклик, которого OneBase не видел (отказали на HH сразу):
+    /// свежий (до 30 дней) — кандидат и заявка заводятся по бесплатным полям списка и сразу закрываются, без уведомлений и без загрузки резюме;
+    /// давний — только отмечается. Возвращает, перенесена ли заявка в «Отказ».
+    /// </summary>
+    private async Task<bool> DiscardAsync(Vacancy vacancy, string collection, HhNegotiationItem item, Guid? actorId, CancellationToken ct)
+    {
+        var negotiation = await db.HhNegotiations.FirstOrDefaultAsync(n => n.NegotiationId == item.Id, ct);
+        var isNew = negotiation is null;
+        if (negotiation is null)
+        {
+            negotiation = new HhNegotiation
+            {
+                NegotiationId = Cut(item.Id, 50)!, HhVacancyId = vacancy.HhVacancyId!, VacancyId = vacancy.Id, ResumeId = Cut(item.ResumeId, 100) ?? string.Empty,
+            };
+            db.HhNegotiations.Add(negotiation);
+        }
+        else if (negotiation.State == collection)
+        {
+            return false;
+        }
+
+        negotiation.State = collection;
+        negotiation.HhUpdatedAt = item.UpdatedAt ?? negotiation.HhUpdatedAt;
+        negotiation.ResumeUrl = Cut(item.ResumeUrl, 500) ?? negotiation.ResumeUrl;
+        negotiation.ActionsJson = JsonSerializer.Serialize(item.Actions, Json);
+        negotiation.LastError = null;
+        await db.SaveChangesAsync(ct);
+
+        var byApplicant = HhDiscards.ByApplicantOf(collection, item.EmployerState);
+        if (isNew)
+        {
+            if (item.ResumeId.Length == 0 || item.UpdatedAt is not { } updated || updated < clock.GetUtcNow() - HhDiscards.ImportWindow)
+            {
+                return false;
+            }
+
+            var name = string.Join(' ', new[] { item.LastName, item.FirstName, item.MiddleName }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            var site = item.AlternateUrl ?? HhLinks.Resume(item.ResumeId);
+            IntakeResult intake;
+            try
+            {
+                intake = await recruitment.IntakeAsync(new CandidateIntake(name.Length > 0 ? name : $"Кандидат HH {item.ResumeId[..Math.Min(8, item.ResumeId.Length)]}",
+                    item.Area, null, null, [], "hh", item.ResumeId, Cut(site, 500), vacancy.Id, "hh"), actorId, ct);
+            }
+            catch (FieldValidationException ex)
+            {
+                logger.LogWarning("HH: отказ {Negotiation} не заведён в OneBase — {Error}", item.Id, ex.Message);
+                return false;
+            }
+
+            negotiation.CandidateId = intake.CandidateId;
+            negotiation.ApplicationId = await db.CandidateApplications.AsNoTracking().Where(a => a.CandidateId == intake.CandidateId && a.VacancyId == vacancy.Id)
+                .Select(a => (Guid?)a.Id).FirstOrDefaultAsync(ct);
+            if (await db.Candidates.FirstOrDefaultAsync(c => c.Id == intake.CandidateId, ct) is { } candidate)
+            {
+                candidate.DesiredPosition ??= Cut(item.Title, 200);
+                candidate.SalaryExpectation ??= Cut(item.Salary, 100);
+                candidate.ExperienceMonths ??= item.ExperienceMonths;
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (negotiation.ApplicationId is not { } applicationId)
+        {
+            return false;
+        }
+
+        if (await recruitment.CloseFromHhAsync(applicationId, byApplicant, ct))
+        {
+            return true;
+        }
+
+        var stage = await db.CandidateApplications.AsNoTracking().Where(a => a.Id == applicationId).Select(a => (ApplicationStage?)a.Stage).FirstOrDefaultAsync(ct);
+        if (stage is ApplicationStage.Offer or ApplicationStage.Internship)
+        {
+            await exceptions.RaiseAsync("hh",
+                $"На hh.uz {(byApplicant ? "кандидат отказался" : "по отклику отказали")}, а в OneBase кандидат уже на этапе «{OneBase.Application.Recruitment.Kanban.KanbanRules.StageTitle(stage.Value)}» — решите вручную.",
+                negotiation.CandidateId, vacancy.Id, dedupKey: $"hh:discard:{applicationId:N}", ct: ct);
+        }
+
+        return false;
     }
 
     /// <summary>Один отклик: новый — резюме и кандидат; известный — состояние и действия. Возвращает, заведён ли новый кандидат.</summary>

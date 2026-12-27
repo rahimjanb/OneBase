@@ -61,6 +61,9 @@ public sealed class OpenResumesService(
             throw new FieldValidationException("Стаж: «от» не больше «до», без отрицательных значений.");
         }
 
+        // Открыли контакты в HeadHunter AI Search, а карточки в базе ещё нет (открыли раньше) — добавить порцией: их место здесь.
+        await prospects.BackfillOpenedAsync(HhProspects.BackfillBatch, ct);
+        var opened = db.HhProspects.AsNoTracking().Where(p => p.ContactsOpenedAt != null && p.CandidateId != null);
         var candidates = db.Candidates.AsNoTracking();
         var words = OpenResumeRules.Keywords(query.Q);
         foreach (var word in words)
@@ -118,6 +121,11 @@ public sealed class OpenResumesService(
             candidates = candidates.Where(c => db.CandidateSources.Any(s => s.CandidateId == c.Id && s.Source == source));
         }
 
+        if (query.ContactsOpened)
+        {
+            candidates = candidates.Where(c => opened.Any(p => p.CandidateId == c.Id));
+        }
+
         var total = await candidates.CountAsync(ct);
         var sorted = query.Sort switch
         {
@@ -145,8 +153,19 @@ public sealed class OpenResumesService(
             .Select(a => new { a.Id, a.CandidateId, a.VacancyId, a.Vacancy!.Number, a.Vacancy.Title, a.Stage, a.Source }).ToListAsync(ct);
         var resumes = await db.CandidateResumes.AsNoTracking().Where(r => ids.Contains(r.CandidateId)).GroupBy(r => r.CandidateId)
             .Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-        var authors = rows.Where(r => r.NotesUpdatedById != null).Select(r => r.NotesUpdatedById!.Value).Distinct().ToList();
+        var openedAt = (await opened.Where(p => ids.Contains(p.CandidateId!.Value)).Select(p => new { CandidateId = p.CandidateId!.Value, p.ContactsOpenedAt }).ToListAsync(ct))
+            .GroupBy(p => p.CandidateId).ToDictionary(g => g.Key, g => g.Max(x => x.ContactsOpenedAt));
+        // Лента комментариев сотрудников: сколько живых (не удалённых) и последний — для строки; вся лента грузится по запросу.
+        var live = await db.ApplicationComments.AsNoTracking().Where(c => ids.Contains(c.CandidateId) && c.DeletedAt == null)
+            .Select(c => new { c.Id, c.CandidateId, c.CreatedAt }).ToListAsync(ct);
+        var feed = live.GroupBy(c => c.CandidateId).ToDictionary(g => g.Key, g => g.Count());
+        var lastIds = live.GroupBy(c => c.CandidateId).Select(g => g.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).First().Id).ToList();
+        var lastComments = await db.ApplicationComments.AsNoTracking().Where(c => lastIds.Contains(c.Id))
+            .Select(c => new { c.CandidateId, c.AuthorId, c.Text, c.CreatedAt, Vacancy = c.ApplicationId == null ? null
+                : db.CandidateApplications.Where(a => a.Id == c.ApplicationId).Select(a => a.Vacancy!.Title).FirstOrDefault() }).ToListAsync(ct);
+        var authors = rows.Where(r => r.NotesUpdatedById != null).Select(r => r.NotesUpdatedById!.Value).Concat(lastComments.Select(c => c.AuthorId)).Distinct().ToList();
         var names = await db.Users.AsNoTracking().Where(u => authors.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+        var last = lastComments.ToDictionary(c => c.CandidateId, c => new OpenResumeLastComment(names.GetValueOrDefault(c.AuthorId) ?? "—", c.Text, c.CreatedAt, c.Vacancy));
 
         // Отрывок резюме со словом запроса — только для строк страницы (последний документ с текстом).
         var texts = new Dictionary<Guid, string>();
@@ -170,7 +189,7 @@ public sealed class OpenResumesService(
                 applications.Where(a => a.CandidateId == r.Id).Select(a => new OpenResumeApplication(a.Id, a.VacancyId, $"V{a.Number}", a.Title, a.Stage.ToString(), a.Source))
                     .ToList(),
                 resumes.GetValueOrDefault(r.Id), r.LastActivityAt, OpenResumeRules.Snippet(texts.GetValueOrDefault(r.Id), words), r.DoNotContact,
-                OpenResumeRules.PlaceLine(r.City, r.District));
+                OpenResumeRules.PlaceLine(r.City, r.District), openedAt.GetValueOrDefault(r.Id), feed.GetValueOrDefault(r.Id), last.GetValueOrDefault(r.Id));
         }).ToList();
         return new OpenResumePage(items, total, page, size, ctx.CanManage);
     }
@@ -361,13 +380,23 @@ public sealed class OpenResumesService(
         {
             texts = query.Texts.Count, area, experience = input.Experience, vacancy = input.VacancyId, page = input.Page, page.Found, shown = found.Count, skipped,
         }, ct);
-        var rows = await RowsAsync(found, input.VacancyId, settings, ct);
+        var (rows, openedHidden) = await RowsAsync(found, input.VacancyId, settings, ct);
+        if (openedHidden > 0)
+        {
+            notice = string.Join(' ', new[] { notice, $"Скрыто: {openedHidden} — контакты уже открыты, эти кандидаты во вкладке «Наша база» (фильтр «Контакты открыты»)." }
+                .Where(x => x is not null));
+        }
+
         return new HhManualSearchResult("ok", null, notice, page.Found, page.Page, page.Pages, skipped, rows,
             Left(await guard.UsedTodayAsync(HhOperations.ResumeSearch, ct)));
     }
 
-    /// <summary>Строки найденных — в порядке выдачи HH: сводка последнего резюме, кандидат OneBase и «сохранён», оценка по вакансии (или лучшая).</summary>
-    private async Task<IReadOnlyList<HhFoundRow>> RowsAsync(IReadOnlyList<(Guid Id, bool New)> found, Guid? vacancyId, HhSearchSettings settings, CancellationToken ct)
+    /// <summary>
+    /// Строки найденных — в порядке выдачи HH: сводка последнего резюме, кандидат OneBase и «сохранён», оценка по вакансии (или лучшая). Кому уже открыли
+    /// контакты — не показываются (они в «Нашей базе»): сколько скрыто.
+    /// </summary>
+    private async Task<(IReadOnlyList<HhFoundRow> Rows, int OpenedHidden)> RowsAsync(IReadOnlyList<(Guid Id, bool New)> found, Guid? vacancyId, HhSearchSettings settings,
+        CancellationToken ct)
     {
         var ids = found.Select(f => f.Id).ToList();
         var people = await db.HhProspects.AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
@@ -380,10 +409,17 @@ public sealed class OpenResumesService(
         var candidateIds = people.Values.Where(p => p.CandidateId != null).Select(p => p.CandidateId!.Value).ToList();
         var saved = await db.Candidates.AsNoTracking().Where(c => candidateIds.Contains(c.Id) && c.SavedAt != null).Select(c => c.Id).ToListAsync(ct);
         var rows = new List<HhFoundRow>();
+        var openedHidden = 0;
         foreach (var (id, isNew) in found)
         {
             if (!people.TryGetValue(id, out var p))
             {
+                continue;
+            }
+
+            if (p.ContactsOpenedAt is not null)
+            {
+                openedHidden++;
                 continue;
             }
 
@@ -400,7 +436,7 @@ public sealed class OpenResumesService(
                 vacancyId is null ? p.BestScore : scores.GetValueOrDefault(id), isNew));
         }
 
-        return rows;
+        return (rows, openedHidden);
     }
 
     /// <summary>

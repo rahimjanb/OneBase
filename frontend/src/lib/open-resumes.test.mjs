@@ -8,6 +8,7 @@ import {
   EMPTY_FILTERS,
   experienceRange,
   experienceShort,
+  feedSummary,
   filtersFromParams,
   filtersToParams,
   hhFormFrom,
@@ -65,6 +66,16 @@ test("фильтры ⇄ адрес страницы: туда и обратно
   assert.equal(bad.experience, "");
   assert.equal(bad.sort, "activity");
   assert.equal(bad.page, 1);
+});
+
+test("«Контакты открыты» (28.12): из HeadHunter AI Search по ?contacts=1, в запрос — contacts=true, считается фильтром", () => {
+  const f = filtersFromParams(new URLSearchParams("contacts=1"));
+  assert.equal(f.contacts, true);
+  assert.equal(filtersToParams(f), "?contacts=1");
+  assert.match(resumeQuery(f), /[?&]contacts=true(&|$)/);
+  assert.doesNotMatch(resumeQuery(EMPTY_FILTERS), /contacts=/);
+  assert.equal(activeFilters(f), 1);
+  assert.equal(filtersFromParams(new URLSearchParams("contacts=yes")).contacts, false);
 });
 
 test("счётчик фильтров: сортировка и страница не считаются", () => {
@@ -127,4 +138,17 @@ test("первичный звонок: вакансия по умолчанию 
   assert.match(created[1], /Kanban «Кандидаты → HeadHunter»/);
   assert.match(primaryCallNotice({ addedToBase: false, applicationCreated: false, reopened: true, alreadyRecorded: false })[0], /возвращён в работу/);
   assert.match(primaryCallNotice({ addedToBase: false, applicationCreated: false, reopened: false, alreadyRecorded: true })[0], /уже отмечен/);
+});
+
+test("лента комментариев: в строке — сколько живых и последний живой", () => {
+  assert.deepEqual(feedSummary([]), { count: 0, last: null });
+  const rows = [
+    { author: "Анна", text: "Перезвонить в январе", createdAt: "2026-12-27T09:00:00Z", deleted: false },
+    { author: "Олег", text: "Сильная в переговорах", createdAt: "2026-12-27T10:00:00Z", deleted: false, vacancy: "Торговый представитель" },
+    { author: "Анна", text: "", createdAt: "2026-12-27T11:00:00Z", deleted: true },
+  ];
+  assert.deepEqual(feedSummary(rows), {
+    count: 2,
+    last: { author: "Олег", text: "Сильная в переговорах", at: "2026-12-27T10:00:00Z", vacancy: "Торговый представитель" },
+  });
 });

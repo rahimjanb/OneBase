@@ -45,6 +45,8 @@ export type ResumeFilters = {
   district: string;
   skills: string[];
   onlySaved: boolean;
+  /** Только те, кому открыли контакты в HeadHunter AI Search (они здесь, а не в списках найденных HH). */
+  contacts: boolean;
   source: string;
   sort: string;
   page: number;
@@ -58,6 +60,7 @@ export const EMPTY_FILTERS: ResumeFilters = {
   district: "",
   skills: [],
   onlySaved: false,
+  contacts: false,
   source: "",
   sort: "activity",
   page: 1,
@@ -85,7 +88,8 @@ export function activeFilters(f: ResumeFilters): number {
   return (
     [f.q, f.position, f.experience, f.region, f.district, f.source].filter((v) => v.trim() !== "").length +
     (f.skills.length > 0 ? 1 : 0) +
-    (f.onlySaved ? 1 : 0)
+    (f.onlySaved ? 1 : 0) +
+    (f.contacts ? 1 : 0)
   );
 }
 
@@ -104,6 +108,7 @@ export function resumeQuery(f: ResumeFilters, pageSize = 30): string {
   set("district", f.district);
   for (const s of f.skills) set("skills", s);
   if (f.onlySaved) p.set("onlySaved", "true");
+  if (f.contacts) p.set("contacts", "true");
   set("source", f.source);
   if (f.sort && f.sort !== "activity") p.set("sort", f.sort);
   if (f.page > 1) p.set("page", String(f.page));
@@ -113,7 +118,7 @@ export function resumeQuery(f: ResumeFilters, pageSize = 30): string {
 
 type ParamsLike = { get(name: string): string | null; getAll(name: string): string[] };
 
-/** Фильтры из адреса страницы (?q=&position=&exp=3&region=&district=&skill=&skill=&saved=1&source=&sort=&page=). */
+/** Фильтры из адреса страницы (?q=&position=&exp=3&region=&district=&skill=&skill=&saved=1&contacts=1&source=&sort=&page=). */
 export function filtersFromParams(params: ParamsLike): ResumeFilters {
   const exp = params.get("exp") ?? "";
   const page = Number(params.get("page"));
@@ -125,6 +130,7 @@ export function filtersFromParams(params: ParamsLike): ResumeFilters {
     district: params.get("district") ?? "",
     skills: addSkills([], params.getAll("skill").join(",")),
     onlySaved: params.get("saved") === "1",
+    contacts: params.get("contacts") === "1",
     source: params.get("source") ?? "",
     sort: SORTS.some((s) => s.code === params.get("sort")) ? (params.get("sort") as string) : "activity",
     page: Number.isInteger(page) && page > 1 ? page : 1,
@@ -145,6 +151,7 @@ export function filtersToParams(f: ResumeFilters, tab: "base" | "hh" = "base"): 
   set("district", f.district);
   for (const s of f.skills) set("skill", s);
   if (f.onlySaved) p.set("saved", "1");
+  if (f.contacts) p.set("contacts", "1");
   set("source", f.source);
   if (f.sort !== "activity") set("sort", f.sort);
   if (f.page > 1) p.set("page", String(f.page));
@@ -238,6 +245,15 @@ export function commentMeta(updatedAt: string | null, updatedBy: string | null):
   if (!updatedAt) return null;
   const date = shortDate(updatedAt);
   return updatedBy ? { key: "изменил {who}, {date}", vars: { who: updatedBy, date } } : { key: "изменён {date}", vars: { date } };
+}
+
+/** Лента комментариев: сколько живых (не удалённых) и последний из них — для строки списка после добавления, правки или удаления. */
+export function feedSummary(
+  rows: { author: string; text: string; createdAt: string; deleted: boolean; vacancy?: string | null }[],
+): { count: number; last: { author: string; text: string; at: string; vacancy: string | null } | null } {
+  const live = rows.filter((r) => !r.deleted);
+  const last = live.reduce<(typeof live)[number] | null>((a, r) => (a === null || r.createdAt >= a.createdAt ? r : a), null);
+  return { count: live.length, last: last ? { author: last.author, text: last.text, at: last.createdAt, vacancy: last.vacancy ?? null } : null };
 }
 
 /** Что сделал «Первичный звонок пройден»: текст для перевода; {vacancy} — вакансия, {stage} — этап (подпись подставляет экран). */

@@ -806,6 +806,31 @@ public sealed partial class RecruitmentService
         return await CandidateAsync(ctx, application.CandidateId, ct);
     }
 
+    /// <summary>
+    /// Отказ по отклику на hh.uz (синхронизация HH): заявка до оффера (новые, отбор, собеседования, «ждёт решения») — в «Отказ» с причиной «Отказ на
+    /// hh.uz» (отказался сам соискатель — «Отказ кандидата»), источник system; кандидату OneBase ничего не пишет (HH уведомил сам). Оффер, стажировку,
+    /// принятых и уже закрытые не трогает — возвращает false. Срок хранения считается как у любого закрытого отклика.
+    /// </summary>
+    public async Task<bool> CloseFromHhAsync(Guid applicationId, bool byApplicant, CancellationToken ct)
+    {
+        var application = await db.CandidateApplications.FirstOrDefaultAsync(a => a.Id == applicationId, ct);
+        if (application is null || !RecruitmentRules.ClosableFromHh(application.Stage))
+        {
+            return false;
+        }
+
+        var from = application.Stage;
+        var text = byApplicant ? "Кандидат отказался на hh.uz" : Kanban.KanbanRules.HhDiscardLabel;
+        var to = byApplicant ? ApplicationStage.Withdrawn : ApplicationStage.Rejected;
+        Stage(application, to, text, byApplicant ? null : text, null, clock.GetUtcNow(), Kanban.StageSources.System,
+            byApplicant ? "CANDIDATE_WITHDREW" : Kanban.KanbanRules.HhDiscard);
+        await db.SaveChangesAsync(ct);
+        await RefreshRetentionAsync(application.CandidateId, touch: false, ct);
+        await audit.LogAsync(ActorType.System, "hh", "recruitment.application.stage", nameof(Candidate), application.CandidateId.ToString(),
+            new { application = application.Id, from = from.ToString(), to = to.ToString(), source = "hh" }, ct);
+        return true;
+    }
+
     /// <summary>Смена этапа с событием истории (Kanban.ApplicationStages): человек — hr, без человека — system (намерение кандидата — candidate).</summary>
     private void Stage(CandidateApplication application, ApplicationStage to, string? comment, string? rejectReason, Guid? actorId, DateTimeOffset now,
         string? source = null, string? closeReason = null) =>
@@ -980,6 +1005,14 @@ public sealed partial class RecruitmentService
 
         foreach (var application in drop.Applications.Where(a => keep.Applications.Any(k => k.VacancyId == a.VacancyId)).ToList())
         {
+            // Комментарии сотрудников к дублю заявки — к заявке оставшегося на ту же вакансию (иначе удалились бы вместе с ней).
+            // Через отслеживаемые строки: иначе каскад удаления заявки в контексте удалил бы уже загруженные комментарии.
+            var twinId = keep.Applications.First(k => k.VacancyId == application.VacancyId).Id;
+            foreach (var comment in await db.ApplicationComments.Where(c => c.ApplicationId == application.Id).ToListAsync(ct))
+            {
+                (comment.ApplicationId, comment.CandidateId) = (twinId, keepId);
+            }
+
             db.CandidateApplications.Remove(application);
         }
 
@@ -1016,6 +1049,8 @@ public sealed partial class RecruitmentService
         await db.CandidateSources.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.CandidateResumes.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.CandidateApplications.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
+        // Лента комментариев сотрудников — к оставшемуся (иначе удалилась бы каскадом вместе со вторым).
+        await db.ApplicationComments.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         await db.CandidateConsents.Where(x => x.CandidateId == dropId).ExecuteUpdateAsync(u => u.SetProperty(x => x.CandidateId, keepId), ct);
         // Переписка, отклики HH, собеседования, оценки, журнал намерений и разбор HR — тоже к оставшемуся: иначе диалог Telegram и история
         // остались бы у удалённого профиля (а журнал намерений удалился бы каскадом).

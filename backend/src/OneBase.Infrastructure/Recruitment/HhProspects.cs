@@ -106,6 +106,8 @@ public sealed class HhProspects(
         See(ctx);
         // Соответствия, ещё не оценённые текущими правилами (после обновления), — досчитать порцией: бесплатно и без AI.
         await evaluator.BackfillAsync(300, ct);
+        // Открытые раньше контакты без карточки в базе — добавить порцией (бесплатно): они в «Открытых резюме».
+        await BackfillOpenedAsync(BackfillBatch, ct);
         var settings = await store.SettingsAsync(ct);
         var people = db.HhProspects.AsNoTracking();
         var status = q.Status ?? "active";
@@ -120,6 +122,12 @@ public sealed class HhProspects(
             "all" => people,
             _ => people.Where(p => p.Status != HhProspectStatus.Dismissed),
         };
+        // Открыли контакты — человек в базе OneBase и в «Открытых резюме»: в списках найденных его больше нет (виден только в «Открыты контакты»).
+        if (status is not ("contacts" or "all"))
+        {
+            people = people.Where(p => p.ContactsOpenedAt == null);
+        }
+
         var matches = db.HhMatches.AsNoTracking();
         if (status is "shortlisted" or "rejected" or "awaiting")
         {
@@ -212,7 +220,7 @@ public sealed class HhProspects(
 
     private async Task<HhSearchKpis> KpisAsync(HhSearchSettings settings, CancellationToken ct)
     {
-        var people = db.HhProspects.AsNoTracking().Where(p => p.Status != HhProspectStatus.Dismissed);
+        var people = db.HhProspects.AsNoTracking().Where(p => p.Status != HhProspectStatus.Dismissed && p.ContactsOpenedAt == null);
         var min = settings.MinScore;
         return new HhSearchKpis(
             await people.CountAsync(ct),
@@ -474,6 +482,73 @@ public sealed class HhProspects(
     public async Task<Guid> AddToBaseAsync(RecruitmentContext ctx, Guid prospectId, HhAddToBaseInput input, CancellationToken ct)
     {
         Manage(ctx);
+        return await AddToBaseCoreAsync(prospectId, input, ctx.UserId, null, ct);
+    }
+
+    /// <summary>Сколько открытых раньше контактов без карточки в базе добавлять за одно открытие списка.</summary>
+    public const int BackfillBatch = 20;
+
+    /// <summary>Запись истории найденного: открыли контакты — добавлен в базу (кандидат в «Открытых резюме»).</summary>
+    public const string OpenedToBaseText = "Контакты открыты — добавлен в базу OneBase: кандидат в «Открытых резюме».";
+
+    /// <summary>
+    /// После «Открыть контакты» / «Проверить, открылись ли контакты»: контакты открыты — человек добавляется в базу OneBase без вакансии (он в «Открытых
+    /// резюме», а не в списках найденных); уже в базе — та же карточка. Сбой добавления не отменяет открытие (контакт уже списан): запись в историю,
+    /// добавится при следующем открытии списка.
+    /// </summary>
+    public async Task<HhContactResult> AfterContactsAsync(Guid prospectId, HhContactResult result, Guid actorId, CancellationToken ct)
+    {
+        if (result.Status != "Opened" || await db.HhProspects.AsNoTracking().FirstOrDefaultAsync(x => x.Id == prospectId, ct) is not { } p)
+        {
+            return result;
+        }
+
+        var candidateId = p.CandidateId;
+        if (candidateId is null)
+        {
+            try
+            {
+                candidateId = await AddToBaseCoreAsync(prospectId, new HhAddToBaseInput(null), actorId, OpenedToBaseText, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                db.ChangeTracker.Clear();
+                store.Event(prospectId, "comment", null, null, null, $"Контакты открыты, но в базу OneBase не добавлен: {Cut(ex.Message, 300)} — добавится позже.");
+                await db.SaveChangesAsync(ct);
+                return result;
+            }
+        }
+
+        return result with { CandidateId = candidateId, Message = $"{result.Message} Кандидат — в «Открытых резюме»." };
+    }
+
+    /// <summary>
+    /// Открытые контакты без карточки в базе (открыли до 28.12.2026 или добавление не удалось) — в базу порцией, без запросов в HH. Не вышло — останется
+    /// на следующий раз (без записи в историю: открытие списка не должно её засорять).
+    /// </summary>
+    public async Task<int> BackfillOpenedAsync(int limit, CancellationToken ct)
+    {
+        var ids = await db.HhProspects.AsNoTracking().Where(p => p.ContactsOpenedAt != null && p.CandidateId == null)
+            .OrderBy(p => p.ContactsOpenedAt).Select(p => p.Id).Take(limit).ToListAsync(ct);
+        var added = 0;
+        foreach (var id in ids)
+        {
+            try
+            {
+                await AddToBaseCoreAsync(id, new HhAddToBaseInput(null), null, OpenedToBaseText, ct);
+                added++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                db.ChangeTracker.Clear();
+            }
+        }
+
+        return added;
+    }
+
+    private async Task<Guid> AddToBaseCoreAsync(Guid prospectId, HhAddToBaseInput input, Guid? actorId, string? note, CancellationToken ct)
+    {
         var p = await db.HhProspects.FirstOrDefaultAsync(x => x.Id == prospectId, ct) ?? throw new FieldNotFoundException("Найденный кандидат не найден.");
         if (input.VacancyId is { } vid && !await db.Vacancies.AnyAsync(v => v.Id == vid && v.Status == VacancyStatus.Open, ct))
         {
@@ -498,7 +573,7 @@ public sealed class HhProspects(
 
         var name = contacts?.FullName ?? $"Кандидат HH: {data.Title ?? resumeRow.ResumeId[..Math.Min(8, resumeRow.ResumeId.Length)]}";
         var intake = await recruitment.IntakeAsync(new CandidateIntake(name, data.Area, null, null, intakeContacts, "hh", resumeRow.ResumeId,
-            Cut(data.SiteUrl, 500), input.VacancyId, "hh"), ctx.UserId, ct);
+            Cut(data.SiteUrl, 500), input.VacancyId, "hh"), actorId, ct);
         db.ChangeTracker.Clear();
         var now = clock.GetUtcNow();
         p = await db.HhProspects.FirstAsync(x => x.Id == prospectId, ct);
@@ -510,13 +585,13 @@ public sealed class HhProspects(
             var match = await db.HhMatches.FirstOrDefaultAsync(m => m.ProspectId == prospectId && m.VacancyId == vacancyId, ct);
             if (match is not null)
             {
-                (match.Review, match.ApplicationId, match.ReviewedAt, match.ReviewedById) = (HhMatchReview.Added, application, now, ctx.UserId);
+                (match.Review, match.ApplicationId, match.ReviewedAt, match.ReviewedById) = (HhMatchReview.Added, application, now, actorId);
             }
         }
 
-        store.Event(prospectId, "added_to_base", ctx.UserId, input.VacancyId, null,
-            (intake.Created ? "Добавлен в базу OneBase" : "Уже был в базе OneBase — связан с карточкой")
-            + (input.VacancyId is null ? "." : " и привязан к вакансии.") + (intake.DoNotContact ? " Внимание: по нему действует запрет связи." : string.Empty));
+        var added = note ?? (intake.Created ? "Добавлен в базу OneBase" : "Уже был в базе OneBase — связан с карточкой") + (input.VacancyId is null ? "." : " и привязан к вакансии.");
+        store.Event(prospectId, "added_to_base", actorId, input.VacancyId, null,
+            added + (intake.DoNotContact ? " Внимание: по нему действует запрет связи." : string.Empty));
         await db.SaveChangesAsync(ct);
 
         // Резюме HH — текстом в документы кандидата (после привязки: сбой хранилища файлов не оставит человека непривязанным).
@@ -527,7 +602,7 @@ public sealed class HhProspects(
             try
             {
                 await recruitment.AddResumeAsync(intake.CandidateId, new RecruitmentUpload($"HH — {data.Title ?? "резюме"}.txt", "text/plain", bytes.Length, new MemoryStream(bytes)),
-                    "hh", ctx.UserId, ct);
+                    "hh", actorId, ct);
             }
             catch (FieldConflictException)
             {
@@ -541,7 +616,8 @@ public sealed class HhProspects(
             }
         }
 
-        await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.hh_search.add_to_base", nameof(HhProspect), prospectId.ToString(),
+        await audit.LogAsync(actorId is null ? ActorType.System : ActorType.User, actorId?.ToString() ?? "hh", "recruitment.hh_search.add_to_base", nameof(HhProspect),
+            prospectId.ToString(),
             new { intake.CandidateId, intake.Created, input.VacancyId }, ct);
         return intake.CandidateId;
     }

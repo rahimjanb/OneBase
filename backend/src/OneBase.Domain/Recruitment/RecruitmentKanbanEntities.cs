@@ -3,12 +3,16 @@ using OneBase.Domain.Common;
 namespace OneBase.Domain.Recruitment;
 
 /// <summary>
-/// Внутренний комментарий HR к заявке (кандидату не отправляется). Правка сохраняет прежний текст в Edits (JSON-массив {text, at, by}),
-/// удаление — мягкое (DeletedAt): история не теряется.
+/// Внутренний комментарий сотрудников о кандидате (кандидату и AI не отправляется). Лента — у человека (CandidateId): комментарий с доски
+/// подбора привязан и к заявке (ApplicationId), из «Открытых резюме» и карточки кандидата — только к кандидату. Правка сохраняет прежний текст
+/// в Edits (JSON-массив {text, at, by}), удаление — мягкое (DeletedAt): история не теряется.
 /// </summary>
 public class ApplicationComment : Entity
 {
-    public Guid ApplicationId { get; set; }
+    public Guid CandidateId { get; set; }
+
+    /// <summary>Заявка (вакансия), если комментарий написан на доске подбора; null — комментарий к кандидату без заявки.</summary>
+    public Guid? ApplicationId { get; set; }
     public Guid AuthorId { get; set; }
     public required string Text { get; set; }
     public string? Edits { get; set; }

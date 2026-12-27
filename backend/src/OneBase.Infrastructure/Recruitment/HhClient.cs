@@ -127,9 +127,36 @@ internal sealed class HhClient(HttpClient http) : IHhApi
     private static bool Bool(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
 
-    public async Task<HhPage<HhNegotiationItem>> ResponsesAsync(HhApp app, string token, string vacancyId, int page, CancellationToken ct)
+    public Task<HhPage<HhNegotiationItem>> ResponsesAsync(HhApp app, string token, string vacancyId, int page, CancellationToken ct) =>
+        CollectionAsync(app, token, "response", vacancyId, page, ct);
+
+    public async Task<IReadOnlyList<HhNegotiationCollection>> NegotiationCollectionsAsync(HhApp app, string token, string vacancyId, CancellationToken ct)
     {
-        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url("negotiations/response", $"vacancy_id={Uri.EscapeDataString(vacancyId)}&page={page}&per_page=50"), token), ct);
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url("negotiations", $"vacancy_id={Uri.EscapeDataString(vacancyId)}"), token), ct);
+        var list = new List<HhNegotiationCollection>();
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("collections", out var collections) && collections.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in collections.EnumerateArray())
+            {
+                if (Str(c, "id") is { } id)
+                {
+                    var total = c.TryGetProperty("counters", out var counters) && counters.ValueKind == JsonValueKind.Object ? Int(counters, "total") : 0;
+                    list.Add(new HhNegotiationCollection(id, Str(c, "name"), total));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    public async Task<HhPage<HhNegotiationItem>> CollectionAsync(HhApp app, string token, string collection, string vacancyId, int page, CancellationToken ct)
+    {
+        if (!HhDiscards.ValidName(collection))
+        {
+            throw new ArgumentException("Неверное имя коллекции откликов HH.", nameof(collection));
+        }
+
+        using var doc = await SendAsync(Request(app, HttpMethod.Get, Url($"negotiations/{collection}", $"vacancy_id={Uri.EscapeDataString(vacancyId)}&page={page}&per_page=50"), token), ct);
         return Page(doc.RootElement, item =>
         {
             var resume = item.TryGetProperty("resume", out var r) && r.ValueKind == JsonValueKind.Object ? r : default;
@@ -169,7 +196,8 @@ internal sealed class HhClient(HttpClient http) : IHhApi
                 has && resume.TryGetProperty("area", out var area) && area.ValueKind == JsonValueKind.Object ? Str(area, "name") : null,
                 salary,
                 months,
-                HhLinks.IsSite(site) ? site : null);
+                HhLinks.IsSite(site) ? site : null,
+                item.TryGetProperty("employer_state", out var es) && es.ValueKind == JsonValueKind.Object ? Str(es, "id") : null);
         });
     }
 

@@ -33,6 +33,10 @@ public static partial class RecruitmentRules
 
     public static bool IsClosed(ApplicationStage stage) => stage is ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn;
 
+    /// <summary>Отказ на hh.uz закрывает заявку только до оффера: оффер, стажировка, принятые и закрытые — решает HR в OneBase.</summary>
+    public static bool ClosableFromHh(ApplicationStage stage) =>
+        stage is ApplicationStage.New or ApplicationStage.Screening or ApplicationStage.Interview or ApplicationStage.Decision or ApplicationStage.Interview2;
+
     /// <summary>
     /// С какого момента идёт срок хранения: null — есть открытый отклик (идёт подбор); иначе — позднее из последней активности и закрытия
     /// последнего отклика.

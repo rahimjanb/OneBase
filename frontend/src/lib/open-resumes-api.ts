@@ -2,6 +2,7 @@ import { bff } from "@/lib/bff";
 import type { Freshness } from "@/lib/hh-freshness";
 import { type HhSearchForm, type HhStatus, type ResumeFilters, hhSearchBody, resumeQuery } from "@/lib/open-resumes";
 import type { Stage } from "@/lib/recruitment";
+import type { KanbanComment } from "@/lib/recruitment-kanban";
 
 /** HR → «Подбор» → «Открытые резюме»: запросы к backend (api/hr/recruitment/resumes, комментарий и «Сохранённые» кандидата, первичный звонок HH). */
 
@@ -31,7 +32,14 @@ export type OpenResumeRow = {
   /** Отрывок текста резюме вокруг найденного слова. */
   snippet: string | null;
   doNotContact: boolean;
+  /** Когда открыли контакты в HeadHunter AI Search (null — не открывали). */
+  contactsOpenedAt?: string | null;
+  /** Сколько комментариев в ленте сотрудников (без удалённых) и последний из них — вся лента грузится по запросу. */
+  comments?: number;
+  lastComment?: LastComment | null;
 };
+
+export type LastComment = { author: string; text: string; at: string; vacancy: string | null };
 
 export type OpenResumePage = { items: OpenResumeRow[]; total: number; page: number; pageSize: number; canManage: boolean };
 
@@ -114,6 +122,9 @@ export const openResumesApi = {
     bff<PrimaryCallResult>(`${base}/hh-search/prospects/${prospectId}/primary-call`, send("POST", { vacancyId })),
   comment: (candidateId: string) => bff<CommentView>(`${base}/candidates/${candidateId}/comment`),
   saveComment: (candidateId: string, text: string | null) => bff<CommentView>(`${base}/candidates/${candidateId}/comment`, send("PUT", { text })),
+  /** Лента комментариев сотрудников о кандидате: и с доски подбора (с вакансией), и без заявки. Править и удалять — kanbanApi.editComment / deleteComment. */
+  comments: (candidateId: string) => bff<KanbanComment[]>(`${base}/candidates/${candidateId}/comments`),
+  addComment: (candidateId: string, text: string) => bff<KanbanComment[]>(`${base}/candidates/${candidateId}/comments`, send("POST", { text })),
   setSaved: (candidateId: string, saved: boolean) =>
     bff<SavedView>(`${base}/candidates/${candidateId}/saved`, saved ? send("POST") : { method: "DELETE" }),
 };

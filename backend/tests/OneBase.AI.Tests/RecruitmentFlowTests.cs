@@ -69,6 +69,29 @@ public sealed class FakeHh : HttpMessageHandler
     /// <summary>Сколько раз подряд список опубликованных вакансий ответит 503.</summary>
     public int VacancyListFailures;
 
+    /// <summary>Отказы на hh.uz по коллекциям (discard_by_employer, discard_by_applicant): элементы списка в формате HH.</summary>
+    public Dictionary<string, List<object>> Discards { get; } = new();
+
+    /// <summary>Отклик уже в отказах — в неразобранных (response) HH его не отдаёт.</summary>
+    private bool Discarded(object item)
+    {
+        var id = item.GetType().GetProperty("id")?.GetValue(item) as string;
+        return Discards.Values.Any(list => list.Any(d => d.GetType().GetProperty("id")?.GetValue(d) as string == id));
+    }
+
+    /// <summary>Элемент списка откликов HH: id, статус у работодателя, дата обновления, резюме (имя, должность).</summary>
+    public static object Negotiation(string id, string employerState, DateTimeOffset updated, string resumeId, string lastName, string firstName, string title) => new
+    {
+        id, state = new { id = "discard" }, employer_state = new { id = employerState },
+        updated_at = updated.ToOffset(TimeSpan.FromHours(5)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture).Remove(22, 1),
+        resume = new
+        {
+            id = resumeId, first_name = firstName, last_name = lastName, title, url = $"https://api.hh.ru/resumes/{resumeId}?topic_id={id}",
+            alternate_url = $"https://hh.uz/resume/{resumeId}", area = new { name = "Ташкент" },
+        },
+        actions = Array.Empty<object>(),
+    };
+
     /// <summary>Резюме s1, s2…: своя дата обновления (HH-формат) и статус поиска работы (нет в словаре — 6 дней назад и active_search).</summary>
     public Dictionary<string, string> ResumeUpdatedAt { get; } = [];
 
@@ -270,6 +293,14 @@ public sealed class FakeHh : HttpMessageHandler
 
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
+            case ("GET", "/negotiations"):
+                return Json(new
+                {
+                    collections = new object[] { new { id = "response", name = "Отклики", counters = new { total = 2, with_updates = 0 } } }
+                        .Concat(Discards.Select(d => (object)new { id = d.Key, name = "Отказ", counters = new { total = d.Value.Count, with_updates = 0 } })).ToArray(),
+                });
+            case ("GET", var p) when p.StartsWith("/negotiations/discard", StringComparison.Ordinal) && Discards.TryGetValue(p["/negotiations/".Length..], out var discards):
+                return Json(new { items = discards.ToArray(), page = 0, pages = 1, found = discards.Count });
             case ("GET", "/negotiations/response") when PaymentRequired:
                 return Json(new { errors = new[] { new { type = "api_access_payment", value = "action_must_be_payed" } } }, HttpStatusCode.Forbidden);
             case ("GET", "/negotiations/response"):
@@ -294,7 +325,7 @@ public sealed class FakeHh : HttpMessageHandler
                             resume = new { id = "r2", first_name = "Пётр", last_name = "Петров", title = "Экспедитор", url = "https://api.hh.ru/resumes/r2?topic_id=n2" },
                             actions = Array.Empty<object>(),
                         },
-                    },
+                    }.Where(i => !Discarded(i)).ToArray(),
                     page = 0,
                     pages = 1,
                 });
@@ -453,6 +484,77 @@ public class RecruitmentFlowTests(DataManagerDb fixture) : IClassFixture<DataMan
     }
 
     // ---------- HH.uz ----------
+
+    /// <summary>
+    /// 28.12.2026: отказ на hh.uz → заявка в «Отказ» доски. Известный отклик — «Отказ на hh.uz» (system), отказ соискателя — «Отказ кандидата»; отказ,
+    /// которого OneBase не видел, — свежий заводится сразу в «Отказ», давний только отмечается; сверенный повторно не трогается (HR вернул в работу —
+    /// остаётся); отказы читаются, только когда счётчик HH разошёлся с OneBase; отклик, возвращённый на HH из отказов, перестаёт считаться.
+    /// </summary>
+    [PostgresFact]
+    public async Task Hh_discards_move_applications_to_rejected_column_once()
+    {
+        var (scope, db, hr, sales) = await StartAsync();
+        using var _ = scope;
+        var fake = new FakeHh();
+        var hh = Hh(scope.ServiceProvider, fake);
+        await hh.SaveSettingsAsync(hr, new HhSettingsInput("client-1", "secret-1", "https://onebase.example.com/hr/recruitment/hh/callback", "dev@example.com", true), default);
+        var url = await hh.StartConnectAsync(hr, default);
+        await hh.CompleteConnectAsync(hr, "code-1", Uri.UnescapeDataString(url.Split("state=")[1].Split('&')[0]), default);
+        var vacancyId = await OpenVacancyAsync(scope.ServiceProvider, hr, sales);
+        await hh.LinkAsync(hr, vacancyId, Assert.Single(await hh.VacanciesAsync(hr, default)).HhVacancyId, default);
+
+        // Первая синхронизация: отказов нет — только неразобранные (Иванов n1, Петров n2) в «Кандидатах».
+        var first = await hh.SyncAsync(null, default);
+        Assert.Equal((2, 0, 0), (first.Responses, first.Errors, first.Rejected));
+        Assert.DoesNotContain(fake.Requests, r => r.Url.Contains("/negotiations/discard", StringComparison.Ordinal));
+
+        // На hh.uz: Иванову отказали, Петров отказался сам; Сидорову отказали сразу (OneBase отклика не видел), Старову — давно.
+        var now = fixture.Clock.GetUtcNow();
+        fake.Discards["discard_by_employer"] =
+        [
+            FakeHh.Negotiation("n1", "discard_by_employer", now.AddHours(-2), "r1", "Иванов", "Иван", "Водитель"),
+            FakeHh.Negotiation("n3", "discard_by_employer", now.AddDays(-2), "r3", "Сидоров", "Сидор", "Экспедитор"),
+            FakeHh.Negotiation("n4", "discard_by_employer", now.AddDays(-90), "r4", "Старов", "Степан", "Водитель"),
+        ];
+        fake.Discards["discard_by_applicant"] = [FakeHh.Negotiation("n2", "discard_by_applicant", now.AddHours(-1), "r2", "Петров", "Пётр", "Экспедитор")];
+        var second = await hh.SyncAsync(null, default);
+        Assert.Equal((0, 3), (second.Errors, second.Rejected));
+        Assert.Contains("отказов с hh.uz перенесено в «Отказ» 3", second.Message);
+        db.ChangeTracker.Clear();
+
+        var apps = await db.CandidateApplications.AsNoTracking().Include(a => a.Candidate).Where(a => a.VacancyId == vacancyId).ToListAsync();
+        var ivan = apps.Single(a => a.Candidate!.FullName == "Иванов Иван");
+        Assert.Equal((ApplicationStage.Rejected, "HH_DISCARD", "Отказ на hh.uz"), (ivan.Stage, ivan.CloseReason, ivan.RejectReason));
+        Assert.Equal("Отказ на hh.uz", OneBase.Application.Recruitment.Kanban.KanbanRules.ReasonLabel(ivan.CloseReason));
+        var petr = apps.Single(a => a.Candidate!.FullName == "Петров Пётр");
+        Assert.Equal((ApplicationStage.Withdrawn, "CANDIDATE_WITHDREW"), (petr.Stage, petr.CloseReason));
+        var sidor = apps.Single(a => a.Candidate!.FullName == "Сидоров Сидор");
+        Assert.Equal((ApplicationStage.Rejected, "hh", "Экспедитор"), (sidor.Stage, sidor.Source, sidor.Candidate!.DesiredPosition));
+        Assert.DoesNotContain(apps, a => a.Candidate!.FullName.StartsWith("Старов", StringComparison.Ordinal));
+        Assert.Null((await db.HhNegotiations.AsNoTracking().SingleAsync(n => n.NegotiationId == "n4")).CandidateId);
+        var events = await db.ApplicationEvents.AsNoTracking().Where(e => e.ApplicationId == ivan.Id && e.ToStage == ApplicationStage.Rejected).ToListAsync();
+        Assert.Equal(("system", "Отказ на hh.uz"), (Assert.Single(events).Source, events[0].Comment));
+        Assert.All(apps.Where(a => a.Stage is ApplicationStage.Rejected or ApplicationStage.Withdrawn), a => Assert.NotNull(a.Candidate!.RetentionFrom));
+        Assert.DoesNotContain(fake.Requests, r => r.Url.Contains("/resumes/r3", StringComparison.Ordinal)); // резюме отказа не загружается
+        Assert.All(await db.HhApiCalls.AsNoTracking().Where(c => c.Allowed).ToListAsync(), c => Assert.Equal(HhOperations.Free, c.Cost));
+
+        // HR вернул Иванова в работу в OneBase — следующая синхронизация его не закрывает; счётчики сошлись — отказы не перечитываются.
+        await scope.ServiceProvider.GetRequiredService<RecruitmentService>().ChangeStageAsync(hr, ivan.Id, new StageInput(ApplicationStage.Screening, "Вернули", null), default);
+        var reads = fake.Requests.Count(r => r.Url.Contains("/negotiations/discard", StringComparison.Ordinal));
+        var third = await hh.SyncAsync(null, default);
+        Assert.Equal(0, third.Rejected);
+        Assert.Equal(reads, fake.Requests.Count(r => r.Url.Contains("/negotiations/discard", StringComparison.Ordinal)));
+        Assert.Equal(ApplicationStage.Screening, (await db.CandidateApplications.AsNoTracking().SingleAsync(a => a.Id == ivan.Id)).Stage);
+
+        // На HH Старова вернули из отказов: счётчик разошёлся — отказы перечитаны, Старов в отказах больше не считается, повтор — без чтения.
+        fake.Discards["discard_by_employer"].RemoveAt(2);
+        await hh.SyncAsync(null, default);
+        db.ChangeTracker.Clear();
+        Assert.Null((await db.HhNegotiations.AsNoTracking().SingleAsync(n => n.NegotiationId == "n4")).State);
+        reads = fake.Requests.Count(r => r.Url.Contains("/negotiations/discard", StringComparison.Ordinal));
+        await hh.SyncAsync(null, default);
+        Assert.Equal(reads, fake.Requests.Count(r => r.Url.Contains("/negotiations/discard", StringComparison.Ordinal)));
+    }
 
     [PostgresFact]
     public async Task Hh_connects_by_state_syncs_free_responses_without_spending_limits_and_guard_blocks_paid_operations()

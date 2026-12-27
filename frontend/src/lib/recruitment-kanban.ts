@@ -184,7 +184,20 @@ export type KanbanDetail = {
   training?: TrainingDelivery | null;
 };
 
-export type KanbanComment = { id: string; authorId: string; author: string; text: string; createdAt: string; updatedAt: string | null; edits: number; deleted: boolean; canEdit: boolean };
+/** Комментарий сотрудников из ленты кандидата: applicationId и vacancy — если написан на доске подбора по заявке; null — к кандидату без заявки. */
+export type KanbanComment = {
+  id: string;
+  authorId: string;
+  author: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string | null;
+  edits: number;
+  deleted: boolean;
+  canEdit: boolean;
+  applicationId?: string | null;
+  vacancy?: string | null;
+};
 export type KanbanHistory = { at: string; kind: string; text: string; actor: string | null; source: string };
 export type UnsortedItem = {
   conversationId: string;

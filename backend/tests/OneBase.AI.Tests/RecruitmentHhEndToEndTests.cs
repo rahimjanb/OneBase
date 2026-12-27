@@ -141,11 +141,26 @@ public class RecruitmentHhEndToEndTests(DataManagerDb fixture) : IClassFixture<D
         var opened = await contacts.OpenAsync(manager, best.Id, vacancy.Id, default);
         Assert.Equal("Opened", opened.Status);
         Assert.Equal(1, fake.Requests.Count(r => r.Url.Contains("with_contact", StringComparison.Ordinal)));
+        // Контакты открыты (как в API) — человек сразу в базе OneBase без вакансии и в «Открытых резюме»; в списках найденных его нет — только
+        // в «Открыты контакты» (28.12.2026).
+        opened = await prospects.AfterContactsAsync(best.Id, opened, manager.UserId, default);
+        Assert.NotNull(opened.CandidateId);
+        Assert.Contains("«Открытых резюме»", opened.Message);
         db.ChangeTracker.Clear();
-        Assert.Equal("Иванов Алексей", (await prospects.ListAsync(hr, new HhProspectQuery(), default)).Items.Single(i => i.Id == best.Id).Name);
+        var after = await prospects.ListAsync(hr, new HhProspectQuery(), default);
+        Assert.DoesNotContain(after.Items, i => i.Id == best.Id);
+        Assert.Equal((1, 1), (after.Kpis.Total, after.Kpis.ContactsOpened));
+        Assert.Equal("Иванов Алексей", (await prospects.ListAsync(hr, new HhProspectQuery(Status: "contacts"), default)).Items.Single(i => i.Id == best.Id).Name);
+        var resumes = await sp.GetRequiredService<OpenResumesService>().SearchAsync(hr, new OpenResumeQuery(ContactsOpened: true), default);
+        var openedRow = Assert.Single(resumes.Items);
+        Assert.Equal((opened.CandidateId!.Value, "Иванов Алексей"), (openedRow.Id, openedRow.FullName));
+        Assert.NotNull(openedRow.ContactsOpenedAt);
+        Assert.Empty(openedRow.Applications); // на доску — только после «Первичный звонок пройден»
+        Assert.Equal(2, (await db.Candidates.AsNoTracking().Include(c => c.Contacts).SingleAsync(c => c.Id == openedRow.Id)).Contacts.Count);
 
-        // 7. В базу OneBase и к вакансии: кандидат с телефоном и почтой из HH, отклик на вакансию; кандидату ничего не отправлено.
+        // 7. К вакансии: та же карточка — с телефоном и почтой из HH и откликом на вакансию; кандидату ничего не отправлено.
         var candidateId = await prospects.AddToBaseAsync(hr, best.Id, new HhAddToBaseInput(vacancy.Id), default);
+        Assert.Equal(opened.CandidateId, candidateId);
         db.ChangeTracker.Clear();
         var candidate = await db.Candidates.AsNoTracking().Include(c => c.Contacts).Include(c => c.Applications).SingleAsync(c => c.Id == candidateId);
         Assert.Equal("Иванов Алексей", candidate.FullName);

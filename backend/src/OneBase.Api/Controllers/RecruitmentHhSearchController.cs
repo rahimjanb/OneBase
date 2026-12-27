@@ -190,12 +190,20 @@ public sealed class RecruitmentHhSearchController(RecruitmentService recruitment
 
     /// <summary>«Открыть контакты HeadHunter» — после подтверждения: платный запрос (право «открытие платных контактов HH»).</summary>
     [HttpPost("prospects/{prospectId:guid}/contacts/open")]
-    public async Task<HhContactResult> OpenContacts(Guid prospectId, RunInput input, CancellationToken ct) =>
-        await contacts.OpenAsync(await ContextAsync(ct), prospectId, input.VacancyId, ct);
+    public async Task<HhContactResult> OpenContacts(Guid prospectId, RunInput input, CancellationToken ct)
+    {
+        var ctx = await ContextAsync(ct);
+        // Контакты открыты — человек в базе OneBase («Открытые резюме»), из списков найденных уходит.
+        return await prospects.AfterContactsAsync(prospectId, await contacts.OpenAsync(ctx, prospectId, input.VacancyId, ct), ctx.UserId, ct);
+    }
 
     /// <summary>«Проверить, открылись ли контакты» — после «без ответа HH»: обычный просмотр резюме, без нового списания контакта.</summary>
     [HttpPost("prospects/{prospectId:guid}/contacts/check")]
-    public async Task<HhContactResult> CheckContacts(Guid prospectId, CancellationToken ct) => await contacts.CheckAsync(await ContextAsync(ct), prospectId, ct);
+    public async Task<HhContactResult> CheckContacts(Guid prospectId, CancellationToken ct)
+    {
+        var ctx = await ContextAsync(ct);
+        return await prospects.AfterContactsAsync(prospectId, await contacts.CheckAsync(ctx, prospectId, ct), ctx.UserId, ct);
+    }
 
     /// <summary>Журнал платных открытий контактов.</summary>
     [HttpGet("contact-openings")]

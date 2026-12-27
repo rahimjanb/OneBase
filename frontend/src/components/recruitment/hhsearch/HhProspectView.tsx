@@ -758,6 +758,11 @@ function Evaluation({ v, m, busy, onVacancy, onAddVacancy }: {
             <Pill tone="ok">{t("в базе OneBase — открыть карточку")}</Pill>
           </Link>
         )}
+        {v.contactsOpenedAt && (
+          <Link href="/hr/recruitment/resumes?contacts=1" className="inline-flex">
+            <Pill tone="ok">{t("контакты открыты — в «Открытых резюме»")}</Pill>
+          </Link>
+        )}
       </p>
 
       {m?.recommendation && (

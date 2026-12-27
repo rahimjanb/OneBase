@@ -324,6 +324,31 @@ public class RecruitmentOpenResumesTests(DataManagerDb fixture) : IClassFixture<
         Assert.Empty(await c.Db.HhProspects.ToListAsync());
     }
 
+    /// <summary>
+    /// 28.12.2026: кому открыли контакты в HeadHunter AI Search — во вкладке поиска HH не показываются (они в «Нашей базе», в пояснении — сколько
+    /// скрыто); открытые раньше без карточки в базе — добавляются при открытии «Нашей базы» и видны с фильтром «Контакты открыты».
+    /// </summary>
+    [PostgresFact]
+    public async Task People_with_opened_contacts_move_from_hh_results_to_our_base()
+    {
+        using var c = await StartAsync();
+        var first = await c.Resumes.SearchHhAsync(c.Hr, new HhManualSearchInput(Keywords: "администратор"), default);
+        Assert.Equal(2, first.Items.Count);
+        var opened = first.Items[0].ProspectId;
+        await c.Db.HhProspects.Where(p => p.Id == opened).ExecuteUpdateAsync(u => u.SetProperty(p => p.ContactsOpenedAt, DateTimeOffset.UtcNow));
+        c.Db.ChangeTracker.Clear();
+
+        var again = await c.Resumes.SearchHhAsync(c.Hr, new HhManualSearchInput(Keywords: "администратор"), default);
+        Assert.Equal(first.Items[1].ProspectId, Assert.Single(again.Items).ProspectId);
+        Assert.Contains("контакты уже открыты", again.Notice);
+
+        Assert.Empty((await c.Resumes.SearchAsync(c.Hr, new OpenResumeQuery(OnlySaved: true), default)).Items);
+        var page = await c.Resumes.SearchAsync(c.Hr, new OpenResumeQuery(ContactsOpened: true), default);
+        var row = Assert.Single(page.Items);
+        Assert.NotNull(row.ContactsOpenedAt);
+        Assert.Equal(row.Id, (await c.Db.HhProspects.AsNoTracking().SingleAsync(p => p.Id == opened)).CandidateId);
+    }
+
     [PostgresFact]
     public async Task Primary_call_creates_one_hh_application_at_new_and_never_duplicates()
     {

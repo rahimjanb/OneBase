@@ -128,6 +128,15 @@ export type HhNegotiation = {
   actions: { id: string; name: string; method: string; url: string }[];
 };
 
+/** Состояние отклика на HH по-человечески: неразобранный, отказы (с hh.uz они переносят заявку в «Отказ»); незнакомый код HH — как есть. */
+export function negotiationStateLabel(state: string | null): string {
+  if (!state) return "—";
+  if (state === "response") return "Отклик";
+  if (state === "discard_by_applicant") return "Кандидат отказался на hh.uz";
+  if (state.startsWith("discard")) return "Отказ на hh.uz";
+  return state;
+}
+
 export type Score = {
   id: string;
   applicationId: string;

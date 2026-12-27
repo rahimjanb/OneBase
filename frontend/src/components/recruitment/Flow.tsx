@@ -16,6 +16,7 @@ import {
   formatLabel,
   hhApi,
   interviewStatusLabel,
+  negotiationStateLabel,
   slotText,
   type AiSettings,
   type Analytics,
@@ -447,7 +448,7 @@ export function CandidateExtras({ ctx, card }: { ctx: RecruitmentContext; card: 
           {negotiations.map((n) => (
             <div key={n.id} className="text-sm">
               <span className="text-ink-2">
-                {t("Состояние на HH")}: {n.state ?? "—"} · {when(n.hhUpdatedAt)}
+                {t("Состояние на HH")}: {t(negotiationStateLabel(n.state))} · {when(n.hhUpdatedAt)}
               </span>
               {n.lastError && <p className="text-xs text-warn">{t(n.lastError)}</p>}
               {ctx.canManage && (

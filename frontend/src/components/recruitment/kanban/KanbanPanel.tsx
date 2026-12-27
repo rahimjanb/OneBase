@@ -4,11 +4,12 @@ import { avatarUrl } from "@/lib/hr-dialogs";
 import { Avatar } from "../dialogs/parts";
 import { QualificationCard } from "../QualificationCard";
 import { CandidateComment } from "@/components/recruitment/CandidateComment";
+import { CandidateComments } from "@/components/recruitment/CandidateComments";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, ExternalLink, History, Info, ListChecks, MessageSquare, MessagesSquare, Pencil, Trash2, UserRound, X } from "lucide-react";
+import { Bot, ExternalLink, History, Info, ListChecks, MessageSquare, MessagesSquare, UserRound, X } from "lucide-react";
 import { button, danger, field, primary } from "@/components/ai/form";
 import { Composer, Feed, type ChatActions } from "@/components/recruitment/dialogs/ChatPane";
-import { Badge, ErrorText, textarea, useAction } from "@/components/recruitment/ui";
+import { Badge, ErrorText, useAction } from "@/components/recruitment/ui";
 import { useT } from "@/i18n/client";
 import { dialogsApi, type Dialog } from "@/lib/hr-dialogs";
 import { recruitmentApi } from "@/lib/recruitment";
@@ -21,7 +22,6 @@ import {
   type AiControl,
   type ColumnKey,
   type KanbanBoard,
-  type KanbanComment,
   type KanbanDetail,
   type KanbanHistory,
 } from "@/lib/recruitment-kanban";
@@ -215,8 +215,8 @@ function InfoTab({ detail, board, onOpen }: { detail: KanbanDetail; board: Kanba
         <Row label="Навыки">{detail.skills.length ? detail.skills.join(", ") : "—"}</Row>
         <Row label="Желаемая зарплата">{detail.salaryExpectation ?? "—"}</Row>
       </Section>
-      {/* «Комментарий» рекрутеров — общее поле кандидата (Candidate.Notes), то же, что в «Кандидатах» и «Открытых резюме». */}
-      <Section title="Комментарий">
+      {/* «Заметка о кандидате» — общее поле кандидата (Candidate.Notes, его учитывает AI), то же, что в «Кандидатах» и «Открытых резюме». */}
+      <Section title="Заметка о кандидате">
         <CandidateComment key={c.candidateId} candidateId={c.candidateId} canEdit={detail.canManage} compact />
       </Section>
       <Section title="Заявка">
@@ -586,62 +586,12 @@ export function AiControlBadge({ control }: { control: AiControl }) {
   );
 }
 
+/**
+ * Вкладка «Комментарии»: лента сотрудников о кандидате — те же комментарии, что в карточке кандидата и «Открытых резюме» (по другим вакансиям —
+ * с названием вакансии); новый комментарий — к этой заявке. Кандидату и AI не уходят.
+ */
 function CommentsTab({ id }: { id: string }) {
-  const t = useT();
-  const [rows, setRows] = useState<KanbanComment[] | null>(null);
-  const [text, setText] = useState("");
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  const { busy, error, setError, run } = useAction();
-  useEffect(() => {
-    kanbanApi.comments(id).then(setRows, (e: Error) => setError(e.message));
-  }, [id, setError]);
-  return (
-    <div>
-      <p className="mb-3 text-xs text-ink-3">{t("Внутренние заметки HR — кандидату не отправляются.")}</p>
-      <div className="space-y-2">
-        {rows?.map((c) => (
-          <div key={c.id} className="rounded-xl border border-line bg-surface p-3 text-sm">
-            <div className="mb-1 flex items-center gap-2 text-xs text-ink-3">
-              <span className="font-medium text-ink-2">{c.author}</span>
-              <span>{dt(c.createdAt)}</span>
-              {c.edits > 0 && <span>· {t("изменён")}</span>}
-              {c.canEdit && !editing && (
-                <span className="ml-auto flex gap-1">
-                  <button type="button" className="rounded p-1 hover:bg-muted" aria-label={t("Изменить")} onClick={() => setEditing({ id: c.id, text: c.text })}><Pencil className="size-3.5" /></button>
-                  <button type="button" className="rounded p-1 hover:bg-muted" aria-label={t("Удалить")} onClick={() => run("delete", async () => setRows(await kanbanApi.deleteComment(c.id)))}><Trash2 className="size-3.5" /></button>
-                </span>
-              )}
-            </div>
-            {c.deleted ? (
-              <p className="italic text-ink-3">{t("Комментарий удалён")}</p>
-            ) : editing?.id === c.id ? (
-              <div>
-                <textarea className={textarea} rows={3} value={editing.text} onChange={(e) => setEditing({ id: c.id, text: e.target.value })} />
-                <div className="mt-2 flex justify-end gap-2">
-                  <button type="button" className={button} onClick={() => setEditing(null)}>{t("Отмена")}</button>
-                  <button type="button" className={primary} disabled={busy !== null || !editing.text.trim()}
-                    onClick={() => run("edit", async () => { setRows(await kanbanApi.editComment(c.id, editing.text)); setEditing(null); })}>{t("Сохранить")}</button>
-                </div>
-              </div>
-            ) : (
-              <p className="whitespace-pre-wrap text-ink">{c.text}</p>
-            )}
-          </div>
-        ))}
-        {rows?.length === 0 && <p className="text-sm text-ink-3">{t("Комментариев пока нет.")}</p>}
-      </div>
-      <div className="mt-4">
-        <textarea className={textarea} rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={t("Например: хорошо знает рынок кондитерских изделий")} />
-        <div className="mt-2 flex justify-end">
-          <button type="button" className={primary} disabled={busy !== null || !text.trim()}
-            onClick={() => run("add", async () => { setRows(await kanbanApi.addComment(id, text)); setText(""); })}>
-            {t("Добавить комментарий")}
-          </button>
-        </div>
-      </div>
-      <ErrorText error={error} />
-    </div>
-  );
+  return <CandidateComments applicationId={id} />;
 }
 
 const sourceTone: Record<string, string> = { ai: "bg-violet-soft text-violet", hr: "bg-accent-soft text-accent-strong", candidate: "bg-ok-soft text-ok", system: "bg-muted text-ink-2" };

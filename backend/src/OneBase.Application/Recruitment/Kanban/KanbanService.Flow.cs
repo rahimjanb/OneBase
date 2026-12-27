@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OneBase.Application.Field;
 using OneBase.Application.Recruitment.Telegram;
+using OneBase.Domain.Audit;
 using OneBase.Domain.Recruitment;
 using OneBase.Domain.Telegram;
 
@@ -14,37 +15,70 @@ public sealed partial class KanbanService
 
     private sealed record CommentEdit(string Text, DateTimeOffset At, Guid By);
 
-    // ---------- Комментарии HR (кандидату не уходят) ----------
+    // ---------- Комментарии сотрудников (кандидату и AI не уходят) ----------
+    // Лента — у человека: на доске подбора видны все комментарии кандидата (по этой и другим вакансиям и без заявки), в «Открытых резюме» и
+    // карточке кандидата — те же. Писать — всем, кто видит подбор; править и удалять — автору или HR с правом «управление».
 
+    public const int CommentMax = 4000;
+
+    /// <summary>Лента кандидата по карточке доски (заявке).</summary>
     public async Task<IReadOnlyList<KanbanCommentView>> CommentsAsync(RecruitmentContext ctx, Guid applicationId, CancellationToken ct)
     {
         Read(ctx);
-        var rows = await db.ApplicationComments.AsNoTracking().Where(c => c.ApplicationId == applicationId).OrderBy(c => c.CreatedAt).ToListAsync(ct);
-        var names = await UserNamesAsync(rows.Select(r => (Guid?)r.AuthorId), ct);
-        return rows.Select(r => new KanbanCommentView(r.Id, r.AuthorId, names.GetValueOrDefault(r.AuthorId) ?? "—", r.DeletedAt is null ? r.Text : string.Empty, r.CreatedAt,
-            r.UpdatedAt, Edits(r.Edits).Count, r.DeletedAt is not null, r.DeletedAt is null && (r.AuthorId == ctx.UserId || ctx.CanManage))).ToList();
+        return await CandidateCommentsAsync(ctx, await CandidateOfApplicationAsync(applicationId, ct), ct);
     }
 
+    /// <summary>Лента кандидата: все его комментарии по времени, у написанных на доске — вакансия.</summary>
+    public async Task<IReadOnlyList<KanbanCommentView>> CandidateCommentsAsync(RecruitmentContext ctx, Guid candidateId, CancellationToken ct)
+    {
+        Read(ctx);
+        var rows = await db.ApplicationComments.AsNoTracking().Where(c => c.CandidateId == candidateId).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+        var applicationIds = rows.Where(r => r.ApplicationId is not null).Select(r => r.ApplicationId!.Value).Distinct().ToList();
+        var vacancies = applicationIds.Count == 0
+            ? []
+            : await db.CandidateApplications.AsNoTracking().Where(a => applicationIds.Contains(a.Id))
+                .Select(a => new { a.Id, Title = a.Vacancy != null ? a.Vacancy.Title : null }).ToDictionaryAsync(a => a.Id, a => a.Title, ct);
+        var names = await UserNamesAsync(rows.Select(r => (Guid?)r.AuthorId), ct);
+        return rows.Select(r => new KanbanCommentView(r.Id, r.AuthorId, names.GetValueOrDefault(r.AuthorId) ?? "—", r.DeletedAt is null ? r.Text : string.Empty, r.CreatedAt,
+            r.UpdatedAt, Edits(r.Edits).Count, r.DeletedAt is not null, r.DeletedAt is null && (r.AuthorId == ctx.UserId || ctx.CanManage), r.ApplicationId,
+            r.ApplicationId is { } app ? vacancies.GetValueOrDefault(app) : null)).ToList();
+    }
+
+    /// <summary>Комментарий на доске подбора: к заявке и её кандидату.</summary>
     public async Task<IReadOnlyList<KanbanCommentView>> AddCommentAsync(RecruitmentContext ctx, Guid applicationId, KanbanCommentInput input, CancellationToken ct)
     {
         Read(ctx);
-        var text = Clean(input.Text, 4000) ?? throw new FieldValidationException("Напишите комментарий.");
-        if (!await db.CandidateApplications.AnyAsync(a => a.Id == applicationId, ct))
+        var text = CommentText(input.Text);
+        var candidateId = await CandidateOfApplicationAsync(applicationId, ct);
+        db.ApplicationComments.Add(new ApplicationComment { CandidateId = candidateId, ApplicationId = applicationId, AuthorId = ctx.UserId, Text = text, CreatedAt = clock.GetUtcNow() });
+        await db.SaveChangesAsync(ct);
+        await recruitment.TouchActivityAsync(candidateId, ct);
+        await AuditAsync(ctx, "recruitment.kanban.comment", applicationId, null, ct);
+        return await CandidateCommentsAsync(ctx, candidateId, ct);
+    }
+
+    /// <summary>Комментарий к кандидату без заявки («Открытые резюме», карточка кандидата).</summary>
+    public async Task<IReadOnlyList<KanbanCommentView>> AddCandidateCommentAsync(RecruitmentContext ctx, Guid candidateId, KanbanCommentInput input, CancellationToken ct)
+    {
+        Read(ctx);
+        var text = CommentText(input.Text);
+        if (!await db.Candidates.AnyAsync(c => c.Id == candidateId, ct))
         {
-            throw new FieldNotFoundException("Заявка не найдена.");
+            throw new FieldNotFoundException("Кандидат не найден (возможно, его данные уже удалены).");
         }
 
-        db.ApplicationComments.Add(new ApplicationComment { ApplicationId = applicationId, AuthorId = ctx.UserId, Text = text, CreatedAt = clock.GetUtcNow() });
+        db.ApplicationComments.Add(new ApplicationComment { CandidateId = candidateId, AuthorId = ctx.UserId, Text = text, CreatedAt = clock.GetUtcNow() });
         await db.SaveChangesAsync(ct);
-        await AuditAsync(ctx, "recruitment.kanban.comment", applicationId, null, ct);
-        return await CommentsAsync(ctx, applicationId, ct);
+        await recruitment.TouchActivityAsync(candidateId, ct);
+        await audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.candidate.comment_added", nameof(Candidate), candidateId.ToString(), null, ct);
+        return await CandidateCommentsAsync(ctx, candidateId, ct);
     }
 
     /// <summary>Правка — автор (или HR с правом управления); прежний текст — в истории правок.</summary>
     public async Task<IReadOnlyList<KanbanCommentView>> EditCommentAsync(RecruitmentContext ctx, Guid commentId, KanbanCommentInput input, CancellationToken ct)
     {
         var comment = await EditableAsync(ctx, commentId, ct);
-        var text = Clean(input.Text, 4000) ?? throw new FieldValidationException("Напишите комментарий.");
+        var text = CommentText(input.Text);
         if (text != comment.Text)
         {
             var edits = Edits(comment.Edits);
@@ -53,10 +87,10 @@ public sealed partial class KanbanService
             comment.Text = text;
             comment.UpdatedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(ct);
-            await AuditAsync(ctx, "recruitment.kanban.comment_edited", comment.ApplicationId, new { comment = comment.Id }, ct);
+            await CommentAuditAsync(ctx, "comment_edited", comment, ct);
         }
 
-        return await CommentsAsync(ctx, comment.ApplicationId, ct);
+        return await CandidateCommentsAsync(ctx, comment.CandidateId, ct);
     }
 
     /// <summary>Удаление мягкое: в истории остаётся, что комментарий был и кто его удалил.</summary>
@@ -66,9 +100,30 @@ public sealed partial class KanbanService
         comment.DeletedAt = clock.GetUtcNow();
         comment.DeletedById = ctx.UserId;
         await db.SaveChangesAsync(ct);
-        await AuditAsync(ctx, "recruitment.kanban.comment_deleted", comment.ApplicationId, new { comment = comment.Id }, ct);
-        return await CommentsAsync(ctx, comment.ApplicationId, ct);
+        await CommentAuditAsync(ctx, "comment_deleted", comment, ct);
+        return await CandidateCommentsAsync(ctx, comment.CandidateId, ct);
     }
+
+    private static string CommentText(string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            throw new FieldValidationException("Напишите комментарий.");
+        }
+
+        return text.Length <= CommentMax ? text : throw new FieldValidationException($"Комментарий — не длиннее {CommentMax} символов.");
+    }
+
+    private async Task<Guid> CandidateOfApplicationAsync(Guid applicationId, CancellationToken ct) =>
+        await db.CandidateApplications.AsNoTracking().Where(a => a.Id == applicationId).Select(a => (Guid?)a.CandidateId).FirstOrDefaultAsync(ct)
+        ?? throw new FieldNotFoundException("Заявка не найдена.");
+
+    private Task CommentAuditAsync(RecruitmentContext ctx, string action, ApplicationComment comment, CancellationToken ct) =>
+        comment.ApplicationId is { } applicationId
+            ? AuditAsync(ctx, "recruitment.kanban." + action, applicationId, new { comment = comment.Id }, ct)
+            : audit.LogAsync(ActorType.User, ctx.UserId.ToString(), "recruitment.candidate." + action, nameof(Candidate), comment.CandidateId.ToString(),
+                new { comment = comment.Id }, ct);
 
     private async Task<ApplicationComment> EditableAsync(RecruitmentContext ctx, Guid commentId, CancellationToken ct)
     {

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowRightLeft, Briefcase, CalendarCheck, IdCard, Loader2, Phone, Send, UserX } from "lucide-react";
 import { CandidateComment } from "@/components/recruitment/CandidateComment";
+import { CandidateComments } from "@/components/recruitment/CandidateComments";
 import { useT } from "@/i18n/client";
 import { avatarUrl, type DialogCandidate } from "@/lib/hr-dialogs";
 import { STAGE_STEPS, scoreTone, stageIndex } from "@/lib/hr-dialogs-view";
@@ -185,8 +186,13 @@ export function CandidatePanel({ c, canManage, onChanged }: { c: DialogCandidate
         </Section>
       )}
 
-      {/* «Комментарий» рекрутеров — то же поле, что в карточке кандидата (загружается сам, правит HR с правом «управление»). */}
-      <Section title="Комментарий">
+      {/* Лента комментариев сотрудников — та же, что в карточке кандидата и на доске (загружается сама). */}
+      <Section title="Комментарии">
+        <CandidateComments key={c.id} candidateId={c.id} compact />
+      </Section>
+
+      {/* «Заметка о кандидате» — то же поле, что в карточке (его учитывает AI; правит HR с правом «управление»). */}
+      <Section title="Заметка о кандидате">
         <CandidateComment key={c.id} candidateId={c.id} canEdit={canManage} compact />
       </Section>
 

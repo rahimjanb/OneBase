@@ -674,6 +674,9 @@ const dict: Dict = {
   "— никогда": "— hech qachon",
   "Платные контакты HH открываются только у тех, кто правда ищет работу: резюме обновлялось не раньше срока выше и статус — из отмеченных. Иначе OneBase не откроет контакт и ничего не спишет.":
     "HH ning pullik kontaktlari faqat haqiqatan ish qidirayotganlarda ochiladi: rezyume yuqoridagi muddatdan oldin yangilangan va holati belgilanganlardan biri. Aks holda OneBase kontaktni ochmaydi va hech narsa yechilmaydi.",
+  "Кому открыли контакты — они в «Открытых резюме» (в списках найденных их нет)": "Kontakti ochilganlar — «Ochiq rezyumelar»da (topilganlar ro'yxatida yo'q)",
+  "в «Открытых резюме»": "«Ochiq rezyumelar»da",
+  "контакты открыты — в «Открытых резюме»": "kontaktlar ochilgan — «Ochiq rezyumelar»da",
 };
 
 export default dict;

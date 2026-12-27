@@ -370,7 +370,8 @@ export type ContactQuote = {
   maxResumeAgeDays: number;
 };
 
-export type ContactResult = { status: "Opened" | "Failed" | "Uncertain"; message: string; contacts: ProspectContacts | null };
+/** Итог открытия контактов; candidateId — карточка в базе OneBase (контакты открыты — человек в «Открытых резюме»). */
+export type ContactResult = { status: "Opened" | "Failed" | "Uncertain"; message: string; contacts: ProspectContacts | null; candidateId?: string | null };
 
 export const openingStatusLabel: Record<ContactOpening["status"], string> = {
   Confirmed: "подтверждено HR",

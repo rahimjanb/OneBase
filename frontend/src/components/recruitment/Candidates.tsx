@@ -10,6 +10,7 @@ import { BadgeCheck, Download, Loader2, Plus, Star, Trash2, Upload } from "lucid
 import { button, danger, field, primary } from "@/components/ai/form";
 import { AiInterviewTab } from "@/components/recruitment/AiInterview";
 import { CandidateComment } from "@/components/recruitment/CandidateComment";
+import { CandidateComments } from "@/components/recruitment/CandidateComments";
 import { PageTabs } from "@/components/recruitment/AiQuestions";
 import { ContactControlCard } from "@/components/recruitment/ContactControl";
 import { CandidateDocuments } from "@/components/recruitment/Documents";
@@ -491,6 +492,10 @@ export function CandidateCardView({ ctx, id }: { ctx: RecruitmentContext; id: st
           </dl>
           </div>
         )}
+        {/* Лента комментариев сотрудников — та же, что в «Открытых резюме», панели диалога и на доске подбора (там — с вакансией). */}
+        <div className="mt-4 border-t border-line pt-3">
+          <CandidateComments candidateId={c.id} />
+        </div>
         <div className="mt-4 border-t border-line pt-3">
           <CandidateComment
             candidateId={c.id}

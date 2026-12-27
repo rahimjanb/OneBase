@@ -221,8 +221,10 @@ internal static class RecruitmentModel
             e.ToTable("ApplicationComments", Schema);
             e.Property(x => x.Text).HasMaxLength(4000);
             e.Property(x => x.Edits).HasColumnType("jsonb");
+            e.HasOne<Candidate>().WithMany().HasForeignKey(x => x.CandidateId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<CandidateApplication>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.ApplicationId, x.CreatedAt });
+            e.HasIndex(x => new { x.CandidateId, x.CreatedAt });
         });
 
         b.Entity<CandidateOffer>(e =>

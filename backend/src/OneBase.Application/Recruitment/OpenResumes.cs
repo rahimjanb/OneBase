@@ -10,7 +10,8 @@ namespace OneBase.Application.Recruitment;
 /// Поиск по нашей базе кандидатов: Q — слова (каждое должно встретиться в тексте резюме, навыках, должностях, желаемой должности, последнем месте
 /// работы или имени); Position — должность (желаемая, последняя, из разбора резюме); стаж в месяцах (от и до); Region / District — город и район
 /// (поле кандидата, место из разбора резюме, все написания: «Ташкент» = «Toshkent»; район Ташкента входит в город); Skills — все перечисленные навыки
-/// (И); OnlySaved — только «сохранённые»; Source — источник (hh, telegram…). Sort: activity, experience, saved, name.
+/// (И); OnlySaved — только «сохранённые»; Source — источник (hh, telegram…); ContactsOpened — только те, кому открыли контакты в HeadHunter AI Search.
+/// Sort: activity, experience, saved, name.
 /// </summary>
 public sealed record OpenResumeQuery(
     string? Q = null,
@@ -24,7 +25,8 @@ public sealed record OpenResumeQuery(
     string? Source = null,
     string Sort = "activity",
     int Page = 1,
-    int PageSize = 30);
+    int PageSize = 30,
+    bool ContactsOpened = false);
 
 /// <summary>Открытый отклик кандидата: вакансия и этап (для строки результата).</summary>
 public sealed record OpenResumeApplication(Guid Id, Guid VacancyId, string VacancyCode, string VacancyTitle, string Stage, string Source);
@@ -32,7 +34,8 @@ public sealed record OpenResumeApplication(Guid Id, Guid VacancyId, string Vacan
 /// <summary>
 /// Строка результата: кандидат, желаемая должность и последнее место, стаж, город и район (район Ташкента в поле «Город» показывается районом),
 /// навыки (первые и сколько всего), источники, «сохранён», комментарий (кто и когда изменил), открытые отклики с этапом, сколько документов,
-/// отрывок резюме с найденным словом, запрет связи.
+/// отрывок резюме с найденным словом, запрет связи, когда открыли контакты в HeadHunter AI Search (null — не открывали), сколько комментариев
+/// в ленте сотрудников и последний из них.
 /// </summary>
 public sealed record OpenResumeRow(
     Guid Id,
@@ -55,7 +58,13 @@ public sealed record OpenResumeRow(
     DateTimeOffset LastActivityAt,
     string? Snippet,
     bool DoNotContact,
-    string? Place = null);
+    string? Place = null,
+    DateTimeOffset? ContactsOpenedAt = null,
+    int Comments = 0,
+    OpenResumeLastComment? LastComment = null);
+
+/// <summary>Последний комментарий из ленты сотрудников (для строки списка; вся лента — GET candidates/{id}/comments).</summary>
+public sealed record OpenResumeLastComment(string Author, string Text, DateTimeOffset At, string? Vacancy);
 
 public sealed record OpenResumePage(IReadOnlyList<OpenResumeRow> Items, int Total, int Page, int PageSize, bool CanManage);
 

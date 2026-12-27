@@ -166,8 +166,12 @@ public sealed record KanbanCardDetail(
     IReadOnlyList<string>? VacancyDistricts = null,
     TrainingDeliveryView? Training = null);
 
+/// <summary>
+/// Комментарий из ленты кандидата: ApplicationId и Vacancy — если написан на доске подбора по заявке (вакансия), null — к кандидату без заявки
+/// («Открытые резюме», карточка кандидата).
+/// </summary>
 public sealed record KanbanCommentView(Guid Id, Guid AuthorId, string Author, string Text, DateTimeOffset CreatedAt, DateTimeOffset? UpdatedAt, int Edits, bool Deleted,
-    bool CanEdit);
+    bool CanEdit, Guid? ApplicationId = null, string? Vacancy = null);
 
 /// <summary>Событие истории: когда, что (тип), текст, кто (имя или AI/система/кандидат), источник.</summary>
 public sealed record KanbanHistoryItem(DateTimeOffset At, string Kind, string Text, string? Actor, string Source);
