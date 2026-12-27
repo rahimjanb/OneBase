@@ -13,6 +13,7 @@ import {
   facets,
   filtersQuery,
   groupRows,
+  incompleteSkip,
   inputOf,
   issuesOf,
   lastSendOf,
@@ -330,5 +331,25 @@ test("«Отправлять через»: у всех надписей есть
     "Аккаунт Telegram «{account}» убран у получателя из «Отправлять через».",
   ]) {
     assert.ok(uz.includes(`"${key}"`), `нет перевода: ${key}`);
+  }
+});
+
+test("«Отправить сейчас»: еженедельный PDF в списке; пропуск из-за неполных данных — вопрос «отправить всё равно»", () => {
+  const reason = "Данные неполные: заказы Linko — включено «только при полных данных».";
+  assert.equal(incompleteSkip([{ status: "skipped", error: reason }]), reason);
+  assert.equal(incompleteSkip([{ status: "skipped", error: reason }, { status: "failed", error: "нет связи" }]), reason);
+  // Хоть в один чат ушло, другой пропуск или ошибка — не спрашиваем.
+  assert.equal(incompleteSkip([{ status: "sent", error: null }, { status: "skipped", error: reason }]), null);
+  assert.equal(incompleteSkip([{ status: "skipped", error: "Нет данных за неделю." }]), null);
+  assert.equal(incompleteSkip([{ status: "failed", error: reason }]), null);
+  assert.equal(incompleteSkip([]), null);
+
+  const sheet = readFileSync(new URL("../components/telegram/recipients/RecipientsTab.tsx", import.meta.url), "utf8");
+  assert.ok(!sheet.includes('j.report !== "weekly-pdf"'), "PDF не должен прятаться из «Отправить сейчас»");
+  assert.ok(sheet.includes("reportsApi.send(recipient.id, code, true, true)"), "повтор с allowIncomplete");
+  const uz = readFileSync(new URL("../i18n/uz/telegramRecipients.ts", import.meta.url), "utf8");
+  for (const key of ["PDF за прошлую неделю (пн–сб)", "Отправить всё равно? В подписи PDF будет пометка «данные неполные»."]) {
+    assert.ok(uz.includes(`"${key}"`), `нет перевода: ${key}`);
+    assert.ok(sheet.includes(`"${key}"`), `надпись не используется: ${key}`);
   }
 });

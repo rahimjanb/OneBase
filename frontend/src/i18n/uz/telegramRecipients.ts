@@ -239,6 +239,9 @@ const dict: Dict = {
   "Аккаунт «{account}» не видит чат «{chat}» — туда отчёт уйдёт только с остальных аккаунтов.":
     "«{account}» akkaunti «{chat}» chatini ko'rmaydi — u yerga hisobot faqat qolgan akkauntlardan yuboriladi.",
   "с {n} аккаунтов": "{n} ta akkauntdan",
+  "PDF за прошлую неделю (пн–сб)": "O'tgan hafta uchun PDF (du–sh)",
+  "Отправить всё равно? В подписи PDF будет пометка «данные неполные».":
+    "Baribir yuborilsinmi? PDF izohida «ma'lumotlar to'liq emas» belgisi bo'ladi.",
 };
 
 export default dict;

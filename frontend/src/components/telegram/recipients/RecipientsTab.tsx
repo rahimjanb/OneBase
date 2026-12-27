@@ -16,6 +16,7 @@ import {
   facets as countFacets,
   filtersQuery,
   groupRows,
+  incompleteSkip,
   inputOf,
   matches,
   nameOf,
@@ -437,7 +438,10 @@ export function RecipientsTab({
   );
 }
 
-/** «Отправить сейчас»: какой запуск — и отправка во все чаты получателя (реальные данные); уже отправлен сегодня — с подтверждением. */
+/**
+ * «Отправить сейчас»: какой запуск — и отправка во все чаты получателя (реальные данные); уже отправлен сегодня — с подтверждением.
+ * Еженедельный PDF — за прошлую неделю (пн–сб); пропущен из-за неполных данных — по подтверждению всё равно, с пометкой в подписи.
+ */
 function SendNowSheet({
   recipient,
   data,
@@ -451,7 +455,7 @@ function SendNowSheet({
 }) {
   const t = useT();
   const [busy, setBusy] = useState<string | null>(null);
-  const jobs = recipient ? data.jobs.filter((j) => j.roles.includes(recipient.role) && j.report !== "weekly-pdf") : [];
+  const jobs = recipient ? data.jobs.filter((j) => j.roles.includes(recipient.role)) : [];
   const send = async (code: string) => {
     if (!recipient) return;
     setBusy(code);
@@ -461,6 +465,13 @@ function SendNowSheet({
         if (!window.confirm(result.conflict)) return;
         result = await reportsApi.send(recipient.id, code, true);
         if ("conflict" in result) throw new Error(result.conflict);
+      }
+
+      const incomplete = incompleteSkip(result);
+      if (incomplete && window.confirm(`${t(incomplete)} ${t("Отправить всё равно? В подписи PDF будет пометка «данные неполные».")}`)) {
+        const again = await reportsApi.send(recipient.id, code, true, true);
+        if ("conflict" in again) throw new Error(again.conflict);
+        result = again;
       }
 
       const job = data.jobs.find((j) => j.code === code)!;
@@ -490,6 +501,7 @@ function SendNowSheet({
                 <span className="block truncate">{t(j.reportTitle)}</span>
                 <span className="block truncate text-[11px] text-ink-4">
                   {t(j.slotTitle)}
+                  {j.report === "weekly-pdf" ? ` · ${t("PDF за прошлую неделю (пн–сб)")}` : ""}
                   {recipient?.reports.includes(j.code) ? "" : ` · ${t("не в его расписании")}`}
                 </span>
               </span>

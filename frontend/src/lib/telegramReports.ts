@@ -614,7 +614,9 @@ export const reportsApi = {
   /** «Вернуть чаты» получателям без чата — тот же человек или группа у аккаунтов отправки; apply=false — только показать. */
   restoreChats: (apply: boolean) => bff<ReportChatRestore>(`${base}/recipients/restore-chats?apply=${apply}`, { method: "POST" }),
   /** Отправить сейчас во все чаты получателя (реальные данные). */
-  send: (id: string, job: string, force: boolean) => sendOnce<ReportSendResult[]>(`recipients/${id}/send`, { job, force }),
+  /** allowIncomplete — еженедельный PDF при неполных данных всё равно (в подписи — «данные неполные»). */
+  send: (id: string, job: string, force: boolean, allowIncomplete = false) =>
+    sendOnce<ReportSendResult[]>(`recipients/${id}/send`, { job, force, allowIncomplete }),
   preview: (input: ReportPreviewInput) => bff<ReportPreview>(`${base}/preview`, { method: "POST", body: json(input) }),
   /** Тест — только в выбранный чат, с пометкой «ТЕСТОВАЯ ОТПРАВКА». */
   test: (input: ReportPreviewInput, chatId: string) => sendOnce<ReportSendResult>("test", { report: input, chatId }),

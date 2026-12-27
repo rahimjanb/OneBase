@@ -1,6 +1,6 @@
 // «Настройки → Telegram → Автоматические отчёты → Получатели»: фильтры (в адресе), счётчики на кнопках, группы по регионам, матрица
 // отчётов 1–9, последняя отправка, шаблоны отчётов панели, ближайшие отправки и «Требуют внимания». Без интерфейса — проверяется тестами.
-import type { ReportChat, ReportJob, ReportMetrics, ReportRecipient, ReportRecipientInput, ReportRegion, ReportRmUser, ReportRole, ReportType, SkipKey } from "./telegramReports";
+import type { ReportChat, ReportJob, ReportMetrics, ReportRecipient, ReportRecipientInput, ReportRegion, ReportRmUser, ReportRole, ReportSendResult, ReportType, SkipKey } from "./telegramReports";
 
 /** Отчёты 1–9 и 11 — номера как в расписании и на картинках (10 «Карточки категорий» убран); short — для легенды и фильтров. */
 export const REPORTS: { type: ReportType; n: number; title: string; short: string }[] = [
@@ -459,6 +459,18 @@ export function attention(recipients: ReportRecipient[], metrics: ReportMetrics,
 }
 
 /** Подписи причин пропуска (короткие — для плитки). */
+/** Начало причины «пропущено» еженедельного PDF при неполных данных (WeeklyPdfService.IncompletePrefix). */
+export const INCOMPLETE_PREFIX = "Данные неполные:";
+
+/**
+ * «Отправить сейчас»: никуда не ушло, потому что данные недели неполные и включено «только при полных данных», — причина (для вопроса
+ * «отправить всё равно?»); иначе null.
+ */
+export function incompleteSkip(results: readonly Pick<ReportSendResult, "status" | "error">[]): string | null {
+  if (results.some((x) => x.status === "sent")) return null;
+  return results.find((x) => x.status === "skipped" && x.error?.startsWith(INCOMPLETE_PREFIX))?.error ?? null;
+}
+
 export const SKIP_LABELS: Record<SkipKey, string> = {
   no_chat: "нет чата",
   disabled: "отключён",

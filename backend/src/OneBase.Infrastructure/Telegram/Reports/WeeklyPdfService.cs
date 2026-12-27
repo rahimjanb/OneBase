@@ -44,6 +44,12 @@ public sealed partial class WeeklyPdfService(
     public static IReadOnlyList<StoredFile> FilesOf(TelegramReportDelivery d) =>
         string.IsNullOrEmpty(d.Files) ? [] : JsonSerializer.Deserialize<List<StoredFile>>(d.Files, Json) ?? [];
 
+    /// <summary>Начало причины «пропущено» из-за неполных данных — по нему «Отправить сейчас» предлагает отправить всё равно.</summary>
+    public const string IncompletePrefix = "Данные неполные:";
+
+    /// <summary>Строка лога: «отправить всё равно» подтверждено — автоповтор и «Повторить» этой строки тоже не пропускают её из-за неполных данных.</summary>
+    public const string IncompleteConfirmed = "Отправка при неполных данных подтверждена вручную.";
+
     /// <summary>По какой день строить: по расписанию и вручную — последняя полная неделя пн–сб дня отправки; тест — выбранный день.</summary>
     public static DateOnly Through(TelegramReportDelivery d) => d.Trigger == "test" ? d.Period : WeeklyReportMath.ScheduledThrough(d.Period);
 
@@ -94,15 +100,23 @@ public sealed partial class WeeklyPdfService(
     /// язык получателя). Область — из ключа строки: права и состав проверяет сборка отчёта по данным «Продаж».
     /// </summary>
     public Task<ReportSendResult> AttemptAsync(TelegramReportDelivery delivery, TelegramChat chat, ReportScope scope, bool retry, CancellationToken ct, bool test = false,
-        string? language = null) =>
+        string? language = null, bool allowIncomplete = false) =>
         sender.AttemptFilesAsync(delivery, chat, retry, ct, async token =>
         {
             var (pdf, lang) = await SettingsAsync(delivery, language, token);
             var (report, files) = await BuildFilesAsync(delivery, scope, pdf, lang, token);
             var incomplete = report.Incomplete;
-            if (incomplete.Count > 0 && pdf.RequireCompleteData && !test)
+            // «Отправить сейчас» с подтверждением «всё равно» (allowIncomplete, и его повторы) и тест уходят: в подписи — «данные неполные».
+            var confirmed = delivery.Log?.Contains(IncompleteConfirmed, StringComparison.Ordinal) == true;
+            if (incomplete.Count > 0 && allowIncomplete && !confirmed)
             {
-                var reason = $"Данные неполные: {string.Join(", ", incomplete.Select(k => WeeklyTexts.Source(k, "ru")))} — включено «только при полных данных».";
+                AddLog(delivery, IncompleteConfirmed);
+                confirmed = true;
+            }
+
+            if (incomplete.Count > 0 && pdf.RequireCompleteData && !test && !confirmed)
+            {
+                var reason = $"{IncompletePrefix} {string.Join(", ", incomplete.Select(k => WeeklyTexts.Source(k, "ru")))} — включено «только при полных данных».";
                 AddLog(delivery, reason);
                 return ReportFilesOutgoing.Skip(reason, Scope(report), Summary(report));
             }

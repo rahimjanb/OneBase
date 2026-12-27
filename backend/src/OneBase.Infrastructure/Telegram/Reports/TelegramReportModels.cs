@@ -204,7 +204,9 @@ public sealed record ReportPreview(IReadOnlyList<string> Pages, string Title, st
 
 public sealed record ReportTestInput(ReportPreviewInput Report, Guid ChatId);
 
-public sealed record ReportSendInput(string? Job, bool Force);
+/// <summary>«Отправить сейчас»: Force — уже отправлен сегодня, отправить ещё раз; AllowIncomplete — еженедельный PDF при неполных данных всё равно
+/// (в подписи — «данные неполные»), хотя включено «только при полных данных».</summary>
+public sealed record ReportSendInput(string? Job, bool Force, bool AllowIncomplete = false);
 
 /// <summary>Итог отправки в один чат: sent, pending (временная ошибка — повтор автоматически), failed, skipped, unknown.</summary>
 public sealed record ReportSendResult(Guid DeliveryId, string Status, string RecipientTitle, string ScopeTitle, string? Error, int Pages, DateTimeOffset? SentAt,

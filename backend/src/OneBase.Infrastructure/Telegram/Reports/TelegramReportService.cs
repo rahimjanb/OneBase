@@ -964,7 +964,7 @@ public sealed class TelegramReportService(
         }
 
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.reports.send", nameof(TelegramReportSubscription), recipientId.ToString(),
-            new { job, input.Force }, ct);
+            new { job, input.Force, input.AllowIncomplete }, ct);
         var names = await db.TelegramAccounts.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Name, ct);
         var results = new List<ReportSendResult>();
         foreach (var target in targets.Targets.Concat(targets.Missing))
@@ -1011,7 +1011,7 @@ public sealed class TelegramReportService(
             }
 
             results.Add(ReportCatalog.IsPdf(job)
-                ? await weeklyPdf.AttemptAsync(delivery, chat!, scope, retry: true, ct)
+                ? await weeklyPdf.AttemptAsync(delivery, chat!, scope, retry: true, ct, allowIncomplete: input.AllowIncomplete)
                 : await sender.AttemptAsync(delivery, chat!, token => sender.BuildAsync(job, scope, period, null, recipient.Language, token,
                     recipient.Categories is { } chosen ? CategoryCardChoice.Parse(chosen) : null), retry: true, ct));
         }
