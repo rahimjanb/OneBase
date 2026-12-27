@@ -1,6 +1,6 @@
-import { Activity, AlarmClock, Archive, Award, BadgePercent, Box, Boxes, CalendarRange, Clock3, Contact, FileCheck, Flag, Gauge, Layers, LayoutGrid, Target, TrendingUp, TriangleAlert, UsersRound, Wallet } from "lucide-react";
+import { Activity, AlarmClock, Archive, Award, BadgePercent, Box, Boxes, CalendarRange, Clock3, Contact, FileCheck, Flag, Gauge, Layers, LayoutGrid, Network, Target, TrendingUp, TriangleAlert, UsersRound, Wallet } from "lucide-react";
 
-export type SalesTab = "analytics" | "planExecution" | "assortment" | "skuSales" | "primary" | "stock" | "outstock" | "plans" | "kpi" | "promo" | "problems" | "pnl" | "akt" | "dso" | "dmp" | "battle" | "system" | "agents" | "worktime" | "method" | "headcount";
+export type SalesTab = "analytics" | "planExecution" | "rms" | "assortment" | "skuSales" | "primary" | "stock" | "outstock" | "plans" | "kpi" | "promo" | "problems" | "pnl" | "akt" | "dso" | "dmp" | "battle" | "system" | "agents" | "worktime" | "method" | "headcount";
 
 /**
  * Разделы продаж — кнопки в верхней панели, каждая открывает свою страницу. Настройки продаж — в «Настройки».
@@ -9,6 +9,7 @@ export type SalesTab = "analytics" | "planExecution" | "assortment" | "skuSales"
 export const salesTabs: { key: SalesTab; label: string; short?: string; description: string; href: string; icon: typeof TrendingUp; permission?: string }[] = [
   { key: "analytics", label: "Вторичка", description: "план, факт и работа ТП", href: "/sales", icon: TrendingUp },
   { key: "planExecution", label: "Выполнение плана", description: "отставание по регионам и ТП", href: "/sales/plan-execution", icon: Target },
+  { key: "rms", label: "Все РМ", description: "статусы и прогресс РМ и их команд", href: "/sales/rms", icon: Network },
   { key: "agents", label: "Агенты", description: "карточки и прогресс ТП", href: "/sales/agents", icon: Contact },
   { key: "assortment", label: "Ассортимент", description: "матрица и покрытие SKU", href: "/sales/assortment", icon: LayoutGrid },
   { key: "skuSales", label: "Продажи по SKU", description: "динамика по товарам", href: "/sales/sku-sales", icon: Box },
@@ -40,7 +41,7 @@ export const salesTabs: { key: SalesTab; label: string; short?: string; descript
 ];
 
 /**
- * Страницы с планом подразделений — старт вторички, республика, РМ, регион, «Выполнение плана»: на них переключатель «План РОП / План «Завод»».
+ * Страницы с планом подразделений — старт вторички, республика, РМ, регион, «Выполнение плана», «Все РМ»: на них переключатель «План РОП / План «Завод»».
  * У ТП план свой (из Linko), на остальных страницах плана нет.
  */
 export function usesPlan(pathname: string): boolean {
@@ -48,6 +49,7 @@ export function usesPlan(pathname: string): boolean {
     pathname === "/sales" ||
     pathname === "/sales/republic" ||
     pathname === "/sales/plan-execution" ||
+    pathname === "/sales/rms" ||
     pathname.startsWith("/sales/directions/") ||
     pathname.startsWith("/sales/regions/")
   );
@@ -58,7 +60,7 @@ export function activeSalesTab(pathname: string): SalesTab | null {
   if (!pathname.startsWith("/sales")) return null;
   if (pathname.startsWith("/sales/sku-sales")) return "skuSales";
   if (pathname.startsWith("/sales/plan-execution")) return "planExecution";
-  for (const key of ["assortment", "primary", "stock", "outstock", "plans", "kpi", "promo", "problems", "pnl", "akt", "dso", "dmp", "battle", "system", "agents", "worktime", "method"] as const) {
+  for (const key of ["rms", "assortment", "primary", "stock", "outstock", "plans", "kpi", "promo", "problems", "pnl", "akt", "dso", "dmp", "battle", "system", "agents", "worktime", "method"] as const) {
     if (pathname.startsWith(`/sales/${key}`)) return key;
   }
   if (pathname.startsWith("/sales/setup")) return null;

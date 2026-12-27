@@ -57,6 +57,7 @@ import salesReconcile from "./salesReconcile";
 import salesRegionsTotal from "./salesRegionsTotal";
 import salesAgentReturns from "./salesAgentReturns";
 import salesPlanExecution from "./salesPlanExecution";
+import salesRms from "./salesRms";
 import salesCalendarBasis from "./salesCalendarBasis";
 import salesWorkTime from "./salesWorkTime";
 import salesCategoryWeeks from "./salesCategoryWeeks";
@@ -110,6 +111,7 @@ export const uz: Dict = {
   ...salesRegionsTotal,
   ...salesAgentReturns,
   ...salesPlanExecution,
+  ...salesRms,
   ...salesCalendarBasis,
   ...salesWorkTime,
   ...salesCategoryWeeks,

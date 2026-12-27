@@ -117,6 +117,7 @@ public static class DependencyInjection
         services.AddScoped<OneBase.Application.Sales.Visits.AgentDaysService>();
         services.AddScoped<OneBase.Application.Sales.Visits.AgentPeriodService>();
         services.AddScoped<OneBase.Application.Sales.WorkTime.SalesWorkTimeService>();
+        services.AddScoped<OneBase.Application.Sales.Rms.RmsPeopleService>();
         services.AddScoped<OneBase.Application.Sales.WorkTime.SalesWorkTimeNotifier>();
         services.AddScoped<OneBase.Application.Sales.Visits.LinkoMappingService>();
         // Охват пользователя в «Продажах» (РМ / СВР / ТП) и его назначение.

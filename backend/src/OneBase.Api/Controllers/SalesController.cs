@@ -6,6 +6,7 @@ using OneBase.Application.Abstractions;
 using OneBase.Application.Sales;
 using OneBase.Application.Sales.Access;
 using OneBase.Application.Sales.Metrics;
+using OneBase.Application.Sales.Rms;
 using OneBase.Application.Sales.Primary;
 using OneBase.Application.Sales.SkuSales;
 using OneBase.Application.Sales.Stock;
@@ -391,6 +392,35 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
         var keys = new[] { SalesTargetKeys.PlanPaceGood, SalesTargetKeys.PlanPaceBad };
         var targets = await db.SalesTargets.AsNoTracking().Where(t => keys.Contains(t.Key)).ToDictionaryAsync(t => t.Key, t => t.Value, ct);
         return analytics.CachedPlanExecution(regions, metric == "sum" ? "sum" : "kg", holidays, PlanThresholds.From(targets));
+    }
+
+    /// <summary>
+    /// «Все РМ»: каждый РМ (направление-РМ) — итог его регионов, статус, регионы с супервайзерами и ТП с прогрессом. План регионов — РОП или
+    /// «Завод» (plan=, как у «Вторички»), у ТП — свой план из Linko. Вся организация — все РМ, РМ — только своё направление в пределах своих
+    /// регионов, СВР и ТП — 403. Кадры (HR «Численность по регионам») и опоздания ТП («Рабочее время» за месяц) — RmsPeopleService.
+    /// </summary>
+    [SalesScoped]
+    [HttpGet("rms")]
+    public async Task<ActionResult<RmsView>> Rms([FromQuery] PeriodQuery q, [FromServices] RmsPeopleService people, CancellationToken ct = default)
+    {
+        var (denied, regions) = await RmAreaAsync(ct);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var view = (await Load(q, ct)).CachedRms(regions);
+        var scope = await ScopeAsync(ct);
+        if (regions is not null)
+        {
+            // РМ открывает страницу направления, только если у него все её регионы (по роли РМ заводят регионами) — иначе ссылки на неё нет.
+            view = view with
+            {
+                Managers = view.Managers.Select(m => m with { DirectionPage = Guid.TryParse(m.Id, out var id) && scope.CanSeeDirection(id) }).ToList(),
+            };
+        }
+
+        return await people.AttachAsync(view, scope, ct);
     }
 
     /// <summary>

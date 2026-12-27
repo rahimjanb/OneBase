@@ -533,6 +533,33 @@ public class SalesScopeApiDbTests(DataManagerDb fixture) : IClassFixture<DataMan
     }
 
     [PostgresFact]
+    public async Task All_rms_shows_rm_only_himself_and_closes_to_supervisor_and_agent()
+    {
+        var org = await OrgAsync();
+
+        // РМ — только своё направление и только свои регионы (Хорезм), без чужих регионов в ответе.
+        var mine = Ok(await As(org.Rm1, c => c.Rms(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default)));
+        var rm = Assert.Single(mine.Managers);
+        Assert.All(rm.Regions, r => Assert.Equal(fixture.KhorazmId.ToString(), r.Row.Id));
+        Assert.All(rm.Agents, a => Assert.Equal(fixture.KhorazmId.ToString(), a.RegionId));
+        Assert.True(rm.DirectionPage); // все регионы направления у РМ — страница направления ему открыта
+        Assert.DoesNotContain(fixture.BukharaId.ToString(), System.Text.Json.JsonSerializer.Serialize(mine), StringComparison.OrdinalIgnoreCase);
+
+        // Вся организация — все РМ, среди них и направление РМ 1.
+        var all = Ok(await As(org.Director, c => c.Rms(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default)));
+        Assert.Contains(all.Managers, m => m.Id == rm.Id);
+        Assert.True(all.Managers.Count >= mine.Managers.Count);
+        Assert.All(all.Managers, m => Assert.True(m.DirectionPage));
+
+        // СВР и ТП — 403, как остальные разделы РМ.
+        foreach (var limited in new[] { org.Sv, org.Tp })
+        {
+            var denied = await As(limited, c => c.Rms(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default));
+            Assert.True(denied.Result is ObjectResult { StatusCode: StatusCodes.Status403Forbidden });
+        }
+    }
+
+    [PostgresFact]
     public async Task Country_pages_are_forbidden_to_a_limited_scope_by_the_filter()
     {
         var org = await OrgAsync();
