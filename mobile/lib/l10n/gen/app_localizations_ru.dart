@@ -1365,11 +1365,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String anWeightShare(String pct) {
-    return '$pct от общего веса';
-  }
-
-  @override
   String anSilent(int n) {
     return 'молчат $n';
   }

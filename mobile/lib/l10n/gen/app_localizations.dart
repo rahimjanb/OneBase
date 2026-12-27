@@ -2366,12 +2366,6 @@ abstract class AppLocalizations {
   /// **'продаётся {sold} из {total} SKU'**
   String anSkuSold(int sold, int total);
 
-  /// No description provided for @anWeightShare.
-  ///
-  /// In ru, this message translates to:
-  /// **'{pct} от общего веса'**
-  String anWeightShare(String pct);
-
   /// No description provided for @anSilent.
   ///
   /// In ru, this message translates to:

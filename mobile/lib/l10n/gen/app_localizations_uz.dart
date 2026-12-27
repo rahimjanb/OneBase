@@ -1313,11 +1313,6 @@ class AppLocalizationsUz extends AppLocalizations {
   }
 
   @override
-  String anWeightShare(String pct) {
-    return 'umumiy vaznning $pct';
-  }
-
-  @override
   String anSilent(int n) {
     return 'jim $n';
   }

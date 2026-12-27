@@ -565,7 +565,6 @@ class CategoryList extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(l10n.anSkuSold(k.skuSold, k.skuTotal), style: TextStyle(fontSize: 11, color: c.ink3)),
-                    if (k.weightShare != null) Text(l10n.anWeightShare(fmt.percent(k.weightShare!)), style: TextStyle(fontSize: 11, color: c.ink3)),
                     if (k.silent > 0) SoftBadge(label: l10n.anSilent(k.silent), tone: Tone.neutral),
                     if (k.lost > 0) SoftBadge(label: l10n.anLost(k.lost), tone: Tone.bad),
                   ],

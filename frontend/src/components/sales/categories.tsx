@@ -74,8 +74,8 @@ function Trend({ value }: { value: number | null }) {
 function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact | undefined; href: string | null }) {
   const t = useT();
   const planned = plan?.planKg != null;
-  // План ТП из Linko (месяц без плана регионов): план есть только у части ТП, выполнение — факт этих ТП к их плану. Рядом с полным
-  // фактом категории «план 16 200 кг · 102%» читалось как ошибка — подписываем, чей это план и факт.
+  // План ТП из Linko (месяц без плана регионов): план есть только у части ТП, выполнение — факт этих ТП к их плану; чей это план —
+  // в подсказке бейджа выполнения. Строку «план … кг · доля от общего веса» под фактом пользователь попросил не показывать (28.12).
   const partial = planned && plan!.scopeFactKg != null && plan!.factKg < plan!.scopeFactKg - 0.5;
   const bar = planned ? plan!.execution : card.weightShare;
   // Доля категории в общем весе подразделения (не выполнение плана). Меньше 10% — с десятыми: иначе 0,4% выглядит как «0%».
@@ -96,14 +96,6 @@ function Card({ card, plan, href }: { card: CategoryCard; plan: CategoryPlanFact
         <div className="min-w-0">
           <div className="font-display text-[1.625rem] font-bold leading-none tracking-tight text-ink tabular-nums">
             {kg(card.factKg)} <span className="text-sm font-semibold text-ink-3">{t("кг")}</span>
-          </div>
-          <div className="mt-1.5 text-xs text-ink-3">
-            {partial
-              ? t("план ТП из Linko {kg} кг, их факт {fact} кг", { kg: kg(plan!.planKg), fact: kg(plan!.factKg) })
-              : planned
-                ? t("план {kg} кг", { kg: kg(plan!.planKg) })
-                : t("плана нет")}{" "}
-            · {t("{share} от общего веса", { share })}
           </div>
         </div>
         {planned && plan!.execution != null && (

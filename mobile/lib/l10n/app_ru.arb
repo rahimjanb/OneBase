@@ -976,14 +976,6 @@
       }
     }
   },
-  "anWeightShare": "{pct} от общего веса",
-  "@anWeightShare": {
-    "placeholders": {
-      "pct": {
-        "type": "String"
-      }
-    }
-  },
   "anSilent": "молчат {n}",
   "@anSilent": {
     "placeholders": {

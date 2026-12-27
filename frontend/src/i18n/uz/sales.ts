@@ -332,9 +332,7 @@ const dict: Dict = {
   "нет в карточках категорий — добивает их до итога": "toifa kartochkalarida yo'q — ularni jamigacha to'ldiradi",
   "Регионы-каналы («Урикзор», «Сети») и товары вне категорий в карточки не входят — они в плитке «Прочее / Сети», как в «Полевом контроле»: карточки вместе с ней дают итог.":
     "Kanal-mintaqalar («Урикзор», «Сети») va toifadan tashqari tovarlar kartochkalarga kirmaydi — ular «Boshqa / Tarmoqlar» plitkasida, «Dala nazorati»dagidek: kartochkalar u bilan birga jamini beradi.",
-  "план ТП из Linko {kg} кг, их факт {fact} кг": "Linko'dagi TP rejasi {kg} kg, ularning fakti {fact} kg",
   "Выполнение плана ТП из Linko: факт ТП с планом по категории к их плану": "Linko'dagi TP rejasining bajarilishi: toifa bo'yicha rejasi bor TPlar fakti ularning rejasiga nisbatan",
-  "{share} от общего веса": "umumiy vaznning {share}",
   "Выполнение плана категории": "Toifa rejasi bajarilishi",
   "Выполнение плана {pct}": "Reja bajarilishi {pct}",
   "Доля по весу {pct}": "Vazn ulushi {pct}",
