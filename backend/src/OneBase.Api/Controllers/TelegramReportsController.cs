@@ -90,6 +90,14 @@ public sealed class TelegramReportsController(TelegramReportService reports, Inc
     public Task<IActionResult> UpdateRecipients(ReportRecipientsBulkInput input, CancellationToken ct) =>
         Run(async () => Ok(await reports.SaveRecipientsAsync(input, CanUseSales, User.GetUserId(), ct)));
 
+    /// <summary>
+    /// «Вернуть чаты» получателям, которым отчёт никуда не уходит: тот же человек или группа у аккаунтов отправки (по привязанным чатам и
+    /// истории отправок). apply=false — только показать, что вернётся.
+    /// </summary>
+    [HttpPost("recipients/restore-chats")]
+    public Task<IActionResult> RestoreChats([FromQuery] bool apply, CancellationToken ct) =>
+        Run(async () => Ok(await reports.RestoreChatsAsync(apply, CanUseSales, User.GetUserId(), ct)));
+
     [HttpDelete("recipients/{id:guid}")]
     public Task<IActionResult> DeleteRecipient(Guid id, CancellationToken ct) =>
         Run(async () =>

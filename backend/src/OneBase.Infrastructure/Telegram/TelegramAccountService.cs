@@ -6,6 +6,7 @@ using OneBase.Application.Telegram;
 using OneBase.Domain.Audit;
 using OneBase.Domain.Telegram;
 using OneBase.Infrastructure.Persistence;
+using OneBase.Infrastructure.Telegram.Reports;
 
 namespace OneBase.Infrastructure.Telegram;
 
@@ -191,6 +192,7 @@ public sealed class TelegramAccountService(
             throw new TelegramException("У аккаунта есть рассылки — их журнал нужен. Отключите аккаунт вместо удаления.", TelegramErrorKind.Config);
         }
 
+        await KeepReportChatsAsync(id, ct);
         await SafeLogoutAsync(id, ct);
         // «Отправлять через» у получателей автоотчётов: удалённый аккаунт убирается (не осталось ни одного — основной аккаунт автоотчётов).
         foreach (var subscription in await db.TelegramReportSubscriptions.Where(s => s.AccountIds.Contains(id)).ToListAsync(ct))
@@ -201,6 +203,69 @@ public sealed class TelegramAccountService(
         db.TelegramAccounts.Remove(account);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.account.deleted", nameof(TelegramAccount), id.ToString(), new { account.Name }, ct);
+    }
+
+    public const string ReportsMainAccount = "Через этот аккаунт уходят автоотчёты — сначала выберите другой аккаунт в «Автоматические отчёты → Отправка», потом удаляйте.";
+
+    /// <summary>
+    /// Чаты аккаунта удаляются вместе с ним, а с ними — привязки получателей автоотчётов (так все получатели остаются «без чата», и отчёты
+    /// никому не уходят). Поэтому перед удалением привязка переносится на чат того же человека или группы у аккаунтов, через которые получатель
+    /// отправляет после удаления («Отправлять через» без удаляемого, иначе основной аккаунт автоотчётов); сохраняется вместе с удалением. Если
+    /// у получателя так не останется ни одного чата — удаление останавливается. Основной аккаунт автоотчётов не удаляется, пока не выбран другой.
+    /// </summary>
+    private async Task KeepReportChatsAsync(Guid id, CancellationToken ct)
+    {
+        var main = await db.TelegramReportSettings.AsNoTracking().Select(s => s.AccountId).FirstOrDefaultAsync(ct);
+        if (main == id)
+        {
+            throw new TelegramException(ReportsMainAccount, TelegramErrorKind.Config);
+        }
+
+        var links = await (from l in db.TelegramReportSubscriptionChats
+                           join c in db.TelegramChats on l.ChatId equals c.Id
+                           where c.AccountId == id
+                           select new { l.SubscriptionId, l.ChatId, c.PeerId }).ToListAsync(ct);
+        if (links.Count == 0)
+        {
+            return;
+        }
+
+        var subscriptions = links.Select(l => l.SubscriptionId).Distinct().ToArray();
+        var sendOf = (await db.TelegramReportSubscriptions.AsNoTracking().Where(s => subscriptions.Contains(s.Id)).Select(s => new { s.Id, s.AccountIds }).ToListAsync(ct))
+            .ToDictionary(s => s.Id, s => ReportAccounts.Of(s.AccountIds.Where(a => a != id).ToList(), main));
+        var accounts = sendOf.Values.SelectMany(a => a).Distinct().ToArray();
+        var peers = links.Select(l => l.PeerId).Distinct().ToArray();
+        var candidates = accounts.Length == 0 ? []
+            : await db.TelegramChats.AsNoTracking().Where(c => accounts.Contains(c.AccountId) && peers.Contains(c.PeerId)).ToListAsync(ct);
+        var all = await db.TelegramReportSubscriptionChats.Where(l => subscriptions.Contains(l.SubscriptionId)).ToListAsync(ct);
+        var gone = links.Select(l => l.ChatId).ToHashSet();
+        var moves = new List<TelegramReportSubscriptionChat>();
+        var stranded = 0;
+        foreach (var sid in subscriptions)
+        {
+            var send = sendOf.GetValueOrDefault(sid) ?? [];
+            var found = links.Where(l => l.SubscriptionId == sid)
+                .Select(l => send.SelectMany(a => candidates.Where(c => c.AccountId == a && c.PeerId == l.PeerId)).OrderByDescending(c => c.CanSend).FirstOrDefault())
+                .Where(c => c is not null).Select(c => c!.Id).Distinct().ToList();
+            if (found.Count == 0 && all.All(l => l.SubscriptionId != sid || gone.Contains(l.ChatId)))
+            {
+                stranded++;
+                continue;
+            }
+
+            moves.AddRange(found.Where(to => all.All(l => l.SubscriptionId != sid || l.ChatId != to))
+                .Select(to => new TelegramReportSubscriptionChat { SubscriptionId = sid, ChatId = to }));
+        }
+
+        if (stranded > 0)
+        {
+            throw new TelegramException(
+                $"К чатам аккаунта привязаны получатели автоотчётов: {stranded} останутся без чата — аккаунты, через которые они отправляют, этих людей и групп не видят. " +
+                "Сначала напишите им или добавьте в группы основной аккаунт автоотчётов и обновите его чаты — привязки перенесутся при удалении, — или привяжите получателям другие чаты.",
+                TelegramErrorKind.Config);
+        }
+
+        db.TelegramReportSubscriptionChats.AddRange(moves);
     }
 
     // ---------- Вход ----------

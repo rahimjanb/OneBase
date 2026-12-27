@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Send, UserPlus, Users, X } from "lucide-react";
+import { Loader2, MessageCircleOff, RotateCcw, Send, UserPlus, Users, X } from "lucide-react";
 import { Sheet } from "@/components/field/Sheet";
 import { useT } from "@/i18n/client";
 import { plural } from "@/lib/format";
@@ -23,10 +23,11 @@ import {
   regionIdsOf,
   setTimes,
   templateCodes,
+  topNoChatReason,
   type Issue,
   type RecipientFilters,
 } from "@/lib/telegram-recipients";
-import { deliveryStatus, reportsApi, type ReportOverview, type ReportRecipient, type ReportRecipientInput } from "@/lib/telegramReports";
+import { deliveryStatus, reportsApi, type ReportChatRestore, type ReportOverview, type ReportRecipient, type ReportRecipientInput } from "@/lib/telegramReports";
 import { defaultScope } from "../TelegramReportsPreview";
 import { Toast, type ToastData } from "./bits";
 import { BulkBar, BulkMenus, DisableDialog, type BulkHandlers } from "./BulkActions";
@@ -94,6 +95,7 @@ export function RecipientsTab({
   const [toast, setToast] = useState<ToastData | null>(null);
   const [disabling, setDisabling] = useState<ReportRecipient[] | null>(null);
   const [sending, setSending] = useState<ReportRecipient | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [wrap, width] = useWidth<HTMLDivElement>();
   const desktop = useDesktop();
@@ -310,6 +312,7 @@ export function RecipientsTab({
       <AttentionCard
         a={watch}
         onIssue={issue}
+        onRestore={() => setRestoring(true)}
         onEnable={(ids) =>
           void bulk(
             recipients.filter((r) => ids.includes(r.id)).map((r) => ({ id: r.id, input: enable(inputOf(r)) })),
@@ -324,6 +327,19 @@ export function RecipientsTab({
     <div ref={wrap}>
       {!data.settings.accountId && (
         <p className="mb-3 rounded-[12px] bg-warn-soft px-3 py-2 text-[13px] text-warn">{t("Сначала выберите аккаунт Telegram — «Изменить» в строке «Отправка».")}</p>
+      )}
+      {data.settings.accountId && watch.noChat.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[12px] bg-warn-soft px-3 py-2 text-[13px] text-warn">
+          <MessageCircleOff aria-hidden className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1">
+            <b>{t("Без чата: {n} — отчёты и PDF им не уходят.", { n: watch.noChat.length })}</b>
+            {topNoChatReason(watch.noChat) && <span> {t(topNoChatReason(watch.noChat) as string)}</span>}
+          </span>
+          <button type="button" onClick={() => setRestoring(true)} className="flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-110">
+            <RotateCcw aria-hidden className="size-3.5" />
+            {t("Вернуть чаты")}
+          </button>
+        </div>
       )}
       {desktop ? (
         <>
@@ -407,6 +423,15 @@ export function RecipientsTab({
       )}
       <DisableDialog open={!!disabling && disabling.length > 0} names={(disabling ?? []).map(nameOf)} onClose={() => setDisabling(null)} onConfirm={confirmDisable} />
       <SendNowSheet recipient={sending} data={data} onClose={() => setSending(null)} onDone={(text, tone) => (say(text, tone), void reload())} />
+      <RestoreChatsSheet
+        open={restoring}
+        nameOf={(id) => {
+          const r = recipients.find((x) => x.id === id);
+          return r ? nameOf(r) : "—";
+        }}
+        onClose={() => setRestoring(false)}
+        onDone={(text, tone) => (say(text, tone), void reload())}
+      />
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
@@ -473,6 +498,123 @@ function SendNowSheet({
           </li>
         ))}
       </ul>
+    </Sheet>
+  );
+}
+
+/**
+ * «Вернуть чаты» получателям без чата: сначала — что вернётся (тот же человек или группа у аккаунтов отправки, по привязанным чатам и истории
+ * отправок) и у кого не нашлось с причиной, по кнопке — привязать. Остальные привязки не трогаются.
+ */
+function RestoreChatsSheet({
+  open,
+  nameOf,
+  onClose,
+  onDone,
+}: {
+  open: boolean;
+  nameOf: (id: string) => string;
+  onClose: () => void;
+  onDone: (text: string, tone: "ok" | "bad") => void;
+}) {
+  const t = useT();
+  const [plan, setPlan] = useState<ReportChatRestore | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setPlan(null);
+    setError(null);
+    reportsApi.restoreChats(false).then(
+      (p) => alive && setPlan(p),
+      (e: Error) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+
+  const back = plan?.items.filter((i) => i.chats.length > 0) ?? [];
+  const lost = plan?.items.filter((i) => i.chats.length === 0) ?? [];
+  const apply = async () => {
+    setBusy(true);
+    try {
+      const done = await reportsApi.restoreChats(true);
+      const text = [t("Чаты возвращены: {n}.", { n: done.restored }), done.unresolved > 0 ? t("Не нашлось: {n} — привяжите вручную.", { n: done.unresolved }) : ""].filter(Boolean).join(" ");
+      onDone(text, done.restored > 0 ? "ok" : "bad");
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={t("Вернуть чаты")}
+      subtitle={t("Тот же человек или группа у аккаунтов отправки — по привязанным чатам и истории отправок")}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="h-10 rounded-[10px] border border-line px-4 text-[13px] font-semibold text-ink">
+            {t("Отмена")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || back.length === 0}
+            onClick={apply}
+            className="flex h-10 items-center gap-1.5 rounded-[10px] bg-accent px-4 text-[13px] font-semibold text-white disabled:opacity-40"
+          >
+            {busy ? <Loader2 aria-hidden className="size-4 animate-spin" /> : <RotateCcw aria-hidden className="size-4" />}
+            {t("Вернуть: {n}", { n: back.length })}
+          </button>
+        </div>
+      }
+    >
+      {error ? (
+        <p className="rounded-[10px] bg-bad-soft px-3 py-2 text-[13px] text-bad">{t(error)}</p>
+      ) : !plan ? (
+        <p className="flex items-center gap-2 py-6 text-[13px] text-ink-3">
+          <Loader2 aria-hidden className="size-4 animate-spin" />
+          {t("Ищем тех же людей и группы…")}
+        </p>
+      ) : plan.items.length === 0 ? (
+        <p className="py-4 text-[13px] text-ink-2">{t("У всех получателей отчёт уходит хотя бы в один чат — возвращать нечего.")}</p>
+      ) : (
+        <div className="space-y-4">
+          {back.length > 0 && (
+            <section>
+              <h4 className="mb-1.5 text-[12px] font-bold text-ink">{t("Вернутся чаты: {n}", { n: back.length })}</h4>
+              <ul className="space-y-1">
+                {back.map((i) => (
+                  <li key={i.id} className="flex gap-2 rounded-[10px] bg-muted px-3 py-2 text-[12px]">
+                    <span className="w-[42%] shrink-0 truncate font-semibold text-ink">{nameOf(i.id)}</span>
+                    <span className="min-w-0 flex-1 truncate text-ink-2" title={i.chats.join(", ")}>
+                      {i.chats.join(", ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {lost.length > 0 && (
+            <section>
+              <h4 className="mb-1.5 text-[12px] font-bold text-ink">{t("Не нашлось: {n} — привяжите вручную", { n: lost.length })}</h4>
+              <ul className="space-y-1">
+                {lost.map((i) => (
+                  <li key={i.id} className="rounded-[10px] bg-muted px-3 py-2 text-[12px]">
+                    <span className="block truncate font-semibold text-ink">{nameOf(i.id)}</span>
+                    {i.reason && <span className="block text-ink-4">{t(i.reason)}</span>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
     </Sheet>
   );
 }

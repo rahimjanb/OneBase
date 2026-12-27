@@ -48,6 +48,15 @@ public sealed record ReportJobInput(bool Enabled, string? Time, string? TimeZone
 public sealed record ReportChatRef(Guid Id, string Title, string Type, bool CanSend, long PeerId, string? Linked, Guid? AccountId = null,
     IReadOnlyList<Guid>? Via = null);
 
+/// <summary>
+/// «Вернуть чаты» для получателя, которому отчёт никуда не уходит: Chats — чаты тех же людей и групп у его аккаунтов отправки, которые будут
+/// (Applied — уже) привязаны; пусто — Reason, почему не нашлось.
+/// </summary>
+public sealed record ReportChatRestoreItem(Guid Id, IReadOnlyList<string> Chats, string? Reason);
+
+/// <summary>Итог «Вернуть чаты»: Applied=false — только подсчёт (что вернётся), true — привязано.</summary>
+public sealed record ReportChatRestore(bool Applied, int Restored, int Unresolved, IReadOnlyList<ReportChatRestoreItem> Items);
+
 /// <summary>Последняя отправка получателю — для строки списка.</summary>
 public sealed record ReportDeliveryBrief(string Report, string Chat, string Status, DateTimeOffset At, string? Error);
 

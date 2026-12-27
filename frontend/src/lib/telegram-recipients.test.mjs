@@ -25,6 +25,10 @@ import {
   regionIdsOf,
   reportSummary,
   scopeProblem,
+  hasChat,
+  noChatReason,
+  rowProblem,
+  topNoChatReason,
   sendAccounts,
   setTimes,
   sortRows,
@@ -125,6 +129,28 @@ test("РМ — пользователь с ролью «РМ»: регионы �
   assert.equal(isProblem(rustam), false);
 });
 
+test("«нет чата»: как при отправке (via — аккаунты отправки) и с причиной с сервера, а не просто «нет чата»", () => {
+  const chat = { id: "c1", title: "Азиз", type: "Private", canSend: true, peerId: 1, linked: null };
+  // Старый ответ без via — по самому чату.
+  assert.equal(hasChat({ chats: [chat] }), true);
+  assert.equal(hasChat({ chats: [{ ...chat, canSend: false }] }), false);
+  // Чат прежнего аккаунта, где писать нельзя, но тот же человек есть у аккаунта отправки — отчёт уходит.
+  assert.equal(hasChat({ chats: [{ ...chat, canSend: false, via: ["acc2"] }] }), true);
+  // Писать в сам чат можно, но ни один аккаунт отправки его не видит — отчёт не уходит.
+  assert.equal(hasChat({ chats: [{ ...chat, via: [] }] }), false);
+  // Причина видна в строке: чаты удалены вместе с аккаунтом; у выключенного и у того, кому уходит, — нет.
+  const gone = "Привязанные чаты удалены вместе с аккаунтом Telegram — «Вернуть чаты» найдёт тех же людей и группы по истории отправок, или привяжите чат заново.";
+  const lost = { enabled: true, problem: gone, chats: [] };
+  assert.equal(noChatReason(lost), gone);
+  assert.equal(rowProblem(lost), gone);
+  assert.equal(noChatReason({ ...lost, enabled: false }), null);
+  assert.equal(noChatReason({ ...lost, chats: [chat] }), null);
+  assert.equal(rowProblem({ ...lost, chats: [chat] }), gone); // с чатом — причина «области» как раньше
+  const blocked = { enabled: true, problem: "Не уйдёт в: Азиз — чата больше нет в диалогах аккаунта", chats: [{ ...chat, canSend: false }] };
+  assert.equal(topNoChatReason([lost, blocked, { ...lost }, { enabled: true, problem: null, chats: [chat] }]), gone);
+  assert.equal(topNoChatReason([]), null);
+});
+
 test("поиск, роль, регионы, отчёт и запуск, статус, проблемы, последняя отправка", () => {
   const pick = (f) => all.filter((x) => matches(x, { ...NO_FILTERS, ...f }, ctx)).map((x) => x.id);
   assert.deepEqual(pick({ q: "навои шахзод" }), ["sv1", "tp1", "tp2", "tp3"]);
@@ -172,7 +198,10 @@ test("матрица 1–9 и 11 (10 убран), сводка «N из M · K �
   assert.deepEqual(m.find((c) => c.n === 3).slots.map((s) => s.code), ["no-orders.midday", "no-orders.reminder", "no-orders.evening"]);
   assert.deepEqual(matrix(ilhom, jobs).find((c) => c.n === 7).slots, []); // «Поле боя» РМ не положено
   assert.deepEqual(reportSummary(shahzod.reports, "sv", jobs), { on: 2, of: 6, perDay: 2 }); // отчёт 11 — всем ролям
-  assert.deepEqual(templateCodes("role", jobs, "sv"), ["daily.morning", "daily.midday", "daily.evening", "no-orders.midday", "no-orders.evening", "weekly.saturday", "battle.evening"]);
+  // Еженедельный PDF (с карточками ТП) — в шаблоне роли; понедельничные итоги недели (повтор субботних) — нет.
+  assert.deepEqual(templateCodes("role", jobs, "sv"), [
+    "daily.morning", "daily.midday", "daily.evening", "no-orders.midday", "no-orders.evening", "weekly.saturday", "battle.evening", "weekly-pdf.monday",
+  ]);
   assert.ok(templateCodes("role", jobs, "tp").includes("no-orders.reminder")); // напоминание 17:00 — только ТП
   assert.ok(!templateCodes("role", jobs, "rm").includes("no-orders.reminder"));
   assert.deepEqual(templateCodes("evening", jobs, "tp"), ["daily.evening", "battle.evening"]); // карточки категорий — только явно

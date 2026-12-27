@@ -102,6 +102,11 @@ export type ReportChatRef = {
 
 export type DeliveryStatus = "pending" | "sending" | "sent" | "failed" | "skipped" | "unknown";
 
+/** «Вернуть чаты»: получатель без чата — какие чаты ему вернутся (chats) или почему не нашлось (reason). */
+export type ReportChatRestoreItem = { id: string; chats: string[]; reason: string | null };
+/** applied=false — только подсчёт (что вернётся), true — привязано. */
+export type ReportChatRestore = { applied: boolean; restored: number; unresolved: number; items: ReportChatRestoreItem[] };
+
 export type ReportDeliveryBrief = { report: string; chat: string; status: DeliveryStatus; at: string; error: string | null };
 
 /** Привязка Telegram получателя: linked — подтверждена кодом в OneBase, chat — есть личный чат, group — только группы, blocked — писать нельзя. */
@@ -603,6 +608,8 @@ export const reportsApi = {
   saveRecipients: (items: { id: string; input: ReportRecipientInput }[]) =>
     bff<ReportRecipient[]>(`${base}/recipients`, { method: "PUT", body: json({ items }) }),
   deleteRecipient: (id: string) => bff<void>(`${base}/recipients/${id}`, { method: "DELETE" }),
+  /** «Вернуть чаты» получателям без чата — тот же человек или группа у аккаунтов отправки; apply=false — только показать. */
+  restoreChats: (apply: boolean) => bff<ReportChatRestore>(`${base}/recipients/restore-chats?apply=${apply}`, { method: "POST" }),
   /** Отправить сейчас во все чаты получателя (реальные данные). */
   send: (id: string, job: string, force: boolean) => sendOnce<ReportSendResult[]>(`recipients/${id}/send`, { job, force }),
   preview: (input: ReportPreviewInput) => bff<ReportPreview>(`${base}/preview`, { method: "POST", body: json(input) }),

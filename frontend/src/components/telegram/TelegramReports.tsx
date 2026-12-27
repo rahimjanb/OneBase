@@ -569,7 +569,12 @@ function JobRow({ job, onSaved }: { job: ReportJob; onSaved: (job: ReportJob) =>
               {job.roles.map((r) => (
                 <RoleChip key={r} role={r} />
               ))}
-              <span className="ml-1 text-xs text-ink-3">{t("получателей: {n}", { n: job.recipients })}</span>
+              {job.enabled && job.recipients === 0 ? (
+                // Включён, но никому не отмечен — по расписанию никуда не уйдёт (так незаметно молчал еженедельный PDF).
+                <span className="ml-1 text-xs font-medium text-warn">{t("никому не отмечен — не уйдёт")}</span>
+              ) : (
+                <span className="ml-1 text-xs text-ink-3">{t("получателей: {n}", { n: job.recipients })}</span>
+              )}
             </div>
           </div>
         </div>

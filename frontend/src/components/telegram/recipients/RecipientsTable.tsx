@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, Ellipsis, Eye, MapPin, MessageCircleOff, MessageCirclePlus, Pencil, PowerOff, Send, Trash2, TriangleAlert, UserRoundX } from "lucide-react";
 import { useT } from "@/i18n/client";
-import { REPORTS, hasChat, matrix, nameOf, scopeProblem, type Group } from "@/lib/telegram-recipients";
+import { REPORTS, hasChat, matrix, nameOf, rowProblem, type Group } from "@/lib/telegram-recipients";
 import type { ReportJob, ReportRecipient } from "@/lib/telegramReports";
 import { Avatar, Dropdown, LastSendView, ReportSquares, RolePill, Toggle } from "./bits";
 
@@ -110,7 +110,7 @@ function RowMenu({ r, onAction }: { r: ReportRecipient; onAction: (r: ReportReci
 /** Подпись под именем: «Навои · СВ Шахзод К.», «Навои · команда 7 ТП», «Навои, Бухара, Самарканд» (РМ — регионы из профиля или направления). */
 export function subtitleOf(r: ReportRecipient, regionNames: string[], t: (s: string, v?: Record<string, string | number>) => string) {
   // РМ-пользователь без регионов: причину («больше не РМ», «нет ТП») показывает строка ниже — подпись её не повторяет.
-  if (r.role === "rm" && r.userId) return regionNames.length ? regionNames.join(", ") : scopeProblem(r) ? "—" : t("Нет регионов с ТП в профиле");
+  if (r.role === "rm" && r.userId) return regionNames.length ? regionNames.join(", ") : rowProblem(r) ? "—" : t("Нет регионов с ТП в профиле");
   if (r.role === "rm") return !r.directionId || regionNames.length === 0 ? t("Вся страна") : regionNames.join(", ");
   if (r.role === "sv") return `${r.region ?? r.scope} · ${t("команда {n} ТП", { n: r.agents })}`;
   return `${r.region ?? "—"} · ${r.supervisor ? `${t("СВ")} ${shortName(r.supervisor)}` : t("без СВ")}`;
@@ -132,7 +132,7 @@ export function ChatCell({ r, onBind, narrow }: { r: ReportRecipient; onBind: ()
           e.stopPropagation();
           onBind();
         }}
-        title={r.chats.length ? t("В чаты получателя писать нельзя — привяжите другой") : t("Привязать чат")}
+        title={r.problem ? t(r.problem) : r.chats.length ? t("В чаты получателя писать нельзя — привяжите другой") : t("Привязать чат")}
         className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-md bg-warn-soft px-2 text-[11px] font-bold text-warn hover:brightness-110"
       >
         <MessageCircleOff aria-hidden className="size-3.5" />
@@ -298,9 +298,9 @@ export function RecipientsTable({
                               <RolePill role={r.role} />
                             </span>
                             <span className="block truncate text-[11px] text-ink-4">{subtitleOf(r, regionNamesOf(r), t)}</span>
-                            {scopeProblem(r) && (
-                              <span className="block truncate text-[11px] font-semibold text-warn" title={t(scopeProblem(r) as string)}>
-                                {t(scopeProblem(r) as string)}
+                            {rowProblem(r) && (
+                              <span className="block truncate text-[11px] font-semibold text-warn" title={t(rowProblem(r) as string)}>
+                                {t(rowProblem(r) as string)}
                               </span>
                             )}
                           </span>

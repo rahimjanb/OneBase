@@ -40,7 +40,9 @@ public static class TelegramChatSync
             chat.SyncedAt = now;
         }
 
-        foreach (var gone in existing.Values.Where(c => !seen.Contains(c.PeerId)))
+        // Пустой список диалогов у аккаунта, где чаты были, — сбой ответа Telegram, а не «все чаты пропали»: пометка «писать нельзя» всем чатам
+        // разом оставила бы всех получателей автоотчётов «без чата». Пропавшие помечаются, только когда диалоги пришли.
+        foreach (var gone in existing.Values.Where(c => seen.Count > 0 && !seen.Contains(c.PeerId)))
         {
             gone.CanSend = false;
             gone.CannotSendReason = "чата больше нет в диалогах аккаунта";

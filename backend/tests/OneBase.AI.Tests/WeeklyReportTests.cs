@@ -474,6 +474,24 @@ public class WeeklyReportDbTests(DataManagerDb fixture) : IClassFixture<DataMana
             Assert.Equal(ropGoals.Agents.Single(x => x.AgentId == First).SalesKg, ropGoals.SalesKg);
             await db.SalesRegionPlans.Where(x => x.RegionId == fixture.KhorazmId && x.Year == 2026 && x.Month == 11).ExecuteDeleteAsync();
             scope.ServiceProvider.GetRequiredService<SalesCacheSignal>().Invalidate();
+
+            // В весовой «Тотал» Linko у второго введена сумма (148,8 млн «кг», как у ТП Ташкента в декабре), рядом — настоящий «Тотал» в сумах:
+            // карточка не показывает «0% — 8 из 148 769 238 кг», «% плана» и цель недели — из «Тотал (сумма)», строки весового «Тотал» в KPI нет.
+            db.SalesStaffPlans.AddRange(
+                new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = Second, IndicatorId = 5, IndicatorName = "Октябрь Тотал Вес 0", PlanType = StaffPlanTypes.SalesWeight, PlanAmount = 148_769_238, FactAmount = 8, LoadedAt = DateTimeOffset.UtcNow },
+                new SalesStaffPlan { Year = 2026, Month = 10, LinkoUserId = Second, IndicatorId = 6, IndicatorName = "Октябрь Тотал Сумма", PlanType = StaffPlanTypes.SalesSum, PlanAmount = 10_000_000, FactAmount = 4_700_000, LoadedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+            scope.ServiceProvider.GetRequiredService<SalesCacheSignal>().Invalidate();
+            var sumInWeight = await fixture.Services.CreateScope().ServiceProvider.GetRequiredService<WeeklyReportBuilder>()
+                .BuildAsync(new ReportScope(TelegramReportRoles.Tp, AgentId: Second), new DateOnly(2026, 10, 29), money: true, CancellationToken.None);
+            var secondCard = Assert.Single(sumInWeight.EmployeeMetrics);
+            Assert.Equal((10_000_000m, 4_700_000m, "сум", 0.47m), (secondCard.LinkoPlan, secondCard.LinkoFact, secondCard.LinkoUnit, secondCard.Execution));
+            Assert.DoesNotContain(Assert.Single(sumInWeight.KpiMetrics.People).Cells, c => c.Unit == "кг" && c.Plan >= 100_000);
+            var secondGoal = Assert.Single(sumInWeight.WeeklyGoals.Agents);
+            Assert.Null(secondGoal.SalesKg);
+            Assert.Equal(WeeklyReportMath.SalesGoal(10_000_000m, sumInWeight.Calendar.MonthWorkDays, sumInWeight.WeeklyGoals.WeekWorkDays), secondGoal.SalesSum);
+            await db.SalesStaffPlans.Where(x => x.LinkoUserId == Second).ExecuteDeleteAsync();
+            scope.ServiceProvider.GetRequiredService<SalesCacheSignal>().Invalidate();
         }
 
         // Воскресенье 1 ноября (есть продажа этого дня): неделя — прошедшая 26–31.10, месяц — октябрь, а не ноябрь с одним днём.

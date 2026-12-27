@@ -45,7 +45,16 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
     {
         await PrepareDailyPlansAsync(ct);
         await CloseIncentiveDayAsync(ct);
-        await EnqueueDueAsync(ct);
+        try
+        {
+            await EnqueueDueAsync(ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // Постановка в очередь не удалась (база, данные запуска) — уже поставленное всё равно уходит, итоги запусков подводятся.
+            logger.LogWarning(ex, "Автоотчёты: наступившие запуски не поставлены в очередь — следующий круг");
+        }
+
         var sent = await SendPendingAsync(ct);
         await FinishRunsAsync(ct);
         return sent;
@@ -135,73 +144,82 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
         var refreshed = false;
         foreach (var job in jobs)
         {
-            if (ReportCatalog.Find(job.Code) is not { } info)
+            try
             {
-                continue;
-            }
-
-            if (ReportSchedules.Missed(job, now) is { } missed && !await db.TelegramReportRuns.AnyAsync(r => r.Job == job.Code && r.Period == missed.Period, ct))
-            {
-                await CreateRunAsync(db, new TelegramReportRun
+                if (ReportCatalog.Find(job.Code) is not { } info)
                 {
-                    Job = job.Code, Period = missed.Period, ScheduledAt = missed.At, StartedAt = now, FinishedAt = now, Status = "skipped",
-                    Error = $"Сервер не работал в {ReportSchedules.Local(missed.At, job.TimeZone):dd.MM HH:mm}: отчёт старше {job.CatchUpMinutes} мин не отправлен.",
-                }, ct);
-            }
+                    continue;
+                }
 
-            if (ReportSchedules.Due(job, now) is not { } slot)
-            {
-                continue;
-            }
-
-            var run = await db.TelegramReportRuns.FirstOrDefaultAsync(r => r.Job == job.Code && r.Period == slot.Period, ct);
-            if (run is { Status: "skipped" })
-            {
-                continue; // запуск пропущен после простоя — не отправляется
-            }
-
-            if (settings?.AccountId is not { } account)
-            {
-                if (run is null)
+                if (ReportSchedules.Missed(job, now) is { } missed && !await db.TelegramReportRuns.AnyAsync(r => r.Job == job.Code && r.Period == missed.Period, ct))
                 {
                     await CreateRunAsync(db, new TelegramReportRun
                     {
-                        Job = job.Code, Period = slot.Period, ScheduledAt = slot.At, StartedAt = now, FinishedAt = now, Status = "failed",
-                        Error = "Не выбран аккаунт Telegram автоотчётов — «Автоматические отчёты → Расписание».",
+                        Job = job.Code, Period = missed.Period, ScheduledAt = missed.At, StartedAt = now, FinishedAt = now, Status = "skipped",
+                        Error = $"Сервер не работал в {ReportSchedules.Local(missed.At, job.TimeZone):dd.MM HH:mm}: отчёт старше {job.CatchUpMinutes} мин не отправлен.",
                     }, ct);
                 }
 
-                continue;
-            }
-
-            if (run is null)
-            {
-                if (settings.RefreshBeforeSend && !refreshed)
+                if (ReportSchedules.Due(job, now) is not { } slot)
                 {
-                    await RefreshAsync(sp, ct);
-                    refreshed = true;
+                    continue;
                 }
 
-                run = await CreateRunAsync(db, new TelegramReportRun { Job = job.Code, Period = slot.Period, ScheduledAt = slot.At, StartedAt = now }, ct);
+                var run = await db.TelegramReportRuns.FirstOrDefaultAsync(r => r.Job == job.Code && r.Period == slot.Period, ct);
+                if (run is { Status: "skipped" })
+                {
+                    continue; // запуск пропущен после простоя — не отправляется
+                }
+
+                if (settings?.AccountId is not { } account)
+                {
+                    if (run is null)
+                    {
+                        await CreateRunAsync(db, new TelegramReportRun
+                        {
+                            Job = job.Code, Period = slot.Period, ScheduledAt = slot.At, StartedAt = now, FinishedAt = now, Status = "failed",
+                            Error = "Не выбран аккаунт Telegram автоотчётов — «Автоматические отчёты → Расписание».",
+                        }, ct);
+                    }
+
+                    continue;
+                }
+
                 if (run is null)
                 {
-                    continue; // запуск начал другой экземпляр службы
+                    if (settings.RefreshBeforeSend && !refreshed)
+                    {
+                        await RefreshAsync(sp, ct);
+                        refreshed = true;
+                    }
+
+                    run = await CreateRunAsync(db, new TelegramReportRun { Job = job.Code, Period = slot.Period, ScheduledAt = slot.At, StartedAt = now }, ct);
+                    if (run is null)
+                    {
+                        continue; // запуск начал другой экземпляр службы
+                    }
+
+                    run.DataAsOf = await db.LinkoSyncStates.AsNoTracking().Where(s => s.Entity == "orders").Select(s => s.LastSuccessAt).FirstOrDefaultAsync(ct);
+                    await db.SaveChangesAsync(ct);
                 }
 
-                run.DataAsOf = await db.LinkoSyncStates.AsNoTracking().Where(s => s.Entity == "orders").Select(s => s.LastSuccessAt).FirstOrDefaultAsync(ct);
-                await db.SaveChangesAsync(ct);
-            }
+                var queued = await EnqueueRunAsync(db, run, info, account, ct);
+                if (queued > 0 && run.Status != "running")
+                {
+                    // Получатель добавлен, пока не прошло время догона: запуск снова идёт.
+                    run.Status = "running";
+                    run.FinishedAt = null;
+                    await db.SaveChangesAsync(ct);
+                }
 
-            var queued = await EnqueueRunAsync(db, run, info, account, ct);
-            if (queued > 0 && run.Status != "running")
+                added += queued;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Получатель добавлен, пока не прошло время догона: запуск снова идёт.
-                run.Status = "running";
-                run.FinishedAt = null;
-                await db.SaveChangesAsync(ct);
+                // Сбой одного запуска (данные, база) не мешает остальным: в журнал, следующий круг попробует снова.
+                logger.LogWarning(ex, "Автоотчёт {Job}: запуск не поставлен в очередь — следующий круг", job.Code);
+                db.ChangeTracker.Clear();
             }
-
-            added += queued;
         }
 
         return added;
@@ -363,7 +381,20 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
             }
 
             tried.Add(delivery.Id);
-            var result = await ProcessAsync(sp, delivery, ct);
+            ReportSendResult result;
+            try
+            {
+                result = await ProcessAsync(sp, delivery, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // Сбой до отправки (проверки получателя, аккаунта, чата) раньше обрывал круг, а строка оставалась первой в очереди — за ней не
+                // уходило ничего. Теперь строка — «ошибка» с причиной, очередь идёт дальше.
+                logger.LogError(ex, "Автоотчёт {Delivery}: строка отправки не обработана", delivery.Id);
+                await FailQuietlyAsync(delivery.Id, ct);
+                continue;
+            }
+
             if (result.Status == TelegramReportSender.Sent)
             {
                 sent++;
@@ -372,6 +403,23 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
         }
 
         return sent;
+    }
+
+    /// <summary>Строка, на которой упала обработка, — «ошибка» (в своей области: прежний контекст мог остаться в сломанном состоянии).</summary>
+    private async Task FailQuietlyAsync(Guid id, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
+            await db.TelegramReportDeliveries.Where(d => d.Id == id && (d.Status == TelegramReportSender.Pending || d.Status == TelegramReportSender.Sending))
+                .ExecuteUpdateAsync(u => u.SetProperty(d => d.Status, TelegramReportSender.Failed).SetProperty(d => d.NextAttemptAt, (DateTimeOffset?)null)
+                    .SetProperty(d => d.Error, "Внутренняя ошибка OneBase при подготовке отправки — подробности в журнале сервера; «Повторить» в «Истории»."), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Автоотчёт {Delivery}: статус «ошибка» не записан", id);
+        }
     }
 
     /// <summary>
@@ -450,12 +498,28 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
         return await sender.AttemptAsync(delivery, chat, token => sender.BuildAsync(job, scope, period, null, recipient?.Language, token, categories), retry: true, ct);
     }
 
-    /// <summary>Запуски, у которых не осталось отправок в очереди: итог (done / partial) и счётчики.</summary>
+    /// <summary>Итог запуска без отправок: ни у одного включённого получателя его роли запуск не отмечен.</summary>
+    public const string NoSubscribers =
+        "Ни у одного включённого получателя этот отчёт не отмечен — отметьте его в «Получателях» (выбрать получателей → «Включить отчёт»).";
+
+    /// <summary>Итог запуска без отправок: получатели с отчётом есть, но их чатов не видит ни один аккаунт отправки.</summary>
+    public const string NoVisibleChat =
+        "Получатели с этим отчётом есть, но их чаты не видит аккаунт отправки — проверьте чаты и «Отправлять через» у получателей.";
+
+    /// <summary>Почему запуск никому не ушёл: отчёт никому не отмечен или чаты отмеченных не видит аккаунт отправки.</summary>
+    public static string NoTargets(string job, IEnumerable<(string Role, IReadOnlyList<string> Reports)> enabledRecipients) =>
+        ReportCatalog.Find(job) is { } info && enabledRecipients.Any(r => info.Roles.Contains(r.Role) && r.Reports.Contains(job)) ? NoVisibleChat : NoSubscribers;
+
+    /// <summary>
+    /// Запуски, у которых не осталось отправок в очереди: итог (done / partial) и счётчики; без отправок — причина (никому не отмечен или чаты
+    /// не видны аккаунту), а не общее «нет получателей».
+    /// </summary>
     public async Task FinishRunsAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
         var now = clock.GetUtcNow();
+        List<(string Role, IReadOnlyList<string> Reports)>? recipients = null;
         foreach (var run in await db.TelegramReportRuns.Where(r => r.Status == "running").ToListAsync(ct))
         {
             var statuses = await db.TelegramReportDeliveries.AsNoTracking().Where(d => d.RunId == run.Id).Select(d => d.Status).ToListAsync(ct);
@@ -470,7 +534,16 @@ public sealed class TelegramReportRunner(IServiceScopeFactory scopes, TimeProvid
 
             run.Status = run.Failed > 0 ? "partial" : "done";
             run.FinishedAt = now;
-            run.Error = run.Planned == 0 ? "Нет получателей с этим отчётом." : null;
+            if (run.Planned == 0)
+            {
+                recipients ??= (await db.TelegramReportSubscriptions.AsNoTracking().Where(x => x.Enabled).Select(x => new { x.Role, x.Reports }).ToListAsync(ct))
+                    .Select(x => (x.Role, ReportCatalog.Parse(x.Reports))).ToList();
+                run.Error = NoTargets(run.Job, recipients);
+            }
+            else
+            {
+                run.Error = null;
+            }
         }
 
         await db.SaveChangesAsync(ct);

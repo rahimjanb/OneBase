@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Lightbulb, MapPin, MessageCircle, MessageCircleOff, X } from "lucide-react";
 import { useT } from "@/i18n/client";
-import { hasChat, matrix, nameOf, scopeProblem, type Group } from "@/lib/telegram-recipients";
+import { hasChat, matrix, nameOf, rowProblem, type Group } from "@/lib/telegram-recipients";
 import type { ReportJob, ReportRecipient } from "@/lib/telegramReports";
 import { Avatar, LastSendView, ReportSquares, RolePill, Toggle } from "./bits";
 import { subtitleOf, type RowAction } from "./RecipientsTable";
@@ -103,9 +103,9 @@ function Card({
             <RolePill role={r.role} />
           </span>
           <span className="block truncate text-[11px] text-ink-4">{subtitleOf(r, regionNames, t)}</span>
-          {scopeProblem(r) && (
-            <span className="block truncate text-[11px] font-semibold text-warn" title={t(scopeProblem(r) as string)}>
-              {t(scopeProblem(r) as string)}
+          {rowProblem(r) && (
+            <span className="block truncate text-[11px] font-semibold text-warn" title={t(rowProblem(r) as string)}>
+              {t(rowProblem(r) as string)}
             </span>
           )}
         </span>

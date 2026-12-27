@@ -224,6 +224,7 @@ const telegramReports: Dict = {
   // Расписание
   "Включить автоматическую отправку": "Avtomatik yuborishni yoqish",
   "получателей: {n}": "qabul qiluvchilar: {n}",
+  "никому не отмечен — не уйдёт": "hech kimda belgilanmagan — yuborilmaydi",
   "Часовой пояс": "Vaqt mintaqasi",
   "Сколько минут после времени запуска отчёт ещё отправляется, если сервер был выключен":
     "Server o'chirilgan bo'lsa, ishga tushish vaqtidan keyin necha daqiqa davomida hisobot hali yuboriladi",
@@ -450,6 +451,12 @@ const telegramReports: Dict = {
   "Область отчёта не определена.": "Hisobot hududi aniqlanmagan.",
   "Аккаунт Telegram автоотчётов не подключён — «Настройки → Telegram → Подключение».": "Avtomatik hisobotlar Telegram akkaunti ulanmagan — «Sozlamalar → Telegram → Ulanish».",
   "Нет получателей с этим отчётом.": "Bu hisobotli qabul qiluvchilar yo'q.",
+  "Ни у одного включённого получателя этот отчёт не отмечен — отметьте его в «Получателях» (выбрать получателей → «Включить отчёт»).":
+    "Bu hisobot birorta yoqilgan qabul qiluvchida belgilanmagan — uni «Qabul qiluvchilar»da belgilang (qabul qiluvchilarni tanlang → «Hisobotni yoqish»).",
+  "Получатели с этим отчётом есть, но их чаты не видит аккаунт отправки — проверьте чаты и «Отправлять через» у получателей.":
+    "Bu hisobotli qabul qiluvchilar bor, lekin ularning chatlarini yuboruvchi akkaunt ko'rmaydi — qabul qiluvchilarning chatlari va «Qaysi akkauntdan yuborish»ni tekshiring.",
+  "Внутренняя ошибка OneBase при подготовке отправки — подробности в журнале сервера; «Повторить» в «Истории».":
+    "Yuborishni tayyorlashda OneBase ichki xatosi — tafsilotlar server jurnalida; «Tarix»da «Takrorlash».",
   "Направление РМ не найдено в оргструктуре продаж.": "RM yo'nalishi savdo tashkiliy tuzilmasida topilmadi.",
   "У направления нет регионов с ТП в данных продаж за этот месяц.": "Yo'nalishda bu oydagi savdo ma'lumotlarida TP li hududlar yo'q.",
   "ТП нет в командах регионов за этот месяц (нет продаж, плана и профиля).": "TP bu oyda hudud jamoalarida yo'q (savdo, reja va profil yo'q).",
@@ -563,6 +570,10 @@ const telegramReports: Dict = {
   "Личная карточка ТП: итоги недели и цели на неделю — 2 страницы, только его цифры": "TP shaxsiy kartochkasi: hafta yakunlari va hafta maqsadlari — 2 sahifa, faqat uning raqamlari",
   "следующая: {time}": "keyingisi: {time}",
   "выключена — включите на вкладке «Расписание»": "o'chirilgan — «Jadval» yorlig'ida yoqing",
+  "Получатели с отмеченным PDF": "PDF belgilangan qabul qiluvchilar",
+  "отмечен у {n}": "{n} tasida belgilangan",
+  "ни у кого не отмечен — PDF и карточки ТП не уйдут: «Получатели» → выбрать → «Включить отчёт» → 8":
+    "hech kimda belgilanmagan — PDF va TP kartochkalari yuborilmaydi: «Qabul qiluvchilar» → tanlang → «Hisobotni yoqish» → 8",
   "Отправка по расписанию": "Jadval bo'yicha yuborish",
   "PDF за последнюю полную неделю пн–сб; предпросмотр, формулы и тест — на вкладке «Отчёты PDF».": "Oxirgi to'liq hafta (du–sha) uchun PDF; oldindan ko'rish, formulalar va sinov — «PDF hisobotlar» yorlig'ida.",
   "PDF сформирован заново: {list}. Отправки не было.": "PDF qaytadan tuzildi: {list}. Yuborilmadi.",
@@ -729,6 +740,27 @@ const telegramReports: Dict = {
   "Цель стоек, если на складе 0": "Omborda 0 bo‘lsa, stendlar maqsadi",
   "первая ступень не меньше цели (как в Excel)": "maqsaddan kam bo‘lmagan birinchi pog‘ona (Excel kabi)",
   "самый дешёвый набор не меньше цели": "maqsaddan kam bo‘lmagan eng arzon to‘plam",
+  // «Нет чата»: причина и «Вернуть чаты» (27.12)
+  "Привязанные чаты удалены вместе с аккаунтом Telegram — «Вернуть чаты» найдёт тех же людей и группы по истории отправок, или привяжите чат заново.":
+    "Bog'langan chatlar Telegram akkaunti bilan birga o'chirilgan — «Chatlarni qaytarish» yuborishlar tarixi bo'yicha o'sha odamlar va guruhlarni topadi yoki chatni qayta bog'lang.",
+  "Отчёты ему ещё не уходили — по истории не найти, куда; привяжите чат вручную.": "Unga hali hisobot yuborilmagan — tarix bo'yicha qayerga ekanini topib bo'lmaydi; chatni qo'lda bog'lang.",
+  "Аккаунты отправки не видят этих людей и группы — напишите человеку или добавьте аккаунт в группу с аккаунта продаж и обновите чаты.":
+    "Yuborish akkauntlari bu odamlar va guruhlarni ko'rmaydi — savdo akkauntidan odamga yozing yoki akkauntni guruhga qo'shing va chatlarni yangilang.",
+  "Через этот аккаунт уходят автоотчёты — сначала выберите другой аккаунт в «Автоматические отчёты → Отправка», потом удаляйте.":
+    "Bu akkaunt orqali avtohisobotlar yuboriladi — avval «Avtomatik hisobotlar → Yuborish»da boshqa akkauntni tanlang, keyin o'chiring.",
+  "Вернуть чаты": "Chatlarni qaytarish",
+  "Показать": "Ko'rsatish",
+  "Отмена": "Bekor qilish",
+  "Без чата: {n} — отчёты и PDF им не уходят.": "Chatsiz: {n} — ularga hisobotlar va PDF yuborilmaydi.",
+  "Чаты возвращены: {n}.": "Chatlar qaytarildi: {n}.",
+  "Не нашлось: {n} — привяжите вручную.": "Topilmadi: {n} — qo'lda bog'lang.",
+  "Не нашлось: {n} — привяжите вручную": "Topilmadi: {n} — qo'lda bog'lang",
+  "Тот же человек или группа у аккаунтов отправки — по привязанным чатам и истории отправок":
+    "Yuborish akkauntlaridagi o'sha odam yoki guruh — bog'langan chatlar va yuborishlar tarixi bo'yicha",
+  "Вернуть: {n}": "Qaytarish: {n}",
+  "Ищем тех же людей и группы…": "O'sha odamlar va guruhlarni qidiryapmiz…",
+  "У всех получателей отчёт уходит хотя бы в один чат — возвращать нечего.": "Barcha qabul qiluvchilarga hisobot kamida bitta chatga yuboriladi — qaytaradigan narsa yo'q.",
+  "Вернутся чаты: {n}": "Chatlar qaytariladi: {n}",
 };
 
 export default telegramReports;

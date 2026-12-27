@@ -257,7 +257,7 @@ public sealed class TelegramReportService(
     {
         if (chats.Count == 0)
         {
-            return "Нет чатов: чаты удалены из диалогов аккаунта — добавьте другие.";
+            return NoChatsLeft;
         }
 
         if (accounts.Count == 0)
@@ -279,6 +279,112 @@ public sealed class TelegramReportService(
         return blocked.Count == 0
             ? null
             : $"Не уйдёт в: {string.Join(", ", blocked.Select(t => t.Chat!.Title).Distinct())} — {TelegramReportSender.ChatProblem(blocked[0].Chat, blocked[0].Account)}";
+    }
+
+    /// <summary>
+    /// Привязки «получатель — чат» удаляются только вместе с чатом, а чат — только вместе с аккаунтом Telegram: получатель без единого чата —
+    /// это удалённый аккаунт (сохранить получателя без чата нельзя).
+    /// </summary>
+    public const string NoChatsLeft = "Привязанные чаты удалены вместе с аккаунтом Telegram — «Вернуть чаты» найдёт тех же людей и группы по истории отправок, или привяжите чат заново.";
+
+    public const string RestoreNoHistory = "Отчёты ему ещё не уходили — по истории не найти, куда; привяжите чат вручную.";
+    public const string RestoreNoAccount = "Не выбран аккаунт Telegram автоотчётов.";
+    public const string RestoreUnseen = "Аккаунты отправки не видят этих людей и группы — напишите человеку или добавьте аккаунт в группу с аккаунта продаж и обновите чаты.";
+    public const string RestoreBlocked = "Напишите человеку с аккаунта продаж или верните аккаунт в группу и обновите чаты.";
+
+    /// <summary>
+    /// «Вернуть чаты»: получателям, которым отчёт сейчас никуда не уходит (чаты удалены вместе с аккаунтом Telegram или в них больше нельзя
+    /// писать), — чаты тех же людей и групп (тот же PeerId) у их аккаунтов отправки. Кто это — из ещё привязанных чатов и из истории отправок
+    /// получателя с его последнего сохранения (туда уходили его отчёты; нет ни одной — последний день отправок). Привязывается только чат, куда
+    /// аккаунт может писать; остальные привязки не трогаются. apply=false — только показать, что вернётся.
+    /// </summary>
+    public async Task<ReportChatRestore> RestoreChatsAsync(bool apply, bool canUseSales, Guid userId, CancellationToken ct)
+    {
+        if (!canUseSales)
+        {
+            throw new ReportForbiddenException(NoSales);
+        }
+
+        var main = (await SettingsAsync(ct)).AccountId;
+        var sales = (await SalesAccountsAsync(ct)).Select(a => a.Id).ToHashSet();
+        var rows = await db.TelegramReportSubscriptions.Include(s => s.Chats).OrderBy(s => s.Role).ThenBy(s => s.CreatedAt).ToListAsync(ct);
+        var boundIds = rows.SelectMany(r => r.Chats.Select(c => c.ChatId)).Distinct().ToArray();
+        var bound = await db.TelegramChats.AsNoTracking().Where(c => boundIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
+        var accounts = rows.SelectMany(r => ReportAccounts.Of(r, main)).Where(sales.Contains).Distinct().ToArray();
+        var chats = accounts.Length == 0 ? [] : await db.TelegramChats.AsNoTracking().Where(c => accounts.Contains(c.AccountId)).ToListAsync(ct);
+        var byKey = chats.ToDictionary(c => (c.AccountId, c.PeerId));
+        var ids = rows.Select(r => r.Id).ToArray();
+        var history = (await db.TelegramReportDeliveries.AsNoTracking()
+                .Where(d => d.SubscriptionId != null && ids.Contains(d.SubscriptionId.Value) && d.PeerId != null)
+                .Select(d => new { Subscription = d.SubscriptionId!.Value, Peer = d.PeerId!.Value, d.Period, d.CreatedAt })
+                .ToListAsync(ct))
+            .ToLookup(d => d.Subscription);
+
+        var items = new List<ReportChatRestoreItem>();
+        var restored = 0;
+        foreach (var s in rows)
+        {
+            var send = ReportAccounts.Of(s, main).Where(sales.Contains).ToList();
+            var own = s.Chats.Select(c => bound.GetValueOrDefault(c.ChatId)).Where(c => c is not null).Select(c => c!).ToList();
+            TelegramChat? Sendable(long peer) => send.Select(a => byKey.GetValueOrDefault((a, peer))).FirstOrDefault(c => c is { CanSend: true });
+            if (own.Any(c => Sendable(c.PeerId) is not null))
+            {
+                continue; // уходит хотя бы в один чат — не трогаем
+            }
+
+            if (send.Count == 0)
+            {
+                items.Add(new ReportChatRestoreItem(s.Id, [], RestoreNoAccount));
+                continue;
+            }
+
+            var since = s.UpdatedAt ?? s.CreatedAt;
+            var past = history[s.Id].ToList();
+            var recent = past.Where(d => d.CreatedAt >= since).ToList();
+            if (recent.Count == 0 && past.Count > 0)
+            {
+                var lastDay = past.Max(d => d.Period);
+                recent = past.Where(d => d.Period == lastDay).ToList();
+            }
+
+            var peers = own.Select(c => c.PeerId).Concat(recent.OrderByDescending(d => d.CreatedAt).Select(d => d.Peer)).Distinct().ToList();
+            var found = peers.Select(Sendable).Where(c => c is not null).Select(c => c!).DistinctBy(c => c.Id).ToList();
+            if (found.Count == 0)
+            {
+                var blocked = peers.SelectMany(p => send.Select(a => byKey.GetValueOrDefault((a, p)))).FirstOrDefault(c => c is not null);
+                items.Add(new ReportChatRestoreItem(s.Id, [], peers.Count == 0 ? RestoreNoHistory
+                    : blocked is not null ? $"Писать нельзя: {blocked.CannotSendReason ?? "аккаунт не может писать в этот чат"}. {RestoreBlocked}"
+                    : RestoreUnseen));
+                continue;
+            }
+
+            restored++;
+            items.Add(new ReportChatRestoreItem(s.Id, found.Select(c => c.Title).ToList(), null));
+            if (!apply)
+            {
+                continue;
+            }
+
+            // Чаты тех же людей и групп, куда писать нельзя, заменяются найденными; остальные привязки остаются.
+            var replaced = found.Select(c => c.PeerId).ToHashSet();
+            s.Chats.RemoveAll(l => bound.GetValueOrDefault(l.ChatId) is { } old && replaced.Contains(old.PeerId) && found.All(c => c.Id != old.Id));
+            foreach (var chat in found.Where(c => s.Chats.All(l => l.ChatId != c.Id)))
+            {
+                s.Chats.Add(new TelegramReportSubscriptionChat { SubscriptionId = s.Id, ChatId = chat.Id });
+            }
+
+            s.UpdatedAt = clock.GetUtcNow();
+            s.UpdatedById = userId;
+        }
+
+        if (apply && restored > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            await audit.LogAsync(ActorType.User, userId.ToString(), "telegram.reports.chats_restored", nameof(TelegramReportSubscription), null,
+                new { Restored = items.Where(i => i.Chats.Count > 0).Select(i => new { i.Id, i.Chats }) }, ct);
+        }
+
+        return new ReportChatRestore(apply && restored > 0, restored, items.Count - restored, items);
     }
 
     // ---------- Настройки и расписания ----------

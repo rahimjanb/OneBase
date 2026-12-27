@@ -117,8 +117,11 @@ export type Ctx = {
   now: Date;
 };
 
-/** В чат получателя можно писать хотя бы в один. */
-export const hasChat = (r: Pick<ReportRecipient, "chats">) => r.chats.some((c) => c.canSend);
+/**
+ * Отчёт получателя уходит хотя бы в один чат: тот же человек или группа есть у одного из его аккаунтов отправки и туда можно писать (via —
+ * как считает сервер при отправке). Без via (старый ответ) — можно ли писать в сам привязанный чат.
+ */
+export const hasChat = (r: Pick<ReportRecipient, "chats">) => r.chats.some((c) => (c.via ? c.via.length > 0 : c.canSend));
 
 export function issuesOf(r: ReportRecipient): Issue[] {
   const out: Issue[] = [];
@@ -148,6 +151,26 @@ export const nameOf = (r: ReportRecipient) => r.display ?? r.name;
  * (РМ потерял роль, в профиле нет регионов с ТП, ТП нет в командах месяца), в один из чатов писать нельзя, не выбран ни один отчёт.
  */
 export const scopeProblem = (r: Pick<ReportRecipient, "enabled" | "problem" | "chats">) => (r.enabled && r.problem && hasChat(r) ? r.problem : null);
+
+/**
+ * Почему у включённого получателя «нет чата» — причина с сервера: чаты удалены вместе с аккаунтом Telegram, в чат писать нельзя, аккаунт
+ * отправки не видит чат. Раньше её не было видно — в строке стояло только «нет чата».
+ */
+export const noChatReason = (r: Pick<ReportRecipient, "enabled" | "problem" | "chats">) => (r.enabled && r.problem && !hasChat(r) ? r.problem : null);
+
+/** Строка под именем получателя: что мешает отчёту уйти. */
+export const rowProblem = (r: Pick<ReportRecipient, "enabled" | "problem" | "chats">) => scopeProblem(r) ?? noChatReason(r);
+
+/** Самая частая причина «нет чата» у списка — подпись в «Требуют внимания». */
+export function topNoChatReason(list: Pick<ReportRecipient, "enabled" | "problem" | "chats">[]): string | null {
+  const counts = new Map<string, number>();
+  for (const r of list) {
+    const reason = noChatReason(r);
+    if (reason) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
 
 /** Проблема, из-за которой отчёт сейчас не уходит (выключенный — не проблема, а решение). */
 export const isProblem = (r: ReportRecipient) => issuesOf(r).some((i) => i !== "disabled") || !!scopeProblem(r);
@@ -336,12 +359,13 @@ export type Template = "role" | "all" | "evening" | "clear";
 const CATEGORY_REPORTS: ReportType[] = ["category-day"];
 
 /**
- * Отчёты роли по умолчанию: всё, что положено роли, кроме понедельничных итогов недели, PDF, отчётов по категориям (их включают отдельно —
- * по картинке на категорию) и напоминания 17:00 не ТП (как раньше).
+ * Отчёты роли по умолчанию: всё, что положено роли, кроме понедельничных итогов недели (повтор субботних), отчётов по категориям (их включают
+ * отдельно — по картинке на категорию) и напоминания 17:00 не ТП. Еженедельный PDF (с карточками ТП) — в шаблоне: без него получатели,
+ * сохранённые «по роли», PDF и карточки не получали (27.12.2026).
  */
 export const defaultCodes = (jobs: ReportJob[], role: ReportRole) =>
   jobs
-    .filter((j) => j.roles.includes(role) && j.code !== "weekly.monday" && j.report !== "weekly-pdf" && !CATEGORY_REPORTS.includes(j.report) && (role === "tp" || j.code !== "no-orders.reminder"))
+    .filter((j) => j.roles.includes(role) && j.code !== "weekly.monday" && !CATEGORY_REPORTS.includes(j.report) && (role === "tp" || j.code !== "no-orders.reminder"))
     .map((j) => j.code);
 
 export function templateCodes(template: Template, jobs: ReportJob[], role: ReportRole): string[] {

@@ -415,7 +415,11 @@ public sealed partial class WeeklyReportBuilder(
 
     private WeeklyKpiPerson ToKpiPerson(KpiPerson p, int daysLeft)
     {
+        // Сумма, введённая в весовой показатель Linko (≥100 т на человека, KpiMath.WeightPlanLimitKg), — не план в кг: без этого карточка ТП
+        // показывала «Месяц, % плана 0% — 1 932 из 148 769 238 кг», цель недели в миллионах «кг» и пустые строки «Тотал / Могуль / Twizos 0%».
+        // «% плана» и цель берутся тогда из «Тотал (сумма)».
         var cells = p.Cells
+            .Where(c => !(c.Unit == KpiMath.Kg && c.Plan >= KpiMath.WeightPlanLimitKg))
             .Select(c => WeeklyReportMath.KpiCell(KpiLabel(c.Name, c.Unit), c.Unit, c.Plan, c.Fact, c.Pct, c.Threshold, c.Bonus100, c.PremiumNow, daysLeft,
                 options.KpiRealisticGapPp))
             .OrderBy(c => KpiOrder(c.Label)).ThenBy(c => c.Label, StringComparer.Ordinal)

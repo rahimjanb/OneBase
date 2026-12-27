@@ -4,7 +4,7 @@ import Link from "next/link";
 import { CalendarClock, ChevronRight, MessageCircleOff, PowerOff, TimerReset, TriangleAlert, UserRoundX } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { plural } from "@/lib/format";
-import { nameOf, type Attention, type Issue, type NearSend } from "@/lib/telegram-recipients";
+import { nameOf, topNoChatReason, type Attention, type Issue, type NearSend } from "@/lib/telegram-recipients";
 
 const WEEKDAY = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
 const EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -54,17 +54,36 @@ export function NearSendsCard({ items, onSchedule }: { items: NearSend[]; onSche
   );
 }
 
-/** «Требуют внимания»: без чата, ТП без СВ, срок отключения прошёл, ошибки доставки, отключённые — с переходом к фильтру или действию. */
-export function AttentionCard({ a, onIssue, onEnable }: { a: Attention; onIssue: (issue: Issue) => void; onEnable: (ids: string[]) => void }) {
+/**
+ * «Требуют внимания»: без чата (с самой частой причиной и «Вернуть чаты»), ТП без СВ, срок отключения прошёл, ошибки доставки, отключённые —
+ * с переходом к фильтру или действию.
+ */
+export function AttentionCard({
+  a,
+  onIssue,
+  onEnable,
+  onRestore,
+}: {
+  a: Attention;
+  onIssue: (issue: Issue) => void;
+  onEnable: (ids: string[]) => void;
+  onRestore: () => void;
+}) {
   const t = useT();
+  const reason = topNoChatReason(a.noChat);
   const names = (list: Attention["disabled"]) => (list.length <= 2 ? list.map(nameOf).join(", ") : t("{name} и ещё {n}", { name: nameOf(list[0]), n: list.length - 1 }));
   const items = [
     a.noChat.length > 0 && {
       key: "chat",
       icon: MessageCircleOff,
       title: `${a.noChat.length} ${t(plural(a.noChat.length, ["получатель без чата", "получателя без чата", "получателей без чата"]))}`,
-      sub: a.skippedNoChat > 0 ? t("из-за чатов пропущено {n} отправок за 7 дней", { n: a.skippedNoChat }) : t("отчёты им не уходят"),
-      action: <Action onClick={() => onIssue("no_chat")}>{t("Привязать")}</Action>,
+      sub: reason ? t(reason) : a.skippedNoChat > 0 ? t("из-за чатов пропущено {n} отправок за 7 дней", { n: a.skippedNoChat }) : t("отчёты им не уходят"),
+      action: (
+        <span className="flex shrink-0 items-center gap-3">
+          <Action onClick={onRestore}>{t("Вернуть чаты")}</Action>
+          <Action onClick={() => onIssue("no_chat")}>{t("Показать")}</Action>
+        </span>
+      ),
     },
     a.noSupervisor.length > 0 && {
       key: "sv",
@@ -120,7 +139,9 @@ export function AttentionCard({ a, onIssue, onEnable }: { a: Attention; onIssue:
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-semibold text-ink">{item.title}</span>
-                <span className="block truncate text-[11px] text-ink-4">{item.sub}</span>
+                <span className="block truncate text-[11px] text-ink-4" title={item.sub}>
+                  {item.sub}
+                </span>
               </span>
               {item.action}
             </li>

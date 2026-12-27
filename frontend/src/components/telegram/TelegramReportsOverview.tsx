@@ -201,6 +201,17 @@ export function ReportsOverviewPanel({ data, onTab }: { data: ReportOverview; on
               detail={pdfJob.enabled ? (pdfJob.nextRunAt ? t("следующая: {time}", { time: when(pdfJob.nextRunAt) }) : t("включена")) : t("выключена — включите на вкладке «Расписание»")}
             />
           )}
+          {pdfJob?.enabled && (
+            <Check
+              ok={pdfJob.recipients > 0}
+              label="Получатели с отмеченным PDF"
+              detail={
+                pdfJob.recipients > 0
+                  ? t("отмечен у {n}", { n: pdfJob.recipients })
+                  : t("ни у кого не отмечен — PDF и карточки ТП не уйдут: «Получатели» → выбрать → «Включить отчёт» → 8")
+              }
+            />
+          )}
           {pdfJob && (
             <li className="text-ink-2">
               {t("Запуск: {time}, дни — {days}; получателей: {n}", {
