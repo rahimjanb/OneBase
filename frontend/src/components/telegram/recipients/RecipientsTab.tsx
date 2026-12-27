@@ -556,7 +556,7 @@ function RestoreChatsSheet({
       open={open}
       onClose={onClose}
       title={t("Вернуть чаты")}
-      subtitle={t("Тот же человек или группа у аккаунтов отправки — по привязанным чатам и истории отправок")}
+      subtitle={t("Те же чаты и тот же аккаунт, откуда уходили отчёты, — по истории отправок")}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-10 rounded-[10px] border border-line px-4 text-[13px] font-semibold text-ink">
@@ -590,11 +590,15 @@ function RestoreChatsSheet({
               <h4 className="mb-1.5 text-[12px] font-bold text-ink">{t("Вернутся чаты: {n}", { n: back.length })}</h4>
               <ul className="space-y-1">
                 {back.map((i) => (
-                  <li key={i.id} className="flex gap-2 rounded-[10px] bg-muted px-3 py-2 text-[12px]">
-                    <span className="w-[42%] shrink-0 truncate font-semibold text-ink">{nameOf(i.id)}</span>
-                    <span className="min-w-0 flex-1 truncate text-ink-2" title={i.chats.join(", ")}>
-                      {i.chats.join(", ")}
+                  <li key={i.id} className="rounded-[10px] bg-muted px-3 py-2 text-[12px]">
+                    <span className="flex gap-2">
+                      <span className="w-[42%] shrink-0 truncate font-semibold text-ink">{nameOf(i.id)}</span>
+                      <span className="min-w-0 flex-1 truncate text-ink-2" title={i.chats.join(", ")}>
+                        {i.chats.join(", ")}
+                      </span>
                     </span>
+                    {(i.accounts?.length ?? 0) > 0 && <span className="block truncate text-ink-4">{t("отправка с аккаунта: {names}", { names: i.accounts!.join(", ") })}</span>}
+                    {i.reason && <span className="block text-warn">{t(i.reason)}</span>}
                   </li>
                 ))}
               </ul>

@@ -49,10 +49,11 @@ public sealed record ReportChatRef(Guid Id, string Title, string Type, bool CanS
     IReadOnlyList<Guid>? Via = null);
 
 /// <summary>
-/// «Вернуть чаты» для получателя, которому отчёт никуда не уходит: Chats — чаты тех же людей и групп у его аккаунтов отправки, которые будут
-/// (Applied — уже) привязаны; пусто — Reason, почему не нашлось.
+/// «Вернуть чаты» для получателя, которому отчёт никуда не уходит: Chats — чаты, куда уходили его отчёты (тот же человек или группа), которые
+/// будут (Applied — уже) привязаны, Accounts — с каких аккаунтов пойдёт; пусто — Reason, почему не нашлось. Reason при найденных чатах —
+/// предупреждение (аккаунт не подключён).
 /// </summary>
-public sealed record ReportChatRestoreItem(Guid Id, IReadOnlyList<string> Chats, string? Reason);
+public sealed record ReportChatRestoreItem(Guid Id, IReadOnlyList<string> Chats, string? Reason, IReadOnlyList<string>? Accounts = null);
 
 /// <summary>Итог «Вернуть чаты»: Applied=false — только подсчёт (что вернётся), true — привязано.</summary>
 public sealed record ReportChatRestore(bool Applied, int Restored, int Unresolved, IReadOnlyList<ReportChatRestoreItem> Items);

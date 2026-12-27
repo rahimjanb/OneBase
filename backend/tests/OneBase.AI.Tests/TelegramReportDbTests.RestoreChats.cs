@@ -90,6 +90,58 @@ public partial class TelegramReportDbTests
     }
 
     [PostgresFact]
+    public async Task Restore_brings_back_the_old_chats_and_the_old_account()
+    {
+        var s = await SeedAsync();
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var service = sp.GetRequiredService<TelegramReportService>();
+        var db = sp.GetRequiredService<OneBaseDbContext>();
+
+        // Как было: отчёты уходили со старого номера в группу и Отабеку.
+        var sv = await service.SaveRecipientAsync(null, Sv(s, [s.GroupChatId], "daily.evening"), true, s.AdminId, default);
+        var otabek = await service.SaveRecipientAsync(null, Tp(63, s.AgentChatId, "daily.evening"), true, s.AdminId, default);
+        fixture.Clock.Now = Utc(s.Today, 16, 30);
+        await service.SaveJobAsync("daily.evening", new ReportJobInput(true, "18:00", "Asia/Tashkent", EveryDay, null), s.AdminId, default);
+        fixture.Clock.Now = Utc(s.Today, 18, 1);
+        Assert.Equal(2, await Runner(sp).TickAsync(default));
+
+        // Основным сделали новый номер, у которого этих переписок нет, а привязки к чатам старого сняли (так делала смена аккаунта до 18.12).
+        var second = new TelegramAccount { Name = "Продажи 2", Status = TelegramAccountStatus.Connected, CreatedById = s.AdminId };
+        db.TelegramAccounts.Add(second);
+        await db.SaveChangesAsync();
+        fixture.Telegram.Sessions.Add(second.Id);
+        await service.SaveSettingsAsync(new ReportSettingsInput(second.Id, null, null, null), s.AdminId, default);
+        await db.TelegramReportSubscriptionChats.ExecuteDeleteAsync();
+        db.ChangeTracker.Clear(); // как в новом запросе: снятые привязки не остаются в памяти контекста
+        var oldName = await db.TelegramAccounts.AsNoTracking().Where(a => a.Id == s.AccountId).Select(a => a.Name).SingleAsync();
+
+        // Старый номер отключён — вернётся, но с предупреждением.
+        await db.TelegramAccounts.Where(a => a.Id == s.AccountId).ExecuteUpdateAsync(u => u.SetProperty(a => a.Status, TelegramAccountStatus.Disconnected));
+        var offline = (await service.RestoreChatsAsync(apply: false, true, s.AdminId, default)).Items.Single(i => i.Id == sv.Id);
+        Assert.Equal(["Хоразм — продажи"], offline.Chats);
+        Assert.Contains("не подключён", offline.Reason);
+        await db.TelegramAccounts.Where(a => a.Id == s.AccountId).ExecuteUpdateAsync(u => u.SetProperty(a => a.Status, TelegramAccountStatus.Connected));
+
+        var plan = await service.RestoreChatsAsync(apply: false, true, s.AdminId, default);
+        Assert.Equal((2, 0), (plan.Restored, plan.Unresolved));
+        Assert.All(plan.Items, i => Assert.Equal([oldName], i.Accounts));
+        Assert.Equal(["Отабек"], plan.Items.Single(i => i.Id == otabek.Id).Chats);
+
+        // Вернуть: те самые чаты, отправка — со старого номера («Отправлять через»), отчёт уходит.
+        await service.RestoreChatsAsync(apply: true, true, s.AdminId, default);
+        var after = (await service.OverviewAsync(true, default)).Recipients.ToDictionary(r => r.Id);
+        Assert.Equal([s.GroupChatId], after[sv.Id].Chats.Select(c => c.Id));
+        Assert.Equal([s.AccountId], after[sv.Id].AccountIds);
+        Assert.Equal([s.AgentChatId], after[otabek.Id].Chats.Select(c => c.Id));
+        Assert.All(after.Values, r => Assert.Null(r.Problem));
+        fixture.Telegram.Sent.Clear();
+        Assert.Equal("sent", Assert.Single(await service.SendNowAsync(otabek.Id, new ReportSendInput("daily.evening", true), true, s.AdminId, default)).Status);
+        Assert.Equal((s.AccountId, AgentPeer), (fixture.Telegram.Sent[^1].Account, fixture.Telegram.Sent[^1].Peer.PeerId));
+        fixture.Clock.Now = null;
+    }
+
+    [PostgresFact]
     public async Task Deleting_an_account_moves_recipient_chats_or_refuses()
     {
         var s = await SeedAsync();

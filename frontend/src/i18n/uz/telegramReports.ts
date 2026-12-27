@@ -741,8 +741,8 @@ const telegramReports: Dict = {
   "первая ступень не меньше цели (как в Excel)": "maqsaddan kam bo‘lmagan birinchi pog‘ona (Excel kabi)",
   "самый дешёвый набор не меньше цели": "maqsaddan kam bo‘lmagan eng arzon to‘plam",
   // «Нет чата»: причина и «Вернуть чаты» (27.12)
-  "Привязанные чаты удалены вместе с аккаунтом Telegram — «Вернуть чаты» найдёт тех же людей и группы по истории отправок, или привяжите чат заново.":
-    "Bog'langan chatlar Telegram akkaunti bilan birga o'chirilgan — «Chatlarni qaytarish» yuborishlar tarixi bo'yicha o'sha odamlar va guruhlarni topadi yoki chatni qayta bog'lang.",
+  "Чаты получателя отвязаны (смена или удаление аккаунта Telegram) — «Вернуть чаты» вернёт те же чаты по истории отправок, как было, или привяжите чат заново.":
+    "Qabul qiluvchining chatlari uzilgan (Telegram akkaunti almashtirilgan yoki o'chirilgan) — «Chatlarni qaytarish» yuborishlar tarixi bo'yicha o'sha chatlarni avvalgidek qaytaradi yoki chatni qayta bog'lang.",
   "Отчёты ему ещё не уходили — по истории не найти, куда; привяжите чат вручную.": "Unga hali hisobot yuborilmagan — tarix bo'yicha qayerga ekanini topib bo'lmaydi; chatni qo'lda bog'lang.",
   "Аккаунты отправки не видят этих людей и группы — напишите человеку или добавьте аккаунт в группу с аккаунта продаж и обновите чаты.":
     "Yuborish akkauntlari bu odamlar va guruhlarni ko'rmaydi — savdo akkauntidan odamga yozing yoki akkauntni guruhga qo'shing va chatlarni yangilang.",
@@ -755,8 +755,8 @@ const telegramReports: Dict = {
   "Чаты возвращены: {n}.": "Chatlar qaytarildi: {n}.",
   "Не нашлось: {n} — привяжите вручную.": "Topilmadi: {n} — qo'lda bog'lang.",
   "Не нашлось: {n} — привяжите вручную": "Topilmadi: {n} — qo'lda bog'lang",
-  "Тот же человек или группа у аккаунтов отправки — по привязанным чатам и истории отправок":
-    "Yuborish akkauntlaridagi o'sha odam yoki guruh — bog'langan chatlar va yuborishlar tarixi bo'yicha",
+  "Те же чаты и тот же аккаунт, откуда уходили отчёты, — по истории отправок": "Hisobotlar yuborilgan o'sha chatlar va o'sha akkaunt — yuborishlar tarixi bo'yicha",
+  "отправка с аккаунта: {names}": "akkauntdan yuboriladi: {names}",
   "Вернуть: {n}": "Qaytarish: {n}",
   "Ищем тех же людей и группы…": "O'sha odamlar va guruhlarni qidiryapmiz…",
   "У всех получателей отчёт уходит хотя бы в один чат — возвращать нечего.": "Barcha qabul qiluvchilarga hisobot kamida bitta chatga yuboriladi — qaytaradigan narsa yo'q.",

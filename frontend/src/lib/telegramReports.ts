@@ -102,8 +102,11 @@ export type ReportChatRef = {
 
 export type DeliveryStatus = "pending" | "sending" | "sent" | "failed" | "skipped" | "unknown";
 
-/** «Вернуть чаты»: получатель без чата — какие чаты ему вернутся (chats) или почему не нашлось (reason). */
-export type ReportChatRestoreItem = { id: string; chats: string[]; reason: string | null };
+/**
+ * «Вернуть чаты»: получатель без чата — какие чаты ему вернутся (chats, те самые, куда уходили его отчёты) и с каких аккаунтов пойдёт
+ * (accounts); пусто — reason, почему не нашлось; reason при найденных — предупреждение (аккаунт не подключён).
+ */
+export type ReportChatRestoreItem = { id: string; chats: string[]; reason: string | null; accounts?: string[] | null };
 /** applied=false — только подсчёт (что вернётся), true — привязано. */
 export type ReportChatRestore = { applied: boolean; restored: number; unresolved: number; items: ReportChatRestoreItem[] };
 
