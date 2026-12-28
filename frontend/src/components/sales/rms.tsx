@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronDown, Clock, Search, Users } from "lucide-react";
+import { ChevronDown, Clock, Search, Users } from "lucide-react";
 import { useT } from "@/i18n/client";
 import type { T } from "@/i18n/core";
 import { FlagCountPills, FlagPills, KpiTile, Note, Section, levelTone, toneClass, type Tone } from "./bits";
@@ -228,7 +228,7 @@ export function Rms({ data, query }: { data: RmsView; query: string }) {
     return (
       <Section title="Все РМ">
         <p className="text-sm text-ink-2">
-          {t("Региональных менеджеров нет: заведите направления РМ и их регионы в «Настройках продаж» (блоки «Направления» и «Регионы»).")}
+          {t("Региональных менеджеров нет: в «Пользователях» дайте пользователю роль «РМ» и выберите его регионы.")}
         </p>
       </Section>
     );
@@ -333,7 +333,7 @@ export function Rms({ data, query }: { data: RmsView; query: string }) {
 
       <Note>
         {t(
-          "Статус РМ — по выполнению плана на дату (в начале месяца — по прогнозу): зелёный от 90 %, оранжевый от 60 %, ниже — красный; выполнение за месяц до конца месяца не красим. Чёрная метка на шкале — где РМ должен быть по плану на дату. Команда РМ — регионы его направления из «Настроек продаж», супервайзеры — из настроек регионов. Статус ТП — по прогнозу выполнения его плана из Linko (у ТП с планом только в сумах — по выручке). Кадры — «Численность по регионам» HR: регионы продаж РМ совпадают с участками HR по названию; план — норматив «Штата и норматива», факт вводят РМ и HR, нехватка участка = план − факт. Опоздания — «Рабочее время» за месяц по сегодня, только у ТП с графиком.",
+          "Статус РМ — по выполнению плана на дату (в начале месяца — по прогнозу): зелёный от 90 %, оранжевый от 60 %, ниже — красный; выполнение за месяц до конца месяца не красим. Чёрная метка на шкале — где РМ должен быть по плану на дату. РМ — пользователи OneBase с ролью «РМ»; его команда — регионы из окна пользователя (выбранные регионы и регионы его направлений), супервайзеры — из настроек регионов. Статус ТП — по прогнозу выполнения его плана из Linko (у ТП с планом только в сумах — по выручке). Кадры — «Численность по регионам» HR: регионы продаж РМ совпадают с участками HR по названию; план — норматив «Штата и норматива», факт вводят РМ и HR, нехватка участка = план − факт. Опоздания — «Рабочее время» за месяц по сегодня, только у ТП с графиком.",
         )}
       </Note>
     </div>
@@ -361,12 +361,14 @@ function RmCard({
 }) {
   const u = rm.unit;
   const tone = levelTone(rm.status);
-  const subtitle = [
-    rm.manager ? rm.name : null,
-    `${num(u.regionCount)} ${t(plural(u.regionCount, ["регион", "региона", "регионов"]))}`,
-    t("{n} ТП", { n: num(rm.team.agents) }),
-    rm.team.supervisors > 0 ? t("{n} СВ", { n: num(rm.team.supervisors) }) : null,
-  ].filter(Boolean);
+  const subtitle =
+    rm.regionIds.length === 0
+      ? [t("Регионы в профиле не указаны")]
+      : [
+          `${num(rm.regionIds.length)} ${t(plural(rm.regionIds.length, ["регион", "региона", "регионов"]))}`,
+          t("{n} ТП", { n: num(rm.team.agents) }),
+          rm.team.supervisors > 0 ? t("{n} СВ", { n: num(rm.team.supervisors) }) : null,
+        ].filter(Boolean);
 
   return (
     <article className="rounded-xl border border-line bg-surface shadow-sm">
@@ -378,7 +380,7 @@ function RmCard({
       >
         <span className="mt-0.5 w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-ink-3">{rank}</span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-base font-semibold text-ink">{rm.manager ?? rm.name}</span>
+          <span className="block truncate text-base font-semibold text-ink">{rm.name}</span>
           <span className="block truncate text-xs text-ink-3 max-sm:whitespace-normal">
             {/* На телефоне строка переносится по частям: «32 ТП» не разрывается. */}
             {subtitle.map((part, i) => (
@@ -415,15 +417,6 @@ function RmCard({
               </span>
             )}
             <FlagCountPills flags={u.flags} />
-            {rm.directionPage && (
-              <Link
-                href={withQuery(`/sales/directions/${rm.id}`, query)}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-accent-strong hover:underline"
-              >
-                {t("Страница РМ")}
-                <ArrowUpRight className="size-3.5" aria-hidden />
-              </Link>
-            )}
           </div>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-2">

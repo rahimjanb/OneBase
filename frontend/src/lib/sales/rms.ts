@@ -49,11 +49,12 @@ export type RmLates = { agents: number; lateAgents: number; lateCount: number; l
 export type RmAgentWork = { agentId: number; schedule: boolean; lateCount: number; lateMinutes: number; absences: number; earlyLeaves: number };
 
 export type RmRow = {
-  /** Направление-РМ из «Настроек продаж». */
+  /** Пользователь OneBase с ролью «РМ». */
   id: string;
+  /** ФИО пользователя. */
   name: string;
-  /** Имя РМ из настроек направления; null — не заведено. */
-  manager: string | null;
+  /** Его регионы на экране (из профиля, в охвате зрителя); пусто — регионы в окне пользователя не указаны. */
+  regionIds: string[];
   unit: UnitRow;
   /** По выполнению на дату (в начале месяца — по прогнозу); null — плана нет. */
   status: TargetLevel | null;
@@ -61,8 +62,6 @@ export type RmRow = {
   regions: RmRegionRow[];
   /** ТП и вакансии его регионов: сначала сильнее отстающие. */
   agents: AgentCardRow[];
-  /** Страница направления открыта зрителю (РМ — если у него все регионы направления); нет — ссылки «Страница РМ» не показываем. */
-  directionPage: boolean;
   /** Кадры по HR; null — его регионы не совпали ни с одним участком HR (или HR недоступен). */
   staff: RmStaff | null;
   /** Опоздания команды; null — «Рабочее время» недоступно или месяц ещё не начался. */
@@ -115,7 +114,7 @@ export const staffShortage = (rm: RmRow): number | null => (rm.staff ? rm.staff.
 /** Опозданий команды; null — нет данных или ни у кого нет графика (опоздание без графика не считается). */
 export const lateCount = (rm: RmRow): number | null => (rm.lates && rm.lates.agents > 0 ? rm.lates.lateCount : null);
 
-const byName = (a: RmRow, b: RmRow) => (a.manager ?? a.name).localeCompare(b.manager ?? b.name, "ru");
+const byName = (a: RmRow, b: RmRow) => a.name.localeCompare(b.name, "ru");
 
 /** Порядок РМ. «Сначала отстающие» — статус (сильно отстаёт → отстаёт → в графике → без плана), внутри — меньший прогресс выше. */
 export function sortRms(rows: RmRow[], key: RmSortKey): RmRow[] {
@@ -190,11 +189,11 @@ export function teamCounts(rm: RmRow): Record<TeamFilter, number> {
 export const statusLabel = (level: TargetLevel | null): string =>
   level === "Good" ? "В графике" : level === "Warning" ? "Отстаёт" : level === "Bad" ? "Сильно отстаёт" : "Нет плана";
 
-/** Поиск: РМ, направление, регион, супервайзер или ТП. Пустой запрос — все. */
+/** Поиск: РМ, регион, супервайзер или ТП. Пустой запрос — все. */
 export function matchesRm(rm: RmRow, query: string): boolean {
   const q = query.trim().toLocaleLowerCase("ru");
   if (!q) return true;
-  const texts = [rm.name, rm.manager, ...rm.regions.flatMap((r) => [r.row.name, r.supervisor]), ...rm.agents.map((a) => a.name)];
+  const texts = [rm.name, ...rm.regions.flatMap((r) => [r.row.name, r.supervisor]), ...rm.agents.map((a) => a.name)];
   return texts.some((s) => s?.toLocaleLowerCase("ru").includes(q));
 }
 
@@ -202,8 +201,7 @@ export function matchesRm(rm: RmRow, query: string): boolean {
 export function agentsMatching(rm: RmRow, query: string): AgentCardRow[] {
   const q = query.trim().toLocaleLowerCase("ru");
   if (!q) return rm.agents;
-  const own = [rm.name, rm.manager].some((s) => s?.toLocaleLowerCase("ru").includes(q));
-  if (own) return rm.agents;
+  if (rm.name.toLocaleLowerCase("ru").includes(q)) return rm.agents;
   const regions = new Set(rm.regions.filter((r) => [r.row.name, r.supervisor].some((s) => s?.toLocaleLowerCase("ru").includes(q))).map((r) => r.row.id));
   return rm.agents.filter((a) => (a.regionId != null && regions.has(a.regionId)) || a.name.toLocaleLowerCase("ru").includes(q));
 }

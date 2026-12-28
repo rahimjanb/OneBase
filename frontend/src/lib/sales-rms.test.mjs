@@ -23,10 +23,10 @@ const agent = (agentId, name, a = {}) => ({
   revenueLevel: null,
   ...a,
 });
-const rm = (id, manager, status, u, extra = {}) => ({
+const rm = (id, name, status, u, extra = {}) => ({
   id,
-  name: `Направление ${id}`,
-  manager,
+  name,
+  regionIds: ["r1"],
   status,
   unit: unit(u),
   team: team(),

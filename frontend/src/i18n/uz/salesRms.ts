@@ -10,8 +10,9 @@ const salesRms: Dict = {
   "региональный менеджер": "hududiy menejer",
   "региональных менеджера": "hududiy menejer",
   "региональных менеджеров": "hududiy menejer",
-  "Региональных менеджеров нет: заведите направления РМ и их регионы в «Настройках продаж» (блоки «Направления» и «Регионы»).":
-    "Hududiy menejerlar yo'q: RM yo'nalishlari va ularning mintaqalarini «Savdo sozlamalari»da kiriting («Yo'nalishlar» va «Mintaqalar» bloklari).",
+  "Региональных менеджеров нет: в «Пользователях» дайте пользователю роль «РМ» и выберите его регионы.":
+    "Hududiy menejerlar yo'q: «Foydalanuvchilar»da foydalanuvchiga «RM» rolini bering va uning mintaqalarini tanlang.",
+  "Регионы в профиле не указаны": "Profilda mintaqalar ko'rsatilmagan",
 
   // Плитки итога.
   "Отклонение {kg} кг": "Og'ish {kg} kg",
@@ -37,7 +38,6 @@ const salesRms: Dict = {
   "План на дату: {kg} кг": "Sanaga reja: {kg} kg",
   "{n} СВ": "{n} SV",
   "Вакансий {n}": "Vakansiyalar {n}",
-  "Страница РМ": "RM sahifasi",
   "На дату": "Sanaga",
   "Отстаёт": "Ortda",
   "Сильно отстаёт": "Kuchli ortda",
@@ -92,8 +92,8 @@ const salesRms: Dict = {
   "Опаздывают": "Kechikmoqda",
 
   // Как считается.
-  "Статус РМ — по выполнению плана на дату (в начале месяца — по прогнозу): зелёный от 90 %, оранжевый от 60 %, ниже — красный; выполнение за месяц до конца месяца не красим. Чёрная метка на шкале — где РМ должен быть по плану на дату. Команда РМ — регионы его направления из «Настроек продаж», супервайзеры — из настроек регионов. Статус ТП — по прогнозу выполнения его плана из Linko (у ТП с планом только в сумах — по выручке). Кадры — «Численность по регионам» HR: регионы продаж РМ совпадают с участками HR по названию; план — норматив «Штата и норматива», факт вводят РМ и HR, нехватка участка = план − факт. Опоздания — «Рабочее время» за месяц по сегодня, только у ТП с графиком.":
-    "RM holati — sanaga reja bajarilishi bo'yicha (oy boshida — prognoz bo'yicha): 90 % dan yashil, 60 % dan to'q sariq, pastroq — qizil; oylik bajarilish oy tugaguncha rangsiz. Shkaladagi qora belgi — RM sanaga reja bo'yicha qayerda bo'lishi kerakligi. RM jamoasi — «Savdo sozlamalari»dagi yo'nalishining mintaqalari, supervayzerlar — mintaqa sozlamalaridan. TP holati — Linko'dagi rejasi bajarilishi prognozi bo'yicha (faqat so'mda rejasi bor TP — tushum bo'yicha). Kadrlar — HR «Hududlar bo'yicha xodimlar soni»: RM savdo mintaqalari HR uchastkalari bilan nomi bo'yicha moslanadi; reja — «Shtat va normativ» normativi, faktni RM va HR kiritadi, uchastka yetishmovchiligi = reja − fakt. Kechikishlar — oy boshidan bugungacha «Ish vaqti», faqat jadvali bor TP uchun.",
+  "Статус РМ — по выполнению плана на дату (в начале месяца — по прогнозу): зелёный от 90 %, оранжевый от 60 %, ниже — красный; выполнение за месяц до конца месяца не красим. Чёрная метка на шкале — где РМ должен быть по плану на дату. РМ — пользователи OneBase с ролью «РМ»; его команда — регионы из окна пользователя (выбранные регионы и регионы его направлений), супервайзеры — из настроек регионов. Статус ТП — по прогнозу выполнения его плана из Linko (у ТП с планом только в сумах — по выручке). Кадры — «Численность по регионам» HR: регионы продаж РМ совпадают с участками HR по названию; план — норматив «Штата и норматива», факт вводят РМ и HR, нехватка участка = план − факт. Опоздания — «Рабочее время» за месяц по сегодня, только у ТП с графиком.":
+    "RM holati — sanaga reja bajarilishi bo'yicha (oy boshida — prognoz bo'yicha): 90 % dan yashil, 60 % dan to'q sariq, pastroq — qizil; oylik bajarilish oy tugaguncha rangsiz. Shkaladagi qora belgi — RM sanaga reja bo'yicha qayerda bo'lishi kerakligi. RM — OneBase'dagi «RM» rolli foydalanuvchilar; uning jamoasi — foydalanuvchi oynasidagi mintaqalar (tanlangan mintaqalar va uning yo'nalishlari mintaqalari), supervayzerlar — mintaqa sozlamalaridan. TP holati — Linko'dagi rejasi bajarilishi prognozi bo'yicha (faqat so'mda rejasi bor TP — tushum bo'yicha). Kadrlar — HR «Hududlar bo'yicha xodimlar soni»: RM savdo mintaqalari HR uchastkalari bilan nomi bo'yicha moslanadi; reja — «Shtat va normativ» normativi, faktni RM va HR kiritadi, uchastka yetishmovchiligi = reja − fakt. Kechikishlar — oy boshidan bugungacha «Ish vaqti», faqat jadvali bor TP uchun.",
 };
 
 export default salesRms;

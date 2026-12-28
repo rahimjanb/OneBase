@@ -395,13 +395,18 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
     }
 
     /// <summary>
-    /// «Все РМ»: каждый РМ (направление-РМ) — итог его регионов, статус, регионы с супервайзерами и ТП с прогрессом. План регионов — РОП или
-    /// «Завод» (plan=, как у «Вторички»), у ТП — свой план из Linko. Вся организация — все РМ, РМ — только своё направление в пределах своих
-    /// регионов, СВР и ТП — 403. Кадры (HR «Численность по регионам») и опоздания ТП («Рабочее время» за месяц) — RmsPeopleService.
+    /// «Все РМ»: каждый РМ — пользователь OneBase с ролью «РМ», регионы — из его профиля (окно пользователя: регионы и регионы направлений),
+    /// читаются на каждый запрос — итог его регионов, статус, регионы с супервайзерами и ТП с прогрессом. План регионов — РОП или «Завод»
+    /// (plan=, как у «Вторички»), у ТП — свой план из Linko. Вся организация — все РМ (и без регионов), РМ — РМ своих регионов в пределах
+    /// своих регионов, СВР и ТП — 403. Кадры (HR «Численность по регионам») и опоздания ТП («Рабочее время» за месяц) — RmsPeopleService.
     /// </summary>
     [SalesScoped]
     [HttpGet("rms")]
-    public async Task<ActionResult<RmsView>> Rms([FromQuery] PeriodQuery q, [FromServices] RmsPeopleService people, CancellationToken ct = default)
+    public async Task<ActionResult<RmsView>> Rms(
+        [FromQuery] PeriodQuery q,
+        [FromServices] IAppDbContext db,
+        [FromServices] RmsPeopleService people,
+        CancellationToken ct = default)
     {
         var (denied, regions) = await RmAreaAsync(ct);
         if (denied is not null)
@@ -409,18 +414,9 @@ public sealed class SalesController(SalesDataLoader loader, SalesAccess access) 
             return denied;
         }
 
-        var view = (await Load(q, ct)).CachedRms(regions);
-        var scope = await ScopeAsync(ct);
-        if (regions is not null)
-        {
-            // РМ открывает страницу направления, только если у него все её регионы (по роли РМ заводят регионами) — иначе ссылки на неё нет.
-            view = view with
-            {
-                Managers = view.Managers.Select(m => m with { DirectionPage = Guid.TryParse(m.Id, out var id) && scope.CanSeeDirection(id) }).ToList(),
-            };
-        }
-
-        return await people.AttachAsync(view, scope, ct);
+        var rms = await OneBase.Application.Telegram.Reports.ReportScopes.RmUsersAsync(db, ct);
+        var view = (await Load(q, ct)).CachedRms(rms, regions);
+        return await people.AttachAsync(view, await ScopeAsync(ct), ct);
     }
 
     /// <summary>

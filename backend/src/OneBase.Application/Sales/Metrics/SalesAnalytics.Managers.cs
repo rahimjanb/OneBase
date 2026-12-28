@@ -1,9 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
+using OneBase.Application.Telegram.Reports;
+
 namespace OneBase.Application.Sales.Metrics;
 
 /// <summary>
-/// «Все РМ»: каждый региональный менеджер (направление-РМ из «Настроек продаж» — не канал и не «Без направления») одной строкой — итог
-/// его регионов (план, факт, прогноз, план на дату, АКБ, страйк), статус и команда: регионы с супервайзерами и ТП с их прогрессом.
-/// Total — итог всех РМ экрана (их регионы вместе), TotalTeam — команда всех РМ.
+/// «Все РМ»: каждый региональный менеджер — пользователь OneBase с ролью «РМ» (охват «Продаж» в окне пользователя), регионы — из его
+/// профиля (выбранные регионы и регионы его направлений) — одной строкой: итог его регионов (план, факт, прогноз, план на дату, АКБ,
+/// страйк), статус и команда: регионы с супервайзерами и ТП с их прогрессом.
+/// Total — итог всех РМ экрана (их регионы вместе, общий регион двух РМ — один раз), TotalTeam — команда всех РМ (тоже без повторов).
 /// TotalStaff и TotalLates — кадры и опоздания всех РМ экрана (участки HR и ТП — без повторов); WorkFrom..WorkTo — окно опозданий (месяц по
 /// сегодня; null — месяц ещё не начался). Кадры и опоздания добавляет RmsPeopleService поверх кэша аналитики: они меняются не с данными Linko.
 /// </summary>
@@ -18,22 +23,20 @@ public sealed record RmsView(
     DateOnly? WorkTo = null);
 
 /// <summary>
-/// РМ: Id — направление, Name — название направления, Manager — имя РМ из настроек (если заведено). Status — по выполнению на дату
-/// (в начале месяца, пока его нет, — по прогнозу): Good — в графике, Warning — отстаёт, Bad — сильно отстаёт, null — плана нет.
-/// DirectionPage — страница направления открыта зрителю (вся организация — да; РМ — если у него все регионы направления, как решает
-/// SalesScope.CanSeeDirection): иначе ссылку «Страница РМ» не показываем. Staff — кадры по HR (null — его регионы не сопоставлены ни с одним
-/// участком HR), Lates — опоздания команды за месяц (null — «Рабочее время» недоступно), Work — опоздания по каждому ТП команды.
+/// РМ: Id — пользователь OneBase, Name — его ФИО. RegionIds — его регионы на экране (из профиля, в охвате зрителя; пусто — регионы в профиле
+/// не указаны), Regions — те из них, где есть данные месяца. Status — по выполнению на дату (в начале месяца, пока его нет, — по прогнозу):
+/// Good — в графике, Warning — отстаёт, Bad — сильно отстаёт, null — плана нет. Staff — кадры по HR (null — его регионы не сопоставлены ни
+/// с одним участком HR), Lates — опоздания команды за месяц (null — «Рабочее время» недоступно), Work — опоздания по каждому ТП команды.
 /// </summary>
 public sealed record RmRow(
     string Id,
     string Name,
-    string? Manager,
     UnitRow Unit,
     TargetLevel? Status,
     RmTeam Team,
+    IReadOnlyList<Guid> RegionIds,
     IReadOnlyList<RmRegionRow> Regions,
     IReadOnlyList<AgentCardRow> Agents,
-    bool DirectionPage = true,
     RmStaff? Staff = null,
     RmLates? Lates = null,
     IReadOnlyList<RmAgentWork>? Work = null);
@@ -88,45 +91,60 @@ public sealed record RmAgentWork(long AgentId, bool Schedule, int LateCount, int
 
 public sealed partial class SalesAnalytics
 {
-    /// <summary>«Все РМ» в охвате: regions = null — вся организация, иначе только эти регионы (РМ видит себя и только свои регионы).</summary>
-    public RmsView CachedRms(IReadOnlySet<Guid>? regions = null) =>
-        View(regions is null ? "rms" : $"rms:{string.Join(',', regions.Order())}", () => Rms(regions));
+    /// <summary>
+    /// «Все РМ» в охвате: rms — пользователи с ролью «РМ» и регионы их профиля (ReportScopes.RmUsersAsync, читаются на каждый запрос);
+    /// regions = null — вся организация, иначе только эти регионы (РМ видит РМ своих регионов и только свои регионы). Ключ кэша — и по РМ:
+    /// поменяли роль или регионы в окне пользователя — следующий запрос считает заново.
+    /// </summary>
+    public RmsView CachedRms(IReadOnlyList<ReportRmUser> rms, IReadOnlySet<Guid>? regions = null) =>
+        View($"rms:{(regions is null ? "all" : string.Join(',', regions.Order()))}:{RmsKey(rms)}", () => Rms(rms, regions));
 
-    private RmsView Rms(IReadOnlySet<Guid>? visible)
+    private static string RmsKey(IReadOnlyList<ReportRmUser> rms)
+    {
+        var text = string.Join('|', rms.Select(r => $"{r.Id:N}:{r.Name}:{string.Join(',', r.RegionIds.Order())}"));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
+    }
+
+    private RmsView Rms(IReadOnlyList<ReportRmUser> rms, IReadOnlySet<Guid>? visible)
     {
         var cards = Agents(SalesVisibility.All).Agents;
         var managers = new List<RmRow>();
-        foreach (var group in DirectionGroups().Where(g => !g.IsChannel && g.Id != NoDirectionId))
+        var union = new HashSet<Guid>();
+        foreach (var rm in rms)
         {
-            var regions = group.Regions.Where(r => visible is null || visible.Contains(r)).ToList();
-            if (regions.Count == 0)
+            // Регионы профиля, которые есть в «Продажах» и видны зрителю. РМ без регионов: всей организации — строкой (видно, кому их
+            // указать в окне пользователя), РМ-зрителю — нет (не его регионы).
+            var regions = rm.RegionIds.Where(r => r != NoRegionId && _regions.ContainsKey(r) && (visible is null || visible.Contains(r))).Distinct().ToList();
+            if (regions.Count == 0 && visible is not null)
             {
                 continue;
             }
 
-            var info = _directions[Guid.Parse(group.Id)];
-            var set = regions.Select(r => r.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var agents = cards.Where(a => a.RegionId is not null && set.Contains(a.RegionId))
-                .OrderBy(a => a.IsVacancy)
-                .ThenBy(a => ProgressOf(a) ?? decimal.MaxValue)
-                .ThenBy(a => a.Name, StringComparer.CurrentCulture)
-                .ToList();
-            var unit = Unit(group.Id, group.Name, info.ManagerName, regions, UnitKinds.Direction);
+            union.UnionWith(regions);
+            var agents = AgentsOfRegions(cards, regions);
+            var unit = Unit(rm.Id.ToString(), rm.Name, null, regions, UnitKinds.Direction);
             var regionRows = regions
                 .Select(r => new RmRegionRow(Unit(r.ToString(), _regions[r].Name, _regions[r].Supervisor, [r]), _regions[r].Supervisor, _regions[r].Dealer))
                 .Where(r => r.Row.HasData)
                 .OrderBy(r => r.Row.Name, StringComparer.CurrentCulture)
                 .ToList();
-            managers.Add(new RmRow(group.Id, group.Name, info.ManagerName, unit, StatusOf(unit), TeamOf(agents, regions, unit.Flags), regionRows, agents));
+            managers.Add(new RmRow(rm.Id.ToString(), rm.Name, unit, StatusOf(unit), TeamOf(agents, regions, unit.Flags), regions, regionRows, agents));
         }
 
-        var all = managers.SelectMany(m => m.Regions.Select(r => Guid.Parse(r.Row.Id))).ToList();
+        var all = union.ToList();
         var total = Unit("all", "Все РМ", null, all, UnitKinds.Total);
-        var team = new RmTeam(
-            managers.Sum(m => m.Team.Agents), managers.Sum(m => m.Team.OnTrack), managers.Sum(m => m.Team.Behind), managers.Sum(m => m.Team.Lagging),
-            managers.Sum(m => m.Team.NoPlan), managers.Sum(m => m.Team.Vacancies), managers.Sum(m => m.Team.Supervisors),
-            managers.Sum(m => m.Team.Critical), managers.Sum(m => m.Team.Risk));
-        return new RmsView(Period, total, team, managers);
+        return new RmsView(Period, total, TeamOf(AgentsOfRegions(cards, all), all, total.Flags), managers);
+    }
+
+    /// <summary>ТП и вакансии регионов: сначала сильнее отстающие от своего плана, без плана — в конце.</summary>
+    private static List<AgentCardRow> AgentsOfRegions(IReadOnlyList<AgentCardRow> cards, IReadOnlyList<Guid> regions)
+    {
+        var set = regions.Select(r => r.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return cards.Where(a => a.RegionId is not null && set.Contains(a.RegionId))
+            .OrderBy(a => a.IsVacancy)
+            .ThenBy(a => ProgressOf(a) ?? decimal.MaxValue)
+            .ThenBy(a => a.Name, StringComparer.CurrentCulture)
+            .ToList();
     }
 
     /// <summary>Статус подразделения: выполнение на дату, а пока его нет (начало месяца, закрытый месяц) — прогноз; без плана — null.</summary>

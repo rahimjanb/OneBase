@@ -532,31 +532,67 @@ public class SalesScopeApiDbTests(DataManagerDb fixture) : IClassFixture<DataMan
         }
     }
 
+    private Task<ActionResult<OneBase.Application.Sales.Metrics.RmsView>> RmsAs(Guid user) => As(user, c => c.Rms(September,
+        c.HttpContext.RequestServices.GetRequiredService<IAppDbContext>(),
+        c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default));
+
     [PostgresFact]
     public async Task All_rms_shows_rm_only_himself_and_closes_to_supervisor_and_agent()
     {
         var org = await OrgAsync();
 
-        // РМ — только своё направление и только свои регионы (Хорезм), без чужих регионов в ответе.
-        var mine = Ok(await As(org.Rm1, c => c.Rms(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default)));
+        // РМ — только он сам (РМ 2 — другие регионы) и только его регионы (Хорезм), без чужих регионов в ответе.
+        var mine = Ok(await RmsAs(org.Rm1));
         var rm = Assert.Single(mine.Managers);
+        Assert.Equal(org.Rm1.ToString(), rm.Id);
         Assert.All(rm.Regions, r => Assert.Equal(fixture.KhorazmId.ToString(), r.Row.Id));
         Assert.All(rm.Agents, a => Assert.Equal(fixture.KhorazmId.ToString(), a.RegionId));
-        Assert.True(rm.DirectionPage); // все регионы направления у РМ — страница направления ему открыта
         Assert.DoesNotContain(fixture.BukharaId.ToString(), System.Text.Json.JsonSerializer.Serialize(mine), StringComparison.OrdinalIgnoreCase);
 
-        // Вся организация — все РМ, среди них и направление РМ 1.
-        var all = Ok(await As(org.Director, c => c.Rms(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default)));
+        // Вся организация — все РМ, среди них и РМ 1.
+        var all = Ok(await RmsAs(org.Director));
         Assert.Contains(all.Managers, m => m.Id == rm.Id);
         Assert.True(all.Managers.Count >= mine.Managers.Count);
-        Assert.All(all.Managers, m => Assert.True(m.DirectionPage));
 
         // СВР и ТП — 403, как остальные разделы РМ.
         foreach (var limited in new[] { org.Sv, org.Tp })
         {
-            var denied = await As(limited, c => c.Rms(September, c.HttpContext.RequestServices.GetRequiredService<OneBase.Application.Sales.Rms.RmsPeopleService>(), default));
+            var denied = await RmsAs(limited);
             Assert.True(denied.Result is ObjectResult { StatusCode: StatusCodes.Status403Forbidden });
         }
+    }
+
+    /// <summary>
+    /// РМ на «Все РМ» — пользователи OneBase с ролью «РМ», регионы — из их профиля (регионы направлений и выбранные регионы); поменяли
+    /// регионы в окне пользователя или отключили пользователя — следующий запрос уже по-новому (кэш аналитики месяца тот же).
+    /// </summary>
+    [PostgresFact]
+    public async Task All_rms_are_users_with_rm_role_and_regions_from_their_profile()
+    {
+        var org = await OrgAsync();
+        var all = Ok(await RmsAs(org.Director));
+        var rm1 = Assert.Single(all.Managers, m => m.Id == org.Rm1.ToString());
+        Assert.StartsWith("s-rm1 ", rm1.Name); // ФИО пользователя, а не название направления
+        Assert.Equal([fixture.KhorazmId], rm1.RegionIds);
+        Assert.Equal([fixture.BukharaId], Assert.Single(all.Managers, m => m.Id == org.Rm2.ToString()).RegionIds);
+        Assert.DoesNotContain(all.Managers, m => m.Id == org.Sv.ToString() || m.Id == org.Tp.ToString() || m.Id == org.Director.ToString());
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            // РМ 1 в окне пользователя — регион Бухоро вместо направления; РМ 2 отключён.
+            await scope.ServiceProvider.GetRequiredService<SalesScopeAdmin>()
+                .SetAsync(org.Admin, org.Rm1, new SalesScopeInput(SalesScopeLevel.Rm, null, [fixture.BukharaId], null), default);
+            var db = scope.ServiceProvider.GetRequiredService<OneBaseDbContext>();
+            await db.Users.Where(u => u.Id == org.Rm2).ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, false));
+        }
+
+        var after = Ok(await RmsAs(org.Director));
+        Assert.Equal([fixture.BukharaId], Assert.Single(after.Managers, m => m.Id == org.Rm1.ToString()).RegionIds);
+        Assert.DoesNotContain(after.Managers, m => m.Id == org.Rm2.ToString());
+
+        // Сам РМ 1 теперь видит себя по Бухоро.
+        var mine = Assert.Single(Ok(await RmsAs(org.Rm1)).Managers);
+        Assert.Equal([fixture.BukharaId], mine.RegionIds);
     }
 
     [PostgresFact]

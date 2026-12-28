@@ -64,7 +64,7 @@ public partial class SalesAnalyticsTests
     [Fact]
     public void Rm_lates_count_team_agents_with_schedule_and_skip_foreign_agents()
     {
-        var view = new SalesAnalytics(RmsData()).CachedRms();
+        var view = new SalesAnalytics(RmsData()).CachedRms(RmUsers);
         var rows = new[]
         {
             WorkRow(1, 10, 3, 50, 1, 0),
@@ -86,7 +86,7 @@ public partial class SalesAnalyticsTests
     [Fact]
     public void Rm_lates_window_is_month_to_today_and_none_for_future_month()
     {
-        var period = new SalesAnalytics(RmsData()).CachedRms().Period;
+        var period = new SalesAnalytics(RmsData()).CachedRms(RmUsers).Period;
         var today = new DateOnly(2026, 12, 28);
 
         Assert.Equal((new DateOnly(2026, 12, 1), today), RmsPeopleService.Window(period with { Year = 2026, Month = 12 }, today));

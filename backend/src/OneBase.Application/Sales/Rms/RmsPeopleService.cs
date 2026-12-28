@@ -18,7 +18,7 @@ namespace OneBase.Application.Sales.Rms;
 /// </summary>
 public sealed class RmsPeopleService(IAppDbContext db, SalesWorkTimeService worktime, ILogger<RmsPeopleService> log)
 {
-    /// <summary>Регион продаж РМ: направление (Id РМ на экране), название региона.</summary>
+    /// <summary>Регион продаж РМ: Id РМ на экране (пользователь), название региона.</summary>
     public sealed record SalesRegionRef(string Rm, string Name);
 
     public async Task<RmsView> AttachAsync(RmsView view, SalesScope scope, CancellationToken ct)
@@ -28,7 +28,7 @@ public sealed class RmsPeopleService(IAppDbContext db, SalesWorkTimeService work
             return view;
         }
 
-        var staff = await StaffAsync(view, scope, ct);
+        var staff = await StaffAsync(view, ct);
         var window = Window(view.Period, worktime.Today);
         var work = window is { } w ? await WorkAsync(scope, w.From, w.To, ct) : null;
         var lates = work is null ? null : LatesOf(view.Managers, work.Rows);
@@ -56,18 +56,18 @@ public sealed class RmsPeopleService(IAppDbContext db, SalesWorkTimeService work
         return from > today ? null : (from, end < today ? end : today);
     }
 
-    private async Task<StaffResult?> StaffAsync(RmsView view, SalesScope scope, CancellationToken ct)
+    /// <summary>Кадры по регионам РМ на экране (RmRow.RegionIds — уже в охвате зрителя): названия регионов продаж → участки HR.</summary>
+    private async Task<StaffResult?> StaffAsync(RmsView view, CancellationToken ct)
     {
         try
         {
-            var ids = view.Managers.Select(m => Guid.TryParse(m.Id, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
-            var visible = scope.IsOrganization ? null : scope.RegionIds.ToList();
-            var regions = await db.SalesRegions.AsNoTracking()
-                .Where(r => r.DirectionId != null && ids.Contains(r.DirectionId.Value) && (visible == null || visible.Contains(r.Id)))
-                .Select(r => new { Direction = r.DirectionId!.Value, r.Name })
-                .ToListAsync(ct);
+            var ids = view.Managers.SelectMany(m => m.RegionIds).Distinct().ToList();
+            var names = await db.SalesRegions.AsNoTracking().Where(r => ids.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.Name, ct);
+            var regions = view.Managers
+                .SelectMany(m => m.RegionIds.Where(names.ContainsKey).Select(r => new SalesRegionRef(m.Id, names[r])))
+                .ToList();
             var nodes = await db.HrOrgNodes.AsNoTracking().Where(n => n.Kind == HrOrgKinds.Region).ToListAsync(ct);
-            return StaffOf(regions.Select(r => new SalesRegionRef(r.Direction.ToString(), r.Name)).ToList(), nodes);
+            return StaffOf(regions, nodes);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
